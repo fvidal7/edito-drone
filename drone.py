@@ -1,0 +1,230 @@
+"""CLI de edição de vídeos de drone.
+
+    python drone.py checar                 # ffmpeg, aceleração por hardware, dependências
+    python drone.py triagem <pasta>        # etapa 1: seleciona cenas, gera contact sheet + JSON
+    python drone.py looks                  # lista looks e LUTs
+    python drone.py cor <pasta> [--look quente] [--lut "Colorfull Scape"] [--antes-depois]
+    python drone.py vertical <pasta> [--modo fixo|seguir|centro] [--render --look natural]
+    python drone.py reels <pasta> --musica x.mp3 --look natural [--titulo "Saquarema"] [--speed-ramp]
+    python drone.py youtube <pasta> --musica x.mp3 --look natural [--resolucao 4k|1080] [--duracao 60]
+    python drone.py takes <pasta> --look natural [--formato original|vertical|horizontal] [--uhd]
+
+Saídas sempre em <pasta>/_saida/. Os vídeos originais nunca são alterados.
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+from dronetools import midia
+
+
+def cmd_checar(_args) -> int:
+    midia.exigir_ffmpeg()
+    print(midia.versao_ffmpeg())
+    for codec in ("h264", "hevc"):
+        print(f"encoder {codec}: {midia.escolher_encoder(codec)}")
+    nv = midia.encoder_disponivel("h264_nvenc")
+    print(f"NVENC: {'disponível' if nv else 'indisponível (sem GPU NVIDIA) — usando alternativa acima'}")
+    for mod in ("scenedetect", "cv2", "numpy", "PIL"):
+        try:
+            m = __import__(mod)
+            print(f"{mod}: {getattr(m, '__version__', 'ok')}")
+        except ImportError:
+            print(f"{mod}: FALTANDO — rode: .venv\\Scripts\\pip install -r requirements.txt")
+    return 0
+
+
+def cmd_triagem(args) -> int:
+    from dronetools import triagem
+
+    p = triagem.Parametros(
+        corte_inicio=args.corte_inicio, corte_fim=args.corte_fim, dur_min=args.dur_min,
+        limiar_cena=args.limiar_cena, brilho_min=args.brilho_min,
+        tremor_max=args.tremor_max, velocidade_max=args.velocidade_max,
+    )
+    triagem.executar(Path(args.pasta), p, jobs=args.jobs, decodificador=args.decodificador)
+    return 0
+
+
+def cmd_cor(args) -> int:
+    from dronetools import cor_preview
+
+    looks = [x.strip() for x in args.look.split(",")] if args.look else None
+    cor_preview.executar(Path(args.pasta), looks, args.lut, args.lut_intensidade, args.intensidade,
+                         args.normalizar, args.cenas, args.antes_depois)
+    return 0
+
+
+def _args_cor(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--look", help="look de cor (natural, quente, dramatico, neutro); sem isso, sem tratamento")
+    p.add_argument("--intensidade", type=float, default=1.0, help="força do look (0-1.5)")
+    p.add_argument("--lut", help="arquivo .cube ou nome de uma LUT da pasta de LUTs")
+    p.add_argument("--lut-intensidade", type=float, default=0.7, help="mistura da LUT com o original (0-1)")
+
+
+def _tratamento(args, pasta: Path):
+    """Tratamento de cor a partir de --look/--lut (None = sem cor)."""
+    from dronetools import cor
+
+    if not args.look and not args.lut:
+        return None
+    look = args.look or "neutro"
+    if look not in cor.LOOKS:
+        raise midia.ErroMidia(f"look '{look}' não existe. Opções: {', '.join(cor.LOOKS)}")
+    lut = None
+    if args.lut:
+        try:
+            origem = cor.resolver_lut(args.lut)
+        except ValueError as e:
+            raise midia.ErroMidia(str(e))
+        lut = cor.preparar_lut(origem, pasta.resolve() / midia.PASTA_SAIDA / "luts")
+    return cor.Tratamento(look, args.intensidade, lut, args.lut_intensidade)
+
+
+def cmd_vertical(args) -> int:
+    from dronetools import vertical
+
+    pasta = Path(args.pasta)
+    ids = [x.strip() for x in args.cenas.split(",")] if args.cenas else None
+    vertical.executar(pasta, args.modo, ids, args.render, _tratamento(args, pasta))
+    return 0
+
+
+def _montar(args, formato: str) -> int:
+    from dronetools import montagem
+
+    pasta = Path(args.pasta)
+    montagem.executar(pasta, formato, Path(args.musica), args.duracao, args.inicio_musica, _tratamento(args, pasta),
+                      args.rampa if args.speed_ramp else 1.0, args.lento, args.plano, getattr(args, "modo", "fixo"),
+                      args.titulo, args.subtitulo, 0.0 if args.sem_fade else 0.6)
+    return 0
+
+
+def cmd_reels(args) -> int:
+    return _montar(args, "reels")
+
+
+def cmd_youtube(args) -> int:
+    return _montar(args, "youtube" if args.resolucao == "4k" else "youtube1080")
+
+
+def cmd_takes(args) -> int:
+    from dronetools import takes
+
+    pasta = Path(args.pasta)
+    ids = [x.strip() for x in args.cenas.split(",")] if args.cenas else None
+    takes.executar(pasta, args.formato, ids, _tratamento(args, pasta), args.uhd)
+    return 0
+
+
+def _args_montagem(p: argparse.ArgumentParser, duracao: float, plano: float) -> None:
+    p.add_argument("pasta", help="pasta do voo (já triada)")
+    p.add_argument("--musica", required=True, help="mp3/m4a/wav")
+    p.add_argument("--duracao", type=float, default=duracao, help=f"duração alvo em s (padrão {duracao:g})")
+    p.add_argument("--inicio-musica", type=float, help="força o início do trecho da música (s); padrão: o trecho mais forte")
+    p.add_argument("--plano", type=float, default=plano, help="duração alvo de cada plano (s); vira 1/2/4/8 batidas")
+    p.add_argument("--titulo", help="texto na tela no começo (ex.: \"Saquarema · RJ\")")
+    p.add_argument("--subtitulo", help="linha menor abaixo do título")
+    p.add_argument("--speed-ramp", action="store_true", help="rampa de velocidade 1x→pico→1x nos takes lentos")
+    p.add_argument("--rampa", type=float, default=2.0, help="velocidade de pico da rampa")
+    p.add_argument("--lento", type=float, default=1.0, help="take é 'lento' abaixo desse movimento (%% do quadro/s)")
+    p.add_argument("--sem-fade", action="store_true", help="sem escurecer no final")
+    _args_cor(p)
+
+
+def cmd_looks(_args) -> int:
+    from dronetools import cor
+
+    print("looks:")
+    for nome, lk in cor.LOOKS.items():
+        print(f"  {nome:<10} {lk.descricao}")
+    print(f"\nLUTs em {cor.PASTA_LUTS_PADRAO} (use --lut \"nome\"; mude a pasta com a variável DRONE_LUTS):")
+    for p in sorted(cor.PASTA_LUTS_PADRAO.glob("*.cube")):
+        aviso = "  <- conversão D-Log, não use em perfil Normal" if cor.lut_parece_log(p) else ""
+        print(f"  {p.stem}{aviso}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    # saída redirecionada no Windows usa cp1252 e quebraria com acentos/setas
+    for s in (sys.stdout, sys.stderr):
+        if hasattr(s, "reconfigure"):
+            s.reconfigure(encoding="utf-8", errors="replace")
+    ap =argparse.ArgumentParser(prog="drone.py", description="Edição automática de vídeos de drone.")
+    sub = ap.add_subparsers(dest="comando", required=True)
+
+    sub.add_parser("checar", help="verifica ffmpeg, NVENC/QuickSync e dependências").set_defaults(func=cmd_checar)
+
+    pd = triagem_defaults()
+    t = sub.add_parser("triagem", help="etapa 1: divide em cenas, descarta trechos ruins, gera contact sheet + JSON")
+    t.add_argument("pasta", help="pasta de um voo com os .MP4 originais")
+    t.add_argument("--corte-inicio", type=float, default=pd.corte_inicio, help="s descartados no início de cada arquivo")
+    t.add_argument("--corte-fim", type=float, default=pd.corte_fim, help="s descartados no fim de cada arquivo")
+    t.add_argument("--dur-min", type=float, default=pd.dur_min, help="duração mínima de uma cena (s)")
+    t.add_argument("--limiar-cena", type=float, default=pd.limiar_cena, help="sensibilidade do PySceneDetect")
+    t.add_argument("--brilho-min", type=float, default=pd.brilho_min, help="luma média mínima (0-255)")
+    t.add_argument("--tremor-max", type=float, default=pd.tremor_max, help="tremor máx. (%% do quadro, RMS)")
+    t.add_argument("--velocidade-max", type=float, default=pd.velocidade_max, help="movimento máx. (%% do quadro/s)")
+    t.add_argument("--jobs", type=int, default=2, help="arquivos analisados em paralelo")
+    t.add_argument("--decodificador", choices=("auto", *midia.DECODIFICADORES), default="auto")
+    t.set_defaults(func=cmd_triagem)
+
+    c = sub.add_parser("cor", help="etapa 2: compara looks/LUT em quadros reais do voo (usa o triagem.json)")
+    c.add_argument("pasta", help="pasta do voo (já triada)")
+    c.add_argument("--look", help="look(s) separados por vírgula; padrão: compara todos")
+    c.add_argument("--intensidade", type=float, default=1.0, help="força do look (0-1.5)")
+    c.add_argument("--lut", help="arquivo .cube ou nome de uma LUT da pasta de LUTs")
+    c.add_argument("--lut-intensidade", type=float, default=0.7, help="mistura da LUT com o original (0-1)")
+    c.add_argument("--normalizar", action="store_true", help="aproxima levemente o brilho das cenas entre si")
+    c.add_argument("--cenas", type=int, default=6, help="quantas cenas na comparação")
+    c.add_argument("--antes-depois", action="store_true", help="gera clipe 1080p metade original / metade tratada")
+    c.set_defaults(func=cmd_cor)
+
+    sub.add_parser("looks", help="lista looks e LUTs disponíveis").set_defaults(func=cmd_looks)
+
+    v = sub.add_parser("vertical", help="etapa 3: recorte 9:16 1080x1920 (saliência), verticais passam direto")
+    v.add_argument("pasta", help="pasta do voo (já triada)")
+    v.add_argument("--modo", choices=("fixo", "seguir", "centro"), default="fixo",
+                   help="fixo = posição única por saliência; seguir = acompanha o ponto de interesse; centro")
+    v.add_argument("--cenas", help="ids separados por vírgula (padrão: todas as selecionadas)")
+    v.add_argument("--render", action="store_true", help="gera os takes 1080x1920 em _saida/vertical/takes")
+    _args_cor(v)
+    v.set_defaults(func=cmd_vertical)
+
+    r = sub.add_parser("reels", help="vídeo final 9:16 1080x1920 H.264 com cortes na batida (15-30s)")
+    _args_montagem(r, 20.0, 2.0)
+    r.add_argument("--modo", choices=("fixo", "seguir", "centro"), default="fixo",
+                   help="enquadramento 9:16 das cenas sem plano na etapa 3")
+    r.set_defaults(func=cmd_reels)
+
+    y = sub.add_parser("youtube", help="vídeo final 16:9 H.265 10 bits (4K ou 1080p) com cortes na batida")
+    _args_montagem(y, 60.0, 4.0)
+    y.add_argument("--resolucao", choices=("4k", "1080"), default="4k")
+    y.set_defaults(func=cmd_youtube)
+
+    k = sub.add_parser("takes", help="takes soltos tratados (cor + enquadramento), um arquivo por cena")
+    k.add_argument("pasta", help="pasta do voo (já triada)")
+    k.add_argument("--formato", choices=("original", "vertical", "horizontal"), default="original",
+                   help="original: cada take na sua orientação; vertical: tudo 9:16; horizontal: só 16:9")
+    k.add_argument("--cenas", help="ids separados por vírgula (padrão: todas as selecionadas)")
+    k.add_argument("--uhd", action="store_true", help="horizontais em 4K H.265 10 bits (padrão: 1080p H.264)")
+    _args_cor(k)
+    k.set_defaults(func=cmd_takes)
+
+    args = ap.parse_args(argv)
+    try:
+        return args.func(args)
+    except midia.ErroMidia as e:
+        print(f"erro: {e}", file=sys.stderr)
+        return 1
+
+
+def triagem_defaults():
+    from dronetools.triagem import Parametros
+    return Parametros()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

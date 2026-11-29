@@ -1,0 +1,315 @@
+"""Utilitários de ffmpeg/ffprobe: verificação, probe, aceleração por hardware e leitura de frames."""
+from __future__ import annotations
+
+import functools
+import json
+import shutil
+import subprocess
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+EXTENSOES_VIDEO = {".mp4", ".mov", ".m4v"}
+PASTA_SAIDA = "_saida"
+
+
+class ErroMidia(RuntimeError):
+    pass
+
+
+def exigir_ffmpeg() -> None:
+    faltando = [exe for exe in ("ffmpeg", "ffprobe") if not shutil.which(exe)]
+    if faltando:
+        raise ErroMidia(
+            f"{', '.join(faltando)} não encontrado no PATH. Instale com:\n"
+            "  winget install Gyan.FFmpeg\n"
+            "e abra um terminal novo."
+        )
+
+
+def versao_ffmpeg() -> str:
+    out = subprocess.run(["ffmpeg", "-version"], capture_output=True, text=True).stdout
+    return out.splitlines()[0] if out else "?"
+
+
+def listar_videos(pasta: Path) -> list[Path]:
+    """Vídeos da pasta do voo (não recursivo; ignora _saida e arquivos ocultos)."""
+    return sorted(
+        p for p in pasta.iterdir()
+        if p.is_file() and p.suffix.lower() in EXTENSOES_VIDEO and not p.name.startswith(".")
+    )
+
+
+@dataclass
+class InfoVideo:
+    caminho: Path
+    largura: int          # dimensões como gravadas no arquivo
+    altura: int
+    fps: float
+    duracao: float
+    rotacao: int          # 0/90/180/270, anti-horário (convenção do ffprobe)
+    codec: str
+    pix_fmt: str
+    transfer: str
+
+    @property
+    def largura_exib(self) -> int:
+        return self.altura if self.rotacao in (90, 270) else self.largura
+
+    @property
+    def altura_exib(self) -> int:
+        return self.largura if self.rotacao in (90, 270) else self.altura
+
+    @property
+    def vertical(self) -> bool:
+        return self.altura_exib > self.largura_exib
+
+    @property
+    def orientacao(self) -> str:
+        return "vertical" if self.vertical else "horizontal"
+
+
+def _fracao(txt: str | None) -> float:
+    if not txt or txt in ("0/0", "N/A"):
+        return 0.0
+    if "/" in txt:
+        n, d = txt.split("/")
+        return float(n) / float(d) if float(d) else 0.0
+    return float(txt)
+
+
+def probe(caminho: Path) -> InfoVideo:
+    cmd = [
+        "ffprobe", "-v", "error", "-select_streams", "v:0",
+        "-show_entries",
+        "stream=codec_name,width,height,r_frame_rate,avg_frame_rate,pix_fmt,color_transfer,duration"
+        ":stream_side_data=rotation:stream_tags=rotate:format=duration",
+        "-of", "json", str(caminho),
+    ]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise ErroMidia(f"ffprobe falhou em {caminho.name}: {r.stderr.strip()}")
+    j = json.loads(r.stdout)
+    if not j.get("streams"):
+        raise ErroMidia(f"{caminho.name} não tem stream de vídeo")
+    s = j["streams"][0]
+    rot = 0.0
+    for sd in s.get("side_data_list", []) or []:
+        if "rotation" in sd:
+            rot = float(sd["rotation"])
+    if not rot and s.get("tags", {}).get("rotate"):
+        rot = -float(s["tags"]["rotate"])  # tag legada é horária
+    fps = _fracao(s.get("avg_frame_rate")) or _fracao(s.get("r_frame_rate")) or 30.0
+    dur = float(j.get("format", {}).get("duration") or s.get("duration") or 0)
+    return InfoVideo(
+        caminho=caminho,
+        largura=int(s["width"]),
+        altura=int(s["height"]),
+        fps=fps,
+        duracao=dur,
+        rotacao=int(round(rot)) % 360,
+        codec=s.get("codec_name", "?"),
+        pix_fmt=s.get("pix_fmt", "?"),
+        transfer=s.get("color_transfer", "?"),
+    )
+
+
+# --------------------------------------------------------------------------- hardware
+
+def _roda_ok(cmd: list[str], timeout: float = 30) -> bool:
+    try:
+        r = subprocess.run(cmd, capture_output=True, timeout=timeout)
+        return r.returncode == 0
+    except (subprocess.TimeoutExpired, OSError):
+        return False
+
+
+@functools.cache
+def encoder_disponivel(nome: str) -> bool:
+    """Testa de verdade (o build pode listar nvenc mesmo sem GPU NVIDIA)."""
+    return _roda_ok([
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=640x360:d=0.2",
+        "-frames:v", "3", "-c:v", nome, "-f", "null", "-",
+    ])
+
+
+def escolher_encoder(codec: str = "h264") -> str:
+    """Melhor encoder disponível: NVENC > QuickSync > AMF > software."""
+    ordem = {
+        "h264": ["h264_nvenc", "h264_qsv", "h264_amf", "libx264"],
+        "hevc": ["hevc_nvenc", "hevc_qsv", "hevc_amf", "libx265"],
+    }[codec]
+    for enc in ordem:
+        if encoder_disponivel(enc):
+            return enc
+    return ordem[-1]
+
+
+DECODIFICADORES = ("qsv", "d3d11va", "cpu")
+
+
+@functools.cache
+def escolher_decodificador(amostra: Path) -> str:
+    """Testa decodificação acelerada num trecho do primeiro vídeo do voo."""
+    for metodo in ("qsv", "d3d11va"):
+        cmd = ["ffmpeg", "-v", "error", "-nostdin", "-noautorotate", *_pre_entrada(metodo),
+               "-t", "0.5", "-i", str(amostra), "-vf", _filtro_escala(metodo, 320, 180),
+               "-pix_fmt", "bgr24", "-f", "null", "-"]
+        if _roda_ok(cmd, timeout=60):
+            return metodo
+    return "cpu"
+
+
+def _pre_entrada(metodo: str) -> list[str]:
+    if metodo == "qsv":
+        return ["-hwaccel", "qsv", "-hwaccel_output_format", "qsv"]
+    if metodo == "d3d11va":
+        return ["-hwaccel", "d3d11va"]
+    return []
+
+
+# A rotação é aplicada nos filtros (transpose). -display_rotation 0 zera a matriz de exibição da
+# entrada para ela não ser copiada para a saída — senão o player/CapCut giraria de novo.
+_SEM_ROTACAO = ["-noautorotate", "-display_rotation", "0"]
+
+
+def _filtro_escala(metodo: str, w: int, h: int) -> str:
+    if metodo == "qsv":
+        return f"vpp_qsv=w={w}:h={h},hwdownload,format=nv12"
+    return f"scale={w}:{h}:flags=area"
+
+
+_FILTRO_ROTACAO = {90: "transpose=cclock", 270: "transpose=clock", 180: "hflip,vflip"}
+
+
+def entrada_reduzida(info: InfoVideo, lado_maior: int, metodo: str) -> tuple[list[str], str, tuple[int, int]]:
+    """(args antes do -i, filtro inicial, (w, h) de exibição) para ler o vídeo reduzido e já
+    girado para a orientação de exibição. Inclui -noautorotate: a rotação vai no filtro."""
+    escala = min(1.0, lado_maior / max(info.largura, info.altura))
+    w = max(2, int(round(info.largura * escala / 2)) * 2)
+    h = max(2, int(round(info.altura * escala / 2)) * 2)
+    vf = _filtro_escala(metodo, w, h)
+    if info.rotacao in _FILTRO_ROTACAO:
+        vf += "," + _FILTRO_ROTACAO[info.rotacao]
+    fw, fh = (h, w) if info.rotacao in (90, 270) else (w, h)
+    return [*_SEM_ROTACAO, *_pre_entrada(metodo)], vf, (fw, fh)
+
+
+def entrada_completa(info: InfoVideo, metodo: str) -> tuple[list[str], str]:
+    """(args antes do -i, filtro inicial) para ler em resolução total, já na orientação de exibição.
+    O filtro devolvido termina em quadros de sistema (nv12/yuv420p) prontos para crop/scale."""
+    filtros = []
+    if metodo == "qsv":
+        filtros.append("hwdownload,format=nv12")
+    if info.rotacao in _FILTRO_ROTACAO:
+        filtros.append(_FILTRO_ROTACAO[info.rotacao])
+    return [*_SEM_ROTACAO, *_pre_entrada(metodo)], ",".join(filtros) or "null"
+
+
+def espaco_livre(pasta: Path) -> int:
+    return shutil.disk_usage(pasta).free
+
+
+# --------------------------------------------------------------------------- encoders
+
+TAGS_709 = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+            "-color_range", "tv"]
+
+
+def args_encoder(enc: str, qualidade: int = 20) -> list[str]:
+    """Argumentos de qualidade constante por encoder (qualidade ~ CRF: menor = melhor)."""
+    if enc.endswith("_nvenc"):
+        a = ["-c:v", enc, "-preset", "p6", "-rc", "vbr", "-cq", str(qualidade), "-b:v", "0"]
+    elif enc.endswith("_qsv"):
+        a = ["-c:v", enc, "-preset", "slower", "-global_quality", str(qualidade)]
+    elif enc.endswith("_amf"):
+        a = ["-c:v", enc, "-quality", "quality", "-rc", "qvbr", "-qvbr_quality_level", str(qualidade)]
+    elif enc == "libx265":
+        a = ["-c:v", enc, "-preset", "medium", "-crf", str(qualidade + 2)]
+    else:
+        a = ["-c:v", enc, "-preset", "medium", "-crf", str(qualidade - 2)]
+    return a + _cauda(enc)
+
+
+def _cauda(enc: str) -> list[str]:
+    hevc = "hevc" in enc or enc == "libx265"
+    a = ["-tag:v", "hvc1"] if hevc else []
+    # QSV/AMF ignoram -color_primaries/-color_trc: grava o VUI BT.709 direto no bitstream
+    bsf = "hevc_metadata" if hevc else "h264_metadata"
+    a += ["-bsf:v", f"{bsf}=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1"
+                    ":video_full_range_flag=0"]
+    return a + TAGS_709
+
+
+# perfis de entrega (bitrate alvo / máximo em Mbit/s). Instagram recomprime tudo: 16 Mbit/s em
+# 1080x1920 dá folga sem arquivo gigante. YouTube: valores da recomendação para SDR 30 fps.
+ENTREGA = {
+    "reels":       dict(codec="h264", bits=8,  alvo=16, maximo=24),
+    "youtube4k":   dict(codec="hevc", bits=10, alvo=45, maximo=60),
+    "youtube1080": dict(codec="hevc", bits=10, alvo=16, maximo=24),
+}
+
+
+def args_entrega(perfil: str) -> tuple[str, list[str], str]:
+    """(encoder, argumentos, pix_fmt) do perfil de entrega, no melhor encoder disponível."""
+    cfg = ENTREGA[perfil]
+    enc = escolher_encoder(cfg["codec"])
+    alvo, maxi = f"{cfg['alvo']}M", f"{cfg['maximo']}M"
+    buf = f"{cfg['maximo'] * 2}M"
+    hevc = cfg["codec"] == "hevc"
+    perfil_codec = (["-profile:v", "main10"] if cfg["bits"] == 10 else ["-profile:v", "main"]) if hevc \
+        else ["-profile:v", "high"]
+    if enc.endswith("_qsv"):
+        a = ["-c:v", enc, "-preset", "slower", "-b:v", alvo, "-maxrate", maxi, "-bufsize", buf, *perfil_codec]
+    elif enc.endswith("_nvenc"):
+        a = ["-c:v", enc, "-preset", "p6", "-rc", "vbr", "-cq", "19", "-b:v", alvo, "-maxrate", maxi,
+             "-bufsize", buf, *perfil_codec]
+    elif enc.endswith("_amf"):
+        a = ["-c:v", enc, "-quality", "quality", "-rc", "vbr_peak", "-b:v", alvo, "-maxrate", maxi,
+             *([] if hevc else perfil_codec)]
+    elif enc == "libx265":
+        a = ["-c:v", enc, "-preset", "medium", "-crf", "20", "-x265-params",
+             f"vbv-maxrate={cfg['maximo'] * 1000}:vbv-bufsize={cfg['maximo'] * 2000}", *perfil_codec]
+    else:
+        a = ["-c:v", enc, "-preset", "slow", "-crf", "18", "-maxrate", maxi, "-bufsize", buf, *perfil_codec]
+    a += ["-g", "60"]
+    return enc, a + _cauda(enc), pix_fmt_encoder(enc, cfg["bits"])
+
+
+def pix_fmt_encoder(enc: str, bits: int = 8) -> str:
+    if enc.endswith("_qsv"):
+        return "p010le" if bits == 10 else "nv12"
+    return "yuv420p10le" if bits == 10 else "yuv420p"
+
+
+def ler_frames(info: InfoVideo, lado_maior: int = 480, metodo: str = "cpu"):
+    """Gera (indice, frame_bgr) para todos os frames, reduzidos e já na orientação de exibição.
+
+    Os originais são só lidos; nada é escrito ao lado deles.
+    """
+    pre, vf, (fw, fh) = entrada_reduzida(info, lado_maior, metodo)
+    tamanho = fw * fh * 3
+
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", *pre,
+           "-i", str(info.caminho), "-vf", vf, "-pix_fmt", "bgr24", "-f", "rawvideo", "-"]
+    with tempfile.TemporaryFile() as err:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err, bufsize=tamanho * 2)
+        i = 0
+        try:
+            while True:
+                buf = proc.stdout.read(tamanho)
+                if len(buf) < tamanho:
+                    break
+                yield i, np.frombuffer(buf, np.uint8).reshape(fh, fw, 3)
+                i += 1
+        finally:
+            proc.stdout.close()
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait()
+        if i == 0:
+            err.seek(0)
+            msg = err.read().decode(errors="replace").strip()
+            raise ErroMidia(f"não consegui decodificar {info.caminho.name} ({metodo}): {msg[-500:]}")

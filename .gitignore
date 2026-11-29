@@ -1,0 +1,12 @@
+# ambiente Python
+.venv/
+__pycache__/
+*.pyc
+
+# saídas e temporários (as saídas ficam em <pasta do voo>\_saida, fora do projeto)
+_saida/
+*.tmp
+
+# Claude Code: arquivos locais
+.claude/worktrees/
+.claude/settings.local.json
