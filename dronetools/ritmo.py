@@ -122,24 +122,34 @@ def grade_variavel(m: Musica, inicio: float, fim: float, dur_min: float, dur_max
     while j < N:
         lim = limites[i] if limites is not None and i < len(limites) else float("inf")
         t_alvo = alvo(pontos[j])
-        melhor, chave_melhor = None, None
-        for n in range(1, 17):
-            if j + n > N:
-                break
-            d = pontos[j + n] - pontos[j]
-            sobra = pontos[N] - pontos[j + n]
-            if 0 < sobra < 0.75 * dur_min:  # não deixa um último plano curto demais
-                continue
-            fora = max(0.0, dur_min - d, d - dur_max) / per
-            nota = (4 * fora + 0.7 * abs(d - t_alvo) / per + PENALIDADE_BATIDAS.get(n, 1.5)
-                    - (0.5 if no_compasso(pontos[j + n]) else 0.0))
-            if rng is not None and variacao > 0:
-                nota += rng.normal(0, 0.6 * variacao)
-            excede = d > lim
-            chave = (excede, d - lim if excede else nota)
-            if chave_melhor is None or chave < chave_melhor:
-                melhor, chave_melhor = n, chave
-        n = melhor if melhor is not None else N - j
+
+        def opcoes(regra_sobra: bool) -> list[tuple[tuple, int]]:
+            saida = []
+            for n in range(1, 17):
+                if j + n > N:
+                    break
+                d = pontos[j + n] - pontos[j]
+                sobra = pontos[N] - pontos[j + n]
+                if regra_sobra and 0 < sobra < 0.95 * dur_min:  # o que sobra também tem que caber num plano
+                    continue
+                fora = max(0.0, dur_min - d, d - dur_max) / per
+                nota = (0.7 * abs(d - t_alvo) / per + PENALIDADE_BATIDAS.get(n, 1.5)
+                        - (0.5 if no_compasso(pontos[j + n]) else 0.0))
+                if rng is not None and variacao > 0:
+                    nota += rng.normal(0, 0.6 * variacao)
+                # prioridades: não passar do material da cena > ficar dentro do range > nota (com sorteio);
+                # fora do range (ou range de um valor só) vale a duração mais próxima dele
+                if d > lim:
+                    chave = (2, d - lim)
+                elif fora > 0:
+                    chave = (1, fora)
+                else:
+                    chave = (0, nota)
+                saida.append((chave, n))
+            return saida
+
+        candidatos = opcoes(True) or opcoes(False)
+        n = min(candidatos)[1] if candidatos else N - j
         j += n
         i += 1
         cortes.append(float(pontos[j]))

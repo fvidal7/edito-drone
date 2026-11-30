@@ -285,6 +285,8 @@ function montarFormato() {
   }
   $("#m-speed_ramp").checked = guardado("m-speed_ramp", false);
   $("#m-speed_ramp").onchange = e => guardar("m-speed_ramp", e.target.checked);
+  $("#m-ordem").value = guardado("m-ordem", "musica");
+  $("#m-ordem").onchange = e => guardar("m-ordem", e.target.value);
   $("#m-duracao").oninput = e => { $("#o-duracao").textContent = e.target.value; analisarMusica(); };
   $("#m-plano_min").oninput = () => ajustarPlanos("min");
   $("#m-plano_max").oninput = () => ajustarPlanos("max");
@@ -334,7 +336,7 @@ function gerar(outra) {
   const o = { ...opcoesCor(), musica, duracao: $("#m-duracao").value,
     plano_min: $("#m-plano_min").value, plano_max: $("#m-plano_max").value, versao: outra ? "nova" : "",
     titulo: $("#m-titulo").value.trim(), subtitulo: $("#m-subtitulo").value.trim(),
-    speed_ramp: $("#m-speed_ramp").checked, sem_fade: $("#m-sem_fade").checked };
+    speed_ramp: $("#m-speed_ramp").checked, sem_fade: $("#m-sem_fade").checked, ordem: $("#m-ordem").value };
   const ini = $("#m-inicio_musica").value; if (ini !== "") o.inicio_musica = ini;
   if (E.formato !== "reels") o.resolucao = E.formato === "youtube1080" ? "1080" : "4k";
   $("#res-montar").innerHTML = "";

@@ -77,4 +77,10 @@ título opcional com fade, fade de saída (`--sem-fade` desliga).
 Reels de 15 a 60s. Cada plano dura entre `--plano-min` e `--plano-max` (padrão 1,5–3,5s no Reels e 3–6s no
 YouTube; `--plano 2` fixa): partes fortes da música ganham planos curtos, partes calmas planos longos, e
 nenhum plano passa do trecho bom da sua cena. `--versao nova` (botão **Gerar outra versão**) monta uma
-alternativa com outras cenas e cortes, salva como `..._v2.mp4`, `..._v3.mp4` sem apagar as anteriores.
+alternativa com outras cenas e cortes, salva como `..._v2.mp4`, `..._v3.mp4` sem apagar as anteriores
+(a numeração é do voo: evita as cenas de todos os vídeos já gerados dele, com qualquer música).
+
+Escolha das cenas: ranking pela nota da triagem, uma cena por arquivo e sem cenas visualmente parecidas;
+a de maior nota abre o vídeo (gancho). Com `--ordem musica` (padrão) a música também conta: música agitada
+favorece cenas com mais movimento (até +0,5 na nota) e os trechos fortes da música recebem as cenas que mais
+andam, os calmos as tomadas lentas. `--ordem voo` mantém a ordem cronológica.

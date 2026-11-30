@@ -105,7 +105,7 @@ def _montar(args, formato: str) -> int:
     montagem.executar(pasta, formato, Path(args.musica), args.duracao, args.inicio_musica, _tratamento(args, pasta),
                       args.rampa if args.speed_ramp else 1.0, args.lento, p_min, p_max, getattr(args, "modo", "fixo"),
                       args.titulo, args.subtitulo, 0.0 if args.sem_fade else 0.6,
-                      versao if versao == "nova" else int(versao))
+                      versao if versao == "nova" else int(versao), args.ordem)
     return 0
 
 
@@ -135,6 +135,8 @@ def _args_montagem(p: argparse.ArgumentParser, duracao: float, plano_min: float,
     p.add_argument("--plano-max", type=float, default=plano_max,
                    help=f"plano mais longo (s, padrão {plano_max:g}); música forte = planos curtos, calma = longos")
     p.add_argument("--plano", type=float, help="duração fixa de todos os planos (s); ignora --plano-min/--plano-max")
+    p.add_argument("--ordem", choices=("musica", "voo"), default="musica",
+                   help="musica = cenas casadas com a energia da música (padrão); voo = ordem cronológica")
     p.add_argument("--versao", default="1",
                    help="1 = montagem padrão; 2, 3… = alternativas com outras cenas; 'nova' = próxima livre")
     p.add_argument("--titulo", help="texto na tela no começo (ex.: \"Saquarema · RJ\")")

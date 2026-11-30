@@ -188,6 +188,8 @@ def _montar_args(comando: str, o: dict) -> list[str]:
         num("plano_max", "--plano-max")
         if str(o.get("versao", "")).strip().lower() == "nova":
             a.extend(["--versao", "nova"])
+        if o.get("ordem") in ("musica", "voo"):
+            a.extend(["--ordem", o["ordem"]])
         txt("titulo", "--titulo")
         txt("subtitulo", "--subtitulo")
         flag("speed_ramp", "--speed-ramp")
