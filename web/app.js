@@ -33,7 +33,12 @@ function aviso(msg, tipo = "erro", ms = 6000) {
   clearTimeout(aviso.t); aviso.t = setTimeout(() => a.classList.add("oculto"), ms);
 }
 const fmtT = s => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, "0")}`;
-const curto = a => (a.match(/_(\d{4})_[A-Z]?\./) || [, a.slice(0, 14)])[1];
+// mesmo critério de midia.nome_curto: número da DJI, senão número final do nome, senão o começo
+const curto = a => {
+  const dji = a.match(/_(\d{4})_[A-Z]?\./); if (dji) return dji[1];
+  const stem = a.replace(/\.[^.]+$/, ""), fim = stem.match(/(\d+)$/);
+  return fim ? "#" + fim[1] : stem.slice(0, 14);
+};
 function vazio(el, txt) { el.innerHTML = `<div class="vazio">${txt}</div>`; }
 
 // ------------------------------------------------------------------ início
@@ -67,8 +72,32 @@ async function carregarVoo() {
   const t = E.voo.triagem;
   $("#info-voo").innerHTML = `${E.voo.videos} vídeos · ${t ? `${t.resumo.cenas_selecionadas} cenas boas` : "não triado"}<br>`
     + `${E.voo.espaco_livre_gb} GB livres no disco`;
+  aplicarProjeto(E.voo.projeto || {});
   renderTriagem(); renderCorRes(); renderFinais();
   if ($("#aba-vertical").classList.contains("ativa")) carregarVertical();
+}
+
+// ajustes guardados por voo em _saida/projeto.json (o título de um voo não vaza para outro)
+const CAMPOS_VOO = ["titulo", "subtitulo", "musica", "inicio_musica"];
+function aplicarProjeto(p) {
+  for (const k of CAMPOS_VOO) {
+    const padrao = k === "musica" ? guardado("m-musica", "") : "";  // a última música usada serve de sugestão
+    $("#m-" + k).value = p[k] ?? padrao;
+  }
+  if (p.cor) { E.cor = { ...E.cor, ...p.cor }; sincronizarCor(); }
+  analisarMusica();
+}
+let projetoT, projetoPend = {};
+function salvarProjeto(ajustes) {
+  if (!E.pasta) return;
+  Object.assign(projetoPend, ajustes);
+  clearTimeout(projetoT);
+  const pasta = E.pasta;
+  projetoT = setTimeout(async () => {
+    const corpo = { pasta, ajustes: projetoPend }; projetoPend = {};
+    try { const p = await api("/api/projeto", corpo); if (E.voo && E.pasta === pasta) E.voo.projeto = p; }
+    catch (e) { aviso(e.message); }
+  }, 400);
 }
 
 // ------------------------------------------------------------------ abas
@@ -148,6 +177,7 @@ $("#bt-triagem").onclick = () => {
     const v = $("#t-" + k).value; if (v !== "") o[k] = v;
   }
   o.corte_auto = $("#t-corte_auto").checked;
+  o.manter_manuais = $("#t-manter_manuais").checked;
   rodar("triagem", o, carregarVoo);
 };
 
@@ -164,16 +194,24 @@ function montarCor() {
   }
   const sel = $("#c-lut");
   for (const l of E.inicio.luts) sel.add(new Option(l.nome + (l.log ? "  (D-Log — não usar em perfil Normal)" : ""), l.nome));
-  $("#c-intensidade").value = E.cor.intensidade;
-  $("#c-lut").value = E.cor.lut;
-  $("#c-lut_intensidade").value = E.cor.lut_intensidade;
+  sincronizarCor();
   $("#c-intensidade").oninput = e => { E.cor.intensidade = +e.target.value; salvarCor(); };
   $("#c-lut").onchange = e => { E.cor.lut = e.target.value; salvarCor(); };
   $("#c-lut_intensidade").oninput = e => { E.cor.lut_intensidade = +e.target.value; salvarCor(); };
-  salvarCor();
+  atualizarCor();
+}
+function sincronizarCor() {
+  $("#c-intensidade").value = E.cor.intensidade;
+  $("#c-lut").value = E.cor.lut;
+  $("#c-lut_intensidade").value = E.cor.lut_intensidade;
+  atualizarCor();
 }
 function salvarCor() {
   guardar("cor", E.cor);
+  salvarProjeto({ cor: { ...E.cor } });
+  atualizarCor();
+}
+function atualizarCor() {
   $$("#looks button").forEach(b => b.classList.toggle("ativo", b.dataset.look === E.cor.look));
   $("#o-intensidade").textContent = (+E.cor.intensidade).toFixed(1);
   $("#o-lut").textContent = (+E.cor.lut_intensidade).toFixed(2);
@@ -279,9 +317,12 @@ const CFG_FMT = {
 };
 function montarFormato() {
   $$("#formatos button").forEach(b => b.onclick = () => { E.formato = b.dataset.fmt; guardar("formato", E.formato); aplicarFormato(true); });
-  for (const k of ["titulo", "subtitulo", "musica"]) {
-    const el = $("#m-" + k); el.value = guardado("m-" + k, "");
-    el.addEventListener("change", () => guardar("m-" + k, el.value));
+  for (const k of CAMPOS_VOO) {
+    const el = $("#m-" + k);
+    el.addEventListener("change", () => {
+      if (k === "musica") guardar("m-musica", el.value);
+      salvarProjeto({ [k]: el.value });
+    });
   }
   $("#m-speed_ramp").checked = guardado("m-speed_ramp", false);
   $("#m-speed_ramp").onchange = e => guardar("m-speed_ramp", e.target.checked);
@@ -312,7 +353,7 @@ function ajustarPlanos(mexeu) {
 }
 $("#bt-musica").onclick = async () => {
   const r = await api("/api/escolher", { tipo: "musica", inicial: $("#m-musica").value });
-  if (r.caminho) { $("#m-musica").value = r.caminho; guardar("m-musica", r.caminho); analisarMusica(); }
+  if (r.caminho) { $("#m-musica").value = r.caminho; guardar("m-musica", r.caminho); salvarProjeto({ musica: r.caminho }); analisarMusica(); }
 };
 let analiseT;
 function analisarMusica() {
@@ -336,7 +377,8 @@ function gerar(outra) {
   const o = { ...opcoesCor(), musica, duracao: $("#m-duracao").value,
     plano_min: $("#m-plano_min").value, plano_max: $("#m-plano_max").value, versao: outra ? "nova" : "",
     titulo: $("#m-titulo").value.trim(), subtitulo: $("#m-subtitulo").value.trim(),
-    speed_ramp: $("#m-speed_ramp").checked, sem_fade: $("#m-sem_fade").checked, ordem: $("#m-ordem").value };
+    speed_ramp: $("#m-speed_ramp").checked, sem_fade: $("#m-sem_fade").checked, ordem: $("#m-ordem").value,
+    normalizar: $("#m-normalizar").checked };
   const ini = $("#m-inicio_musica").value; if (ini !== "") o.inicio_musica = ini;
   if (E.formato !== "reels") o.resolucao = E.formato === "youtube1080" ? "1080" : "4k";
   $("#res-montar").innerHTML = "";
@@ -351,7 +393,8 @@ function gerar(outra) {
 // ------------------------------------------------------------------ 5. takes
 $("#bt-takes").onclick = () => {
   if (!exigeTriagem()) return;
-  rodar("takes", { ...opcoesCor(), formato: $("#k-formato").value, uhd: $("#k-uhd").checked });
+  rodar("takes", { ...opcoesCor(), formato: $("#k-formato").value, uhd: $("#k-uhd").checked,
+    normalizar: $("#k-normalizar").checked });
 };
 $("#bt-abrir-takes").onclick = () => abrir("_saida/takes");
 

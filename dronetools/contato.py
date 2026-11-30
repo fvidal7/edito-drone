@@ -1,10 +1,11 @@
 """Contact sheet: uma imagem JPG com miniatura, nota e status de cada cena da triagem."""
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageFont
+
+from . import midia
 
 COLUNAS = 5
 LARG = 360
@@ -30,9 +31,7 @@ def _fonte(tamanho: int, negrito: bool = False):
         return ImageFont.load_default(size=tamanho)
 
 
-def _nome_curto(arquivo: str) -> str:
-    m = re.search(r"_(\d{4})_[A-Z]?\.", arquivo)
-    return m.group(1) if m else Path(arquivo).stem[:16]
+_nome_curto = midia.nome_curto  # mantido para os módulos que importam daqui
 
 
 def _cor_nota(nota: float) -> tuple[int, int, int]:

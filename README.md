@@ -8,11 +8,12 @@ Roda no Windows com ffmpeg + Python. Os originais **nunca** são alterados: tudo
 ```powershell
 winget install Gyan.FFmpeg
 py -3.12 -m venv .venv
-.venv\Scripts\pip install -r requirements.txt
+.venv\Scripts\pip install -r requirements.lock
 .venv\Scripts\python drone.py checar
 ```
 
-`checar` mostra os encoders escolhidos: NVENC se houver GPU NVIDIA, senão Intel QuickSync, AMD AMF ou software.
+`checar` mostra os encoders escolhidos (NVENC se houver GPU NVIDIA, senão Intel QuickSync, AMD AMF ou software) e
+confere as bibliotecas. `requirements.lock` tem as versões testadas; `requirements.txt` só as faixas.
 
 ## Interface (recomendado)
 
@@ -49,8 +50,29 @@ cortados pela análise do movimento: tranco/arrancada brusca, freada, ou drone p
 de terminar) um movimento, até no máximo 6s por ponta (`--sem-corte-auto` desliga). Esses trechos aparecem na
 triagem como cenas "fora" com o motivo (ex.: `início: parado antes de mover`) — um clique reativa se o corte errou.
 A nota das cenas considera também quão constante é o movimento, e cada cena guarda uma curva de qualidade que a
-montagem usa para pegar o **melhor pedaço** da cena (não mais o do meio). Rodar a triagem de novo refaz as
-seleções (a anterior fica em `triagem.anterior.json`).
+montagem usa para pegar o **melhor pedaço** da cena (não mais o do meio).
+
+Rodar a triagem de novo **mantém as suas escolhas**: cenas que você incluiu ou tirou à mão (e trechos com
+`"manual": true` no JSON) ficam como estão, as cenas mantêm o ID quando o trecho é praticamente o mesmo e o
+recorte 9:16 manual acompanha a cena. Para refazer tudo do zero: `--ignorar-manuais` (ou desmarque "Manter minhas
+escolhas manuais" nos ajustes). A triagem anterior fica em `triagem.anterior.json`, e cada escolha sua fica
+registrada em `triagem\escolhas.jsonl` (o gabarito usado para medir o acerto).
+
+Os arquivos entram na ordem natural do nome (`voo-2` antes de `voo-10`).
+
+### Laboratório
+
+`drone.py laboratorio <pasta> [--tremor-max 0.15 ...]` reavalia um voo já triado pelo cache, em segundos e sem
+gravar nada: mostra quantas cenas passariam com outros limites e quantas das suas escolhas batem com o automático.
+
+## Testes
+
+```powershell
+.venv\Scripts\python -m unittest discover -s tests -t .
+```
+
+Inclui uma regressão com os voos reais (reavaliar o cache tem que reproduzir o `triagem.json`); outros voos via
+variável `EDITO_VOOS` (pastas separadas por `;`).
 
 ## Onde fica cada coisa (`<pasta>\_saida\`)
 
@@ -62,6 +84,8 @@ seleções (a anterior fica em `triagem.anterior.json`).
 | `vertical\` | `enquadramento.json` (edite `x` e ponha `"manual": true`), folha do recorte |
 | `reels\<musica>\`, `youtube\<musica>\` | planos limpos (sem título) para ajustes no CapCut, storyboard, `montagem.json` |
 | `takes\` | takes soltos tratados |
+| `logs\` | log completo de cada tarefa rodada pela interface |
+| `projeto.json` | título, música e cor deste voo (a interface preenche sozinha) |
 
 ## Entrega
 
@@ -72,7 +96,9 @@ seleções (a anterior fica em `triagem.anterior.json`).
 
 Cortes na batida da música (BPM via librosa), trecho mais forte da música escolhido automaticamente
 (ou `--inicio-musica`), gancho com a melhor cena, `--speed-ramp` para rampa 1x→2x→1x em takes lentos,
-título opcional com fade, fade de saída (`--sem-fade` desliga).
+título opcional com fade, fade de saída (`--sem-fade` desliga). O brilho das cenas é aproximado da mediana do
+voo para não haver saltos de exposição entre planos (`--sem-normalizar` desliga; vale também para `takes`).
+Um render que falha ou é cancelado não apaga a versão anterior: tudo é feito numa pasta temporária.
 
 Reels de 15 a 60s. Cada plano dura entre `--plano-min` e `--plano-max` (padrão 1,5–3,5s no Reels e 3–6s no
 YouTube; `--plano 2` fixa): partes fortes da música ganham planos curtos, partes calmas planos longos, e

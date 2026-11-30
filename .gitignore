@@ -10,3 +10,6 @@ _saida/
 # Claude Code: arquivos locais
 .claude/worktrees/
 .claude/settings.local.json
+
+# cache local (análise de músicas)
+cache/

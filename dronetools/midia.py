@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import functools
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -34,11 +35,42 @@ def versao_ffmpeg() -> str:
     return out.splitlines()[0] if out else "?"
 
 
+def chave_natural(nome: str) -> list:
+    """Ordenação natural: 'voo-2' antes de 'voo-10' (nomes da DJI têm data/hora e já ficam em ordem)."""
+    return [int(p) if p.isdigit() else p.lower() for p in re.split(r"(\d+)", nome)]
+
+
+def nome_curto(arquivo: str) -> str:
+    """Rótulo curto de um arquivo: o número da DJI (DJI_..._0123_D.MP4 -> 0123), senão o número
+    final do nome (trilhao-12.mp4 -> #12), senão o começo do nome."""
+    m = re.search(r"_(\d{4})_[A-Z]?\.", arquivo)
+    if m:
+        return m.group(1)
+    stem = Path(arquivo).stem
+    m = re.search(r"(\d+)$", stem)
+    if m:
+        return f"#{m.group(1)}"
+    return stem[:16]
+
+
+def sobreposicao(a0: float, a1: float, b0: float, b1: float) -> float:
+    """Segundos em comum entre os intervalos [a0, a1] e [b0, b1]."""
+    return max(0.0, min(a1, b1) - max(a0, b0))
+
+
+def iou(a0: float, a1: float, b0: float, b1: float) -> float:
+    """Sobreposição / união de dois intervalos (1 = iguais, 0 = disjuntos)."""
+    inter = sobreposicao(a0, a1, b0, b1)
+    uniao = max(a1, b1) - min(a0, b0)
+    return inter / uniao if uniao > 0 else 0.0
+
+
 def listar_videos(pasta: Path) -> list[Path]:
-    """Vídeos da pasta do voo (não recursivo; ignora _saida e arquivos ocultos)."""
+    """Vídeos da pasta do voo em ordem natural (não recursivo; ignora _saida e arquivos ocultos)."""
     return sorted(
-        p for p in pasta.iterdir()
-        if p.is_file() and p.suffix.lower() in EXTENSOES_VIDEO and not p.name.startswith(".")
+        (p for p in pasta.iterdir()
+         if p.is_file() and p.suffix.lower() in EXTENSOES_VIDEO and not p.name.startswith(".")),
+        key=lambda p: chave_natural(p.name),
     )
 
 

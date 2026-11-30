@@ -63,23 +63,35 @@ def _chave_cache(info: midia.InfoVideo) -> dict:
             "lado": LADO_ANALISE, "fps_alvo": FPS_ALVO}
 
 
+def ler_cache(info: midia.InfoVideo, dir_cache: Path, limiar_cena: float, validar: bool = True) -> dict | None:
+    """Medições guardadas de um arquivo, ou None se não houver (ou se o arquivo mudou, com `validar`).
+    Não decodifica nada: é o que permite reavaliar um voo inteiro em segundos (laboratório, testes)."""
+    arq_npz = dir_cache / f"{info.caminho.stem}.npz"
+    arq_meta = dir_cache / f"{info.caminho.stem}.json"
+    if not (arq_npz.exists() and arq_meta.exists()):
+        return None
+    try:
+        meta = json.loads(arq_meta.read_text(encoding="utf-8"))
+        if validar and meta.get("chave") != {**_chave_cache(info), "limiar_cena": limiar_cena}:
+            return None
+        dados = dict(np.load(arq_npz))
+        dados["cortes"] = meta["cortes"]
+        dados["fps_analise"] = meta["fps_analise"]
+        dados["do_cache"] = True
+        return dados
+    except Exception:  # noqa: BLE001 — cache ilegível = sem cache
+        return None
+
+
 def analisar(info: midia.InfoVideo, dir_cache: Path, metodo: str, limiar_cena: float) -> dict:
     """Mede tudo por frame (≈15 fps) e guarda em cache. Retorna dict de arrays."""
     arq_npz = dir_cache / f"{info.caminho.stem}.npz"
     arq_meta = dir_cache / f"{info.caminho.stem}.json"
     dir_thumbs = dir_cache / info.caminho.stem
     chave = {**_chave_cache(info), "limiar_cena": limiar_cena}
-    if arq_npz.exists() and arq_meta.exists():
-        try:
-            meta = json.loads(arq_meta.read_text(encoding="utf-8"))
-            if meta.get("chave") == chave:
-                dados = dict(np.load(arq_npz))
-                dados["cortes"] = meta["cortes"]
-                dados["fps_analise"] = meta["fps_analise"]
-                dados["do_cache"] = True
-                return dados
-        except Exception:
-            pass
+    dados = ler_cache(info, dir_cache, limiar_cena)
+    if dados is not None:
+        return dados
 
     dir_thumbs.mkdir(parents=True, exist_ok=True)
     passo = max(1, round(info.fps / FPS_ALVO))
@@ -184,6 +196,18 @@ class Cena:
     miniatura: str = ""
     curva_t0: float = 0.0    # s no arquivo do 1º ponto da curva
     curva: list = field(default_factory=list)  # qualidade 0-1 a cada PASSO_CURVA s (melhor pedaço na montagem)
+    manual: bool = False     # escolhida/ajustada à mão: rodar a triagem de novo mantém como está
+
+
+def foi_manual(c: dict) -> bool:
+    """A cena foi mexida à mão? Marcada pela interface, ou deduzida de triagens antigas: o automático
+    sempre aprova sem motivo e descarta com motivo, então aprovada com motivo (reativada) ou fora sem
+    motivo (tirada) só pode ser escolha sua; início diferente do início da curva = editado no JSON."""
+    if c.get("manual"):
+        return True
+    if bool(c.get("selecionada")) == bool(c.get("motivo")):
+        return True
+    return "curva_t0" in c and abs(float(c["inicio"]) - float(c["curva_t0"])) > 0.05
 
 
 MOTIVOS = {"escuro": "escuro", "estourado": "estourado", "tremido": "tremido",
@@ -357,8 +381,10 @@ def _nota(dados: dict, s: dict, a: int, b: int, p: Parametros, nit_ref: float) -
     return round(float(nota), 1), metricas
 
 
-def avaliar(info: midia.InfoVideo, dados: dict, p: Parametros, nit_ref: float) -> tuple[list[Cena], dict]:
-    """Transforma as medições de um arquivo em trechos selecionados/descartados."""
+def avaliar(info: midia.InfoVideo, dados: dict, p: Parametros, nit_ref: float,
+            manuais: list[dict] | None = None) -> tuple[list[Cena], dict]:
+    """Transforma as medições de um arquivo em trechos selecionados/descartados. `manuais` = cenas
+    deste arquivo mexidas à mão numa triagem anterior (mantidas como estão)."""
     s = series(dados, p)
     t, fa = s["t"], s["fa"]
     n = len(t)
@@ -387,23 +413,48 @@ def avaliar(info: midia.InfoVideo, dados: dict, p: Parametros, nit_ref: float) -
         return round(float(t[k]) if k < n else float(min(info.duracao, t[-1] + 1 / fa)), 2)
 
     cenas: list[Cena] = []
+    passo_curva = max(1, int(round(PASSO_CURVA * fa)))
 
-    def adicionar(a: int, b: int, ok: bool, motivo: str):
+    def adicionar(a: int, b: int, ok: bool, motivo: str) -> Cena:
         nota, met = _nota(dados, s, a, b, p, nit_ref)
-        curva = []
-        if ok:  # média por janela de PASSO_CURVA s
-            passo = max(1, int(round(PASSO_CURVA * fa)))
-            curva = [round(float(qual[k:min(k + passo, b)].mean()), 2) for k in range(a, b, passo)]
-        cenas.append(Cena(id="", arquivo=nome, inicio=tempo(a), fim=tempo(b),
-                          duracao=round(tempo(b) - tempo(a), 2), orientacao=info.orientacao,
-                          selecionada=ok, nota=nota, motivo=motivo, metricas=met,
-                          curva_t0=tempo(a), curva=curva))
+        # média por janela de PASSO_CURVA s; também nas descartadas (se você reativar, a montagem usa)
+        curva = [round(float(qual[k:min(k + passo_curva, b)].mean()), 2) for k in range(a, b, passo_curva)]
+        c = Cena(id="", arquivo=nome, inicio=tempo(a), fim=tempo(b),
+                 duracao=round(tempo(b) - tempo(a), 2), orientacao=info.orientacao,
+                 selecionada=ok, nota=nota, motivo=motivo, metricas=met,
+                 curva_t0=tempo(a), curva=curva)
+        cenas.append(c)
+        return c
+
+    # trechos escolhidos/ajustados à mão numa triagem anterior entram como estavam; as cenas
+    # automáticas são recortadas em volta deles
+    faixas_manuais = []
+    for m in sorted(manuais or [], key=lambda c: c["inicio"]):
+        a, b = int(np.searchsorted(t, m["inicio"])), int(np.searchsorted(t, m["fim"]))
+        if b > a:
+            faixas_manuais.append((a, b, m))
+
+    def fora_dos_manuais(a: int, b: int) -> list[tuple[int, int]]:
+        pedacos = [(a, b)]
+        for ma, mb, _ in faixas_manuais:
+            novos = []
+            for x, y in pedacos:
+                if mb <= x or ma >= y:
+                    novos.append((x, y))
+                    continue
+                if x < ma:
+                    novos.append((x, ma))
+                if mb < y:
+                    novos.append((mb, y))
+            pedacos = novos
+        return pedacos
 
     # pontas cortadas aparecem como cenas descartadas (dá para reativar na triagem se o corte errou)
-    for lado_, (a, b), mot in (("início", (0, int(np.searchsorted(t, ci))), motivo_ci or "decolagem/arranque"),
-                               ("fim", (int(np.searchsorted(t, info.duracao - cf)), n), motivo_cf or "pouso/parada")):
-        if (b - a) / fa >= 1.0:
-            adicionar(a, b, False, f"{lado_}: {mot}")
+    for lado_, (a0, b0), mot in (("início", (0, int(np.searchsorted(t, ci))), motivo_ci or "decolagem/arranque"),
+                                 ("fim", (int(np.searchsorted(t, info.duracao - cf)), n), motivo_cf or "pouso/parada")):
+        for a, b in fora_dos_manuais(a0, b0):
+            if (b - a) / fa >= 1.0:
+                adicionar(a, b, False, f"{lado_}: {mot}")
 
     # percorre cada cena detectada dentro da área útil
     limites = [0, *np.flatnonzero(quebra).tolist(), n]
@@ -413,18 +464,26 @@ def avaliar(info: midia.InfoVideo, dados: dict, p: Parametros, nit_ref: float) -
         bom[b0:] = False
         ruim_aqui = ruim & bom
         bom &= ~ruim
-        for a, b in _corridas(bom):
-            if (b - a) / fa >= p.dur_min:
-                adicionar(a, b, True, "")
-            elif (b - a) / fa >= 0.5:
-                adicionar(a, b, False, f"curto (<{p.dur_min:g}s)")
-        for a, b in _corridas(ruim_aqui):
-            if (b - a) / fa < 0.5:
-                continue
-            contagem = {k: int(v[a:b].sum()) for k, v in flags.items()}
-            principais = [MOTIVOS[k] for k, c in sorted(contagem.items(), key=lambda kv: -kv[1])
-                          if c >= 0.3 * (b - a)]
-            adicionar(a, b, False, ", ".join(principais[:2]) or "instável")
+        for a1, b1 in _corridas(bom):
+            for a, b in fora_dos_manuais(a1, b1):
+                if (b - a) / fa >= p.dur_min:
+                    adicionar(a, b, True, "")
+                elif (b - a) / fa >= 0.5:
+                    adicionar(a, b, False, f"curto (<{p.dur_min:g}s)")
+        for a1, b1 in _corridas(ruim_aqui):
+            for a, b in fora_dos_manuais(a1, b1):
+                if (b - a) / fa < 0.5:
+                    continue
+                contagem = {k: int(v[a:b].sum()) for k, v in flags.items()}
+                principais = [MOTIVOS[k] for k, c in sorted(contagem.items(), key=lambda kv: -kv[1])
+                              if c >= 0.3 * (b - a)]
+                adicionar(a, b, False, ", ".join(principais[:2]) or "instável")
+
+    for a, b, m in faixas_manuais:  # nota e curva recalculadas; limites, escolha e ID mantidos
+        c = adicionar(a, b, bool(m["selecionada"]), m.get("motivo", ""))
+        c.inicio, c.fim = round(float(m["inicio"]), 2), round(min(float(m["fim"]), info.duracao), 2)
+        c.duracao = round(c.fim - c.inicio, 2)
+        c.id, c.manual = m.get("id", ""), True
 
     cenas.sort(key=lambda c: c.inicio)
     resumo_arq = {
@@ -452,7 +511,76 @@ def _miniatura_mais_proxima(dir_thumbs: Path, t: float) -> Path | None:
     return min(candidatos, key=lambda c: abs(int(c.stem) - t))
 
 
-def executar(pasta: Path, p: Parametros, jobs: int = 2, decodificador: str = "auto") -> Path:
+def _numero_id(i: str) -> int:
+    return int(i[1:]) if len(i) > 1 and i[0] == "c" and i[1:].isdigit() else 0
+
+
+def atribuir_ids(cenas: list[Cena], anterior: dict | None) -> tuple[int, int]:
+    """IDs estáveis entre triagens: a cena mantém o ID da cena anterior do mesmo arquivo com que mais se
+    sobrepõe (≥ 50 %); as novas ganham números nunca usados neste voo. Devolve (próximo ID livre,
+    quantas mantiveram o ID)."""
+    antigas = (anterior or {}).get("cenas", [])
+    proximo = max([int((anterior or {}).get("proximo_id", 1))] + [_numero_id(c["id"]) + 1 for c in antigas])
+    usados = {c.id for c in cenas if c.id}  # manuais já vêm com o ID antigo
+    mantidos = len(usados)
+    por_arquivo: dict[str, list[dict]] = {}
+    for c in antigas:
+        por_arquivo.setdefault(c["arquivo"], []).append(c)
+    pares = []  # (sobreposição, nova, id antigo): os melhores casamentos primeiro
+    for k, c in enumerate(cenas):
+        if c.id:
+            continue
+        for a in por_arquivo.get(c.arquivo, []):
+            s = midia.iou(c.inicio, c.fim, a["inicio"], a["fim"])
+            if s >= 0.5:
+                pares.append((s, k, a["id"]))
+    for _, k, id_antigo in sorted(pares, reverse=True):
+        if not cenas[k].id and id_antigo not in usados:
+            cenas[k].id = id_antigo
+            usados.add(id_antigo)
+            mantidos += 1
+    for c in cenas:
+        if not c.id:
+            while f"c{proximo:03d}" in usados:
+                proximo += 1
+            c.id = f"c{proximo:03d}"
+            usados.add(c.id)
+            proximo += 1
+    return proximo, mantidos
+
+
+def avaliar_voo(infos: dict[str, midia.InfoVideo], resultados: dict[str, dict], p: Parametros,
+                anterior: dict | None = None, manter_manuais: bool = True) -> tuple[list[Cena], list[dict], dict]:
+    """Medições de todos os arquivos (por nome, na ordem do voo) -> cenas com nota e IDs estáveis.
+    Só cálculo, sem ler vídeo: a triagem, o laboratório e os testes passam por aqui."""
+    # referência de nitidez do voo todo (para a nota ser comparável entre arquivos)
+    p90s = [np.percentile(d["nitidez"], 90) for d in resultados.values() if len(d["nitidez"])]
+    nit_ref = float(np.median(p90s)) if p90s else 1.0
+
+    manuais: dict[str, list[dict]] = {}
+    if anterior and manter_manuais:
+        for c in anterior.get("cenas", []):
+            if foi_manual(c):
+                manuais.setdefault(c["arquivo"], []).append(c)
+
+    cenas: list[Cena] = []
+    arquivos = []
+    for nome, info in infos.items():
+        if nome not in resultados:
+            arquivos.append({"arquivo": nome, "erro": "falha na decodificação"})
+            continue
+        cs, resumo = avaliar(info, resultados[nome], p, nit_ref, manuais.get(nome))
+        cenas.extend(cs)
+        arquivos.append(resumo)
+
+    proximo_id, ids_mantidos = atribuir_ids(cenas, anterior)
+    return cenas, arquivos, {"proximo_id": proximo_id, "ids_mantidos": ids_mantidos,
+                             "manuais_antes": sum(len(v) for v in manuais.values()),
+                             "manuais_mantidas": sum(1 for c in cenas if c.manual)}
+
+
+def executar(pasta: Path, p: Parametros, jobs: int = 2, decodificador: str = "auto",
+             manter_manuais: bool = True) -> Path:
     from . import contato
 
     pasta = pasta.resolve()
@@ -493,26 +621,24 @@ def executar(pasta: Path, p: Parametros, jobs: int = 2, decodificador: str = "au
             print(f"  [{k:>2}/{len(videos)}] {v.name}  {inf.duracao:5.1f}s  {inf.orientacao:<10} ({origem})",
                   flush=True)
 
-    # referência de nitidez do voo todo (para a nota ser comparável entre arquivos)
-    p90s = [np.percentile(d["nitidez"], 90) for d in resultados.values() if len(d["nitidez"])]
-    nit_ref = float(np.median(p90s)) if p90s else 1.0
+    arq_json = saida / "triagem.json"
+    anterior = None
+    if arq_json.exists():
+        try:
+            anterior = json.loads(arq_json.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            print(f"AVISO: triagem.json anterior ilegível ({e}); começando do zero", file=sys.stderr)
 
-    cenas: list[Cena] = []
-    arquivos = []
-    for v in videos:
-        if v not in resultados:
-            arquivos.append({"arquivo": v.name, "erro": "falha na decodificação"})
-            continue
-        cs, resumo = avaliar(infos[v], resultados[v], p, nit_ref)
-        cenas.extend(cs)
-        arquivos.append(resumo)
+    cenas, arquivos, ids = avaliar_voo({v.name: infos[v] for v in videos},
+                                       {v.name: d for v, d in resultados.items()}, p, anterior, manter_manuais)
+    proximo_id, ids_mantidos = ids["proximo_id"], ids["ids_mantidos"]
+    n_manuais, n_mantidas = ids["manuais_antes"], ids["manuais_mantidas"]
 
     if dir_thumbs.exists():
         for velho in dir_thumbs.glob("*.jpg"):
             velho.unlink()
     dir_thumbs.mkdir(exist_ok=True)
-    for k, c in enumerate(cenas, 1):
-        c.id = f"c{k:03d}"
+    for c in cenas:
         origem = _miniatura_mais_proxima(dir_cache / Path(c.arquivo).stem, (c.inicio + c.fim) / 2)
         if origem:
             destino = dir_thumbs / f"{c.id}.jpg"
@@ -521,27 +647,31 @@ def executar(pasta: Path, p: Parametros, jobs: int = 2, decodificador: str = "au
 
     sel = [c for c in cenas if c.selecionada]
     doc = {
-        "versao": 1,
+        "versao": 2,
         "gerado_em": datetime.now().isoformat(timespec="seconds"),
         "pasta": str(pasta),
-        "instrucoes": ("Edite 'selecionada' (true/false), 'inicio' e 'fim' (segundos no arquivo "
-                       "original) à vontade. As próximas etapas usam só as cenas com selecionada=true."),
+        "instrucoes": ("Edite 'selecionada' (true/false), 'inicio' e 'fim' (segundos no arquivo original) "
+                       "à vontade e ponha 'manual': true para a cena ser mantida quando a triagem rodar de "
+                       "novo. As próximas etapas usam só as cenas com selecionada=true."),
         "parametros": asdict(p),
         "decodificador": metodo,
+        "proximo_id": proximo_id,
         "resumo": {
             "arquivos": len(videos),
             "duracao_total_s": round(sum(i.duracao for i in infos.values()), 1),
             "cenas_selecionadas": len(sel),
             "duracao_selecionada_s": round(sum(c.duracao for c in sel), 1),
             "cenas_descartadas": len(cenas) - len(sel),
+            "cenas_manuais": n_mantidas,
         },
         "cenas": [asdict(c) for c in cenas],
         "arquivos": arquivos,
     }
-    arq_json = saida / "triagem.json"
     if arq_json.exists():
         os.replace(arq_json, saida / "triagem.anterior.json")
-    arq_json.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp = arq_json.with_suffix(".tmp")
+    tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, arq_json)
 
     arq_folha = saida / "contact_sheet.jpg"
     contato.gerar(doc, saida, arq_folha,
@@ -550,6 +680,14 @@ def executar(pasta: Path, p: Parametros, jobs: int = 2, decodificador: str = "au
     r = doc["resumo"]
     print(f"\n{r['cenas_selecionadas']} cenas selecionadas ({r['duracao_selecionada_s']}s de "
           f"{r['duracao_total_s']}s), {r['cenas_descartadas']} descartadas — {time.time() - t0:.0f}s")
+    if anterior:
+        print(f"{ids_mantidos} de {len(cenas)} cenas mantiveram o ID da triagem anterior")
+        if manter_manuais:
+            perdidas = n_manuais - n_mantidas
+            print(f"{n_mantidas} escolhas manuais mantidas"
+                  + (f" ({perdidas} não couberam mais no arquivo e foram descartadas)" if perdidas > 0 else ""))
+        else:
+            print(f"escolhas manuais ignoradas a pedido ({n_manuais} na triagem anterior, que fica em triagem.anterior.json)")
     print(f"JSON:          {arq_json}")
     print(f"contact sheet: {arq_folha}")
     return arq_json

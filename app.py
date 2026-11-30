@@ -18,15 +18,20 @@ import webbrowser
 from collections import deque
 from pathlib import Path
 
+from datetime import datetime
+
 from flask import Flask, abort, jsonify, request, send_file, send_from_directory
 
-from dronetools import cor, midia
+from dronetools import cor, gabarito, midia
 
 RAIZ = Path(__file__).resolve().parent
 WEB = RAIZ / "web"
 PYTHON = sys.executable
 PASTA_DRONE = Path.home() / "Documents" / "Drone"
 PASTA_MUSICAS = [Path.home() / "Documents" / "baixarmp3", Path.home() / "Music"]
+EXTENSOES_AUDIO = {".mp3", ".m4a", ".wav", ".flac", ".aac", ".ogg"}
+# ajustes que a interface guarda por voo em <pasta>/_saida/projeto.json
+CHAVES_PROJETO = {"titulo": str, "subtitulo": str, "musica": str, "inicio_musica": str, "cor": dict}
 
 app = Flask(__name__, static_folder=None)
 app.json.sort_keys = False  # mantém a ordem dos looks
@@ -81,6 +86,7 @@ class Job:
         self.inicio = 0.0
         self.fim = 0.0
         self.cancelado = False
+        self.arq_log: Path | None = None
         self.trava = threading.Lock()
 
     @property
@@ -95,25 +101,43 @@ class Job:
             self.log.clear()
             self.codigo, self.inicio, self.fim = None, time.time(), 0.0
             self.cancelado = False
+            self.arq_log = None
+            try:  # log completo da tarefa em <pasta>/_saida/logs (o da tela guarda só as últimas linhas)
+                dir_logs = Path(pasta) / midia.PASTA_SAIDA / "logs"
+                dir_logs.mkdir(parents=True, exist_ok=True)
+                self.arq_log = dir_logs / f"{datetime.now():%Y%m%d-%H%M%S}_{comando}.log"
+            except OSError:
+                pass
             env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
             cmd = [PYTHON, "-u", str(RAIZ / "drone.py"), comando, pasta, *args]
-            self.log.append("$ drone.py " + " ".join([comando, pasta, *args]))
+            self._anotar("$ drone.py " + " ".join([comando, pasta, *args]))
             self.proc = subprocess.Popen(cmd, cwd=RAIZ, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                          env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             threading.Thread(target=self._ler, args=(self.proc,), daemon=True).start()
 
     def _ler(self, proc: subprocess.Popen) -> None:
         for linha in iter(proc.stdout.readline, b""):
-            self.log.append(linha.decode("utf-8", errors="replace").rstrip())
+            self._anotar(linha.decode("utf-8", errors="replace").rstrip())
         proc.wait()
         self.codigo, self.fim = proc.returncode, time.time()
+        self._anotar(f"[fim: código {self.codigo}, {self.fim - self.inicio:.0f}s]", so_arquivo=True)
+
+    def _anotar(self, linha: str, so_arquivo: bool = False) -> None:
+        if not so_arquivo:
+            self.log.append(linha)
+        if self.arq_log:
+            try:
+                with self.arq_log.open("a", encoding="utf-8") as f:
+                    f.write(linha + "\n")
+            except OSError:
+                pass
 
     def cancelar(self) -> None:
         if self.rodando:
             self.cancelado = True
             # /T derruba também os ffmpeg filhos
             subprocess.run(["taskkill", "/PID", str(self.proc.pid), "/T", "/F"], capture_output=True)
-            self.log.append("cancelado pelo usuário")
+            self._anotar("cancelado pelo usuário")
 
     def estado(self) -> dict:
         linhas = list(self.log)
@@ -166,6 +190,8 @@ def _montar_args(comando: str, o: dict) -> list[str]:
             num(k, f)
         if o.get("corte_auto") is False:
             a.append("--sem-corte-auto")
+        if o.get("manter_manuais") is False:
+            a.append("--ignorar-manuais")
     if comando in ("cor", "vertical", "reels", "youtube", "takes"):
         if comando == "cor":
             txt("looks", "--look")
@@ -196,6 +222,8 @@ def _montar_args(comando: str, o: dict) -> list[str]:
         num("rampa", "--rampa")
         num("lento", "--lento")
         flag("sem_fade", "--sem-fade")
+    if comando in ("reels", "youtube", "takes") and o.get("normalizar") is False:
+        a.append("--sem-normalizar")
     if comando == "reels":
         txt("modo", "--modo")
     if comando == "youtube":
@@ -209,6 +237,15 @@ def _montar_args(comando: str, o: dict) -> list[str]:
 
 
 # --------------------------------------------------------------------------- rotas: páginas e arquivos
+
+@app.before_request
+def so_local():
+    """Só atende quem chama pelo próprio PC: um site externo que aponte seu domínio para 127.0.0.1
+    (DNS rebinding) chega com outro cabeçalho Host e é recusado."""
+    host = (request.host or "").rsplit(":", 1)[0].strip("[]").lower()
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        abort(403, "acesso só pelo próprio computador")
+
 
 @app.get("/")
 def index():
@@ -270,9 +307,31 @@ def api_voo():
     return jsonify({
         "pasta": str(pasta), "nome": pasta.name,
         "videos": len(midia.listar_videos(pasta)),
-        "triagem": tri, "finais": finais, "cor": comparacoes,
+        "triagem": tri, "finais": finais, "cor": comparacoes, "projeto": _ler_projeto(pasta),
         "espaco_livre_gb": round(midia.espaco_livre(pasta) / 1e9, 1),
     })
+
+
+def _ler_projeto(pasta: Path) -> dict:
+    try:
+        return _ler_json(pasta / midia.PASTA_SAIDA / "projeto.json") or {}
+    except ValueError:
+        return {}
+
+
+@app.post("/api/projeto")
+def api_projeto():
+    """Guarda ajustes deste voo (título, música, cor…) para não vazarem para outro voo."""
+    d = request.get_json()
+    pasta = _pasta(d.get("pasta"))
+    proj = _ler_projeto(pasta)
+    for k, v in (d.get("ajustes") or {}).items():
+        if k in CHAVES_PROJETO and isinstance(v, CHAVES_PROJETO[k]):
+            proj[k] = v
+    arq = pasta / midia.PASTA_SAIDA / "projeto.json"
+    arq.parent.mkdir(parents=True, exist_ok=True)
+    _gravar_json(arq, proj)
+    return jsonify(proj)
 
 
 @app.post("/api/triagem/cena")
@@ -283,14 +342,16 @@ def api_triagem_cena():
         abort(409, "aguarde a triagem terminar")
     arq = pasta / midia.PASTA_SAIDA / "triagem" / "triagem.json"
     doc = _ler_json(arq) or abort(404)
-    for c in doc["cenas"]:
-        if c["id"] == d["id"]:
-            c["selecionada"] = bool(d["selecionada"])
+    cena = next((c for c in doc["cenas"] if c["id"] == d["id"]), None) or abort(404, "cena não encontrada")
+    cena["selecionada"] = bool(d["selecionada"])
+    cena["manual"] = True  # mantida como está se a triagem rodar de novo
     sel = [c for c in doc["cenas"] if c["selecionada"]]
     doc["resumo"]["cenas_selecionadas"] = len(sel)
     doc["resumo"]["duracao_selecionada_s"] = round(sum(c["duracao"] for c in sel), 1)
     doc["resumo"]["cenas_descartadas"] = len(doc["cenas"]) - len(sel)
+    doc["resumo"]["cenas_manuais"] = sum(1 for c in doc["cenas"] if c.get("manual"))
     _gravar_json(arq, doc)
+    gabarito.registrar(pasta, "incluir" if cena["selecionada"] else "tirar", cena)
     return jsonify(doc["resumo"])
 
 
@@ -302,13 +363,12 @@ def api_enquadramento():
     saida = pasta / midia.PASTA_SAIDA
     tri = _ler_json(saida / "triagem" / "triagem.json") or abort(404, "rode a triagem antes")
     planos = vertical.carregar_planos(saida / "vertical" / "enquadramento.json")
-    por_chave = {vertical._chave(p): p for p in planos.values()}
     cache = saida / "triagem" / "cache"
     itens = []
     for c in tri["cenas"]:
         if not c["selecionada"] or c["orientacao"] != "horizontal":
             continue
-        p = por_chave.get(vertical._chave(c))
+        p = vertical.plano_da_cena(planos, c)
         meio = (c["inicio"] + c["fim"]) / 2
         thumbs = sorted((cache / Path(c["arquivo"]).stem).glob("*.jpg"))
         img = min(thumbs, key=lambda f: abs(float(f.stem) - meio)) if thumbs else None
@@ -336,13 +396,15 @@ def api_enquadramento_cena():
     cena = next((c for c in tri["cenas"] if c["id"] == d["id"]), None) or abort(404)
     arq = saida / "vertical" / "enquadramento.json"
     arq.parent.mkdir(parents=True, exist_ok=True)
-    planos = vertical.carregar_planos(arq)
+    planos = vertical.migrar_planos(vertical.carregar_planos(arq), tri["cenas"])
     base = {k: cena[k] for k in ("arquivo", "inicio", "fim", "orientacao")}
     if d.get("automatico"):
         planos.pop(d["id"], None)  # volta a ser calculado na próxima vez
+        gabarito.registrar(pasta, "recorte_automatico", cena)
     else:
         x = min(0.85, max(0.15, float(d["x"])))
         planos[d["id"]] = {**base, "modo": "fixo", "x": round(x, 3), "manual": True}
+        gabarito.registrar(pasta, "recorte_manual", cena, x=round(x, 3))
     vertical.salvar_planos(arq, dict(sorted(planos.items())))
     return jsonify({"ok": True})
 
@@ -420,6 +482,8 @@ def api_musica():
     from dronetools import ritmo
 
     arq = Path(request.args.get("caminho", ""))
+    if arq.suffix.lower() not in EXTENSOES_AUDIO:
+        abort(400, "escolha um arquivo de áudio (mp3, m4a, wav, flac, aac, ogg)")
     if not arq.is_file():
         abort(404, "música não encontrada")
     dur = float(request.args.get("duracao", 20))
@@ -432,6 +496,7 @@ def api_musica():
 
 
 @app.errorhandler(400)
+@app.errorhandler(403)
 @app.errorhandler(404)
 @app.errorhandler(409)
 @app.errorhandler(422)

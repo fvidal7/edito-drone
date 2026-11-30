@@ -45,7 +45,7 @@ def escolher_amostras(cenas: list[dict], n: int) -> list[dict]:
             break
         if c not in escolhidas:
             escolhidas.append(c)
-    return sorted(escolhidas[:n], key=lambda c: (c["arquivo"], c["inicio"]))
+    return sorted(escolhidas[:n], key=lambda c: (midia.chave_natural(c["arquivo"]), c["inicio"]))
 
 
 def _quadro(info: midia.InfoVideo, t: float, cadeia: str | None, altura: int) -> Image.Image:

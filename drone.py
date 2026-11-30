@@ -28,13 +28,30 @@ def cmd_checar(_args) -> int:
         print(f"encoder {codec}: {midia.escolher_encoder(codec)}")
     nv = midia.encoder_disponivel("h264_nvenc")
     print(f"NVENC: {'disponível' if nv else 'indisponível (sem GPU NVIDIA) — usando alternativa acima'}")
-    for mod in ("scenedetect", "cv2", "numpy", "PIL"):
+    from importlib.metadata import PackageNotFoundError, version
+
+    faltando = False
+    for mod, pacote in (("scenedetect", "scenedetect"), ("cv2", "opencv-python"), ("numpy", "numpy"),
+                        ("PIL", "pillow"), ("librosa", "librosa"), ("scipy", "scipy"), ("flask", "flask")):
         try:
-            m = __import__(mod)
-            print(f"{mod}: {getattr(m, '__version__', 'ok')}")
-        except ImportError:
-            print(f"{mod}: FALTANDO — rode: .venv\\Scripts\\pip install -r requirements.txt")
-    return 0
+            __import__(mod)
+            print(f"{mod}: {version(pacote)}")
+        except Exception:  # noqa: BLE001 — import quebrado também conta como faltando
+            faltando = True
+            print(f"{mod}: FALTANDO")
+    opencvs = []
+    for pacote in ("opencv-python", "opencv-python-headless"):
+        try:
+            opencvs.append(f"{pacote} {version(pacote)}")
+        except PackageNotFoundError:
+            pass
+    if len(opencvs) > 1:
+        print(f"AVISO: dois pacotes do OpenCV instalados ({', '.join(opencvs)}); deixe só o opencv-python:\n"
+              "  .venv\\Scripts\\pip uninstall -y opencv-python-headless\n"
+              "  .venv\\Scripts\\pip install --force-reinstall --no-deps opencv-python")
+    if faltando:
+        print("rode: .venv\\Scripts\\pip install -r requirements.lock")
+    return 1 if faltando else 0
 
 
 def cmd_triagem(args) -> int:
@@ -46,8 +63,19 @@ def cmd_triagem(args) -> int:
         limiar_cena=args.limiar_cena, brilho_min=args.brilho_min,
         tremor_max=args.tremor_max, velocidade_max=args.velocidade_max,
     )
-    triagem.executar(Path(args.pasta), p, jobs=args.jobs, decodificador=args.decodificador)
+    triagem.executar(Path(args.pasta), p, jobs=args.jobs, decodificador=args.decodificador,
+                     manter_manuais=not args.ignorar_manuais)
     return 0
+
+
+def cmd_laboratorio(args) -> int:
+    from dronetools import laboratorio
+
+    mudancas = {k: getattr(args, k) for k in ("corte_inicio", "corte_fim", "acel_max", "dur_min", "brilho_min",
+                                              "tremor_max", "velocidade_max") if getattr(args, k) is not None}
+    if args.sem_corte_auto:
+        mudancas["corte_auto"] = False
+    return laboratorio.executar(Path(args.pasta), mudancas, not args.ignorar_manuais)
 
 
 def cmd_cor(args) -> int:
@@ -64,6 +92,11 @@ def _args_cor(p: argparse.ArgumentParser) -> None:
     p.add_argument("--intensidade", type=float, default=1.0, help="força do look (0-1.5)")
     p.add_argument("--lut", help="arquivo .cube ou nome de uma LUT da pasta de LUTs")
     p.add_argument("--lut-intensidade", type=float, default=0.7, help="mistura da LUT com o original (0-1)")
+
+
+def _arg_normalizar(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--sem-normalizar", action="store_true",
+                   help="não igualar o brilho entre as cenas (por padrão aproxima de leve da mediana do voo)")
 
 
 def _tratamento(args, pasta: Path):
@@ -105,7 +138,7 @@ def _montar(args, formato: str) -> int:
     montagem.executar(pasta, formato, Path(args.musica), args.duracao, args.inicio_musica, _tratamento(args, pasta),
                       args.rampa if args.speed_ramp else 1.0, args.lento, p_min, p_max, getattr(args, "modo", "fixo"),
                       args.titulo, args.subtitulo, 0.0 if args.sem_fade else 0.6,
-                      versao if versao == "nova" else int(versao), args.ordem)
+                      versao if versao == "nova" else int(versao), args.ordem, not args.sem_normalizar)
     return 0
 
 
@@ -122,7 +155,7 @@ def cmd_takes(args) -> int:
 
     pasta = Path(args.pasta)
     ids = [x.strip() for x in args.cenas.split(",")] if args.cenas else None
-    takes.executar(pasta, args.formato, ids, _tratamento(args, pasta), args.uhd)
+    takes.executar(pasta, args.formato, ids, _tratamento(args, pasta), args.uhd, not args.sem_normalizar)
     return 0
 
 
@@ -146,6 +179,7 @@ def _args_montagem(p: argparse.ArgumentParser, duracao: float, plano_min: float,
     p.add_argument("--lento", type=float, default=1.0, help="take é 'lento' abaixo desse movimento (%% do quadro/s)")
     p.add_argument("--sem-fade", action="store_true", help="sem escurecer no final")
     _args_cor(p)
+    _arg_normalizar(p)
 
 
 def cmd_looks(_args) -> int:
@@ -185,6 +219,8 @@ def main(argv: list[str] | None = None) -> int:
     t.add_argument("--brilho-min", type=float, default=pd.brilho_min, help="luma média mínima (0-255)")
     t.add_argument("--tremor-max", type=float, default=pd.tremor_max, help="tremor máx. (%% do quadro, RMS)")
     t.add_argument("--velocidade-max", type=float, default=pd.velocidade_max, help="movimento máx. (%% do quadro/s)")
+    t.add_argument("--ignorar-manuais", action="store_true",
+                   help="refaz tudo do zero, sem manter as cenas escolhidas/ajustadas à mão")
     t.add_argument("--jobs", type=int, default=2, help="arquivos analisados em paralelo")
     t.add_argument("--decodificador", choices=("auto", *midia.DECODIFICADORES), default="auto")
     t.set_defaults(func=cmd_triagem)
@@ -199,6 +235,15 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--cenas", type=int, default=6, help="quantas cenas na comparação")
     c.add_argument("--antes-depois", action="store_true", help="gera clipe 1080p metade original / metade tratada")
     c.set_defaults(func=cmd_cor)
+
+    lab = sub.add_parser("laboratorio", help="reavalia um voo já triado pelo cache (segundos, nada é gravado): "
+                                             "testa limites novos e confronta com as suas escolhas")
+    lab.add_argument("pasta", help="pasta do voo (já triada)")
+    for nome in ("corte-inicio", "corte-fim", "acel-max", "dur-min", "brilho-min", "tremor-max", "velocidade-max"):
+        lab.add_argument(f"--{nome}", type=float, help="mesmo significado da triagem; padrão: o do triagem.json")
+    lab.add_argument("--sem-corte-auto", action="store_true")
+    lab.add_argument("--ignorar-manuais", action="store_true", help="reavalia sem reaplicar as escolhas manuais")
+    lab.set_defaults(func=cmd_laboratorio)
 
     sub.add_parser("looks", help="lista looks e LUTs disponíveis").set_defaults(func=cmd_looks)
 
@@ -229,6 +274,7 @@ def main(argv: list[str] | None = None) -> int:
     k.add_argument("--cenas", help="ids separados por vírgula (padrão: todas as selecionadas)")
     k.add_argument("--uhd", action="store_true", help="horizontais em 4K H.265 10 bits (padrão: 1080p H.264)")
     _args_cor(k)
+    _arg_normalizar(k)
     k.set_defaults(func=cmd_takes)
 
     args = ap.parse_args(argv)

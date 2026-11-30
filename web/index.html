@@ -44,6 +44,7 @@
         <summary>Ajustes</summary>
         <div class="grade-campos">
           <label class="check"><input type="checkbox" id="t-corte_auto" checked> Detectar arranque/parada no início e fim</label>
+          <label class="check" title="cenas que você incluiu ou tirou à mão continuam como estão"><input type="checkbox" id="t-manter_manuais" checked> Manter minhas escolhas manuais</label>
           <label>Corte mín. início (s)<input type="number" step="0.5" id="t-corte_inicio" placeholder="0.5"></label>
           <label>Corte mín. fim (s)<input type="number" step="0.5" id="t-corte_fim" placeholder="0.5"></label>
           <label>Duração mín. (s)<input type="number" step="0.5" id="t-dur_min" placeholder="2"></label>
@@ -129,6 +130,7 @@
         <small class="mudo">música forte = planos curtos · calma = longos</small></label>
       <label class="check"><input type="checkbox" id="m-speed_ramp"> Speed ramp nos takes lentos</label>
       <label class="check"><input type="checkbox" id="m-sem_fade"> Sem escurecer no final</label>
+      <label class="check" title="aproxima o brilho das cenas entre si para não haver saltos de exposição"><input type="checkbox" id="m-normalizar" checked> Igualar brilho entre as cenas</label>
       <label>Ordem dos takes
         <select id="m-ordem">
           <option value="musica">casar com a música (agito ↔ movimento)</option>
@@ -157,6 +159,7 @@
           <option value="horizontal">só horizontais 16:9</option>
         </select></label>
       <label class="check"><input type="checkbox" id="k-uhd"> Horizontais em 4K (H.265)</label>
+      <label class="check"><input type="checkbox" id="k-normalizar" checked> Igualar brilho entre as cenas</label>
     </div>
     <div class="barra"><button id="bt-takes" class="pri">Exportar takes</button>
       <button id="bt-abrir-takes" class="sec">Abrir pasta dos takes</button></div>

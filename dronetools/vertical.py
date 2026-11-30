@@ -258,6 +258,31 @@ def _chave(c: dict) -> tuple:
     return (c["arquivo"], round(c["inicio"], 2), round(c["fim"], 2))
 
 
+def plano_da_cena(planos: dict, cena: dict) -> dict | None:
+    """Plano de enquadramento de uma cena: o guardado com o ID dela, senão o do mesmo arquivo que mais
+    se sobrepõe ao trecho (≥ 50 %). Assim um ajuste manual sobrevive a rodar a triagem de novo."""
+    def casa(p: dict) -> float:
+        if p.get("arquivo") != cena["arquivo"]:
+            return 0.0
+        return 1.0 if _chave(p) == _chave(cena) else midia.iou(p["inicio"], p["fim"], cena["inicio"], cena["fim"])
+
+    proprio = planos.get(cena.get("id", ""))
+    if proprio and casa(proprio) >= 0.5:
+        return proprio
+    melhor = max(planos.values(), key=casa, default=None)
+    return melhor if melhor is not None and casa(melhor) >= 0.5 else None
+
+
+def migrar_planos(planos: dict, cenas: list[dict]) -> dict:
+    """Planos re-chaveados pelos IDs atuais da triagem (trecho atualizado; x/pontos/manual mantidos)."""
+    novos = {}
+    for c in cenas:
+        p = plano_da_cena(planos, c)
+        if p:
+            novos[c["id"]] = {**p, **{k: c[k] for k in ("arquivo", "inicio", "fim", "orientacao")}}
+    return dict(sorted(novos.items()))
+
+
 def folha_enquadramento(planos: dict, cenas: list[dict], dir_cache: Path, destino: Path, titulo: str) -> None:
     from PIL import Image, ImageDraw
 
@@ -335,13 +360,12 @@ def executar(pasta: Path, modo: str, ids: list[str] | None, render: bool, trat: 
         raise midia.ErroMidia("nenhuma cena selecionada no triagem.json")
 
     arq_planos = saida / "enquadramento.json"
-    antigos = {_chave(p): p for p in carregar_planos(arq_planos).values()}
-    # mantém planos de cenas fora desta rodada (ids reassociados pela chave arquivo/início/fim)
-    planos: dict[str, dict] = {c["id"]: antigos[_chave(c)] for c in doc["cenas"] if _chave(c) in antigos}
+    # mantém planos de cenas fora desta rodada, reassociados aos IDs atuais por arquivo/sobreposição
+    planos = migrar_planos(carregar_planos(arq_planos), doc["cenas"])
     infos = {a: midia.probe(pasta / a) for a in {c["arquivo"] for c in cenas}}
     manuais = 0
     for c in cenas:
-        velho = antigos.get(_chave(c))
+        velho = planos.get(c["id"])
         if velho and velho.get("manual"):
             manuais += 1
         else:

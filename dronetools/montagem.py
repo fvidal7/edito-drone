@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import shutil
 import subprocess
@@ -22,7 +23,7 @@ import cv2
 import numpy as np
 
 from . import cor, midia, ritmo, vertical
-from .cor_preview import carregar_triagem
+from .cor_preview import carregar_triagem, gamas_normalizacao
 
 FPS_NUM, FPS_DEN = 30000, 1001
 FPS = FPS_NUM / FPS_DEN
@@ -64,6 +65,7 @@ class Plano:
     musica_inicio: float     # s na música onde o plano começa
     velocidade: str
     rampa: float = 1.0
+    gama: float = 1.0        # ajuste de exposição para igualar o brilho entre as cenas (1 = nada)
 
 
 # --------------------------------------------------------------------------- escolha das cenas
@@ -122,6 +124,23 @@ def ranking(cenas: list[dict], dur_min: float, dir_triagem: Path, rng: np.random
     return ordem
 
 
+def usos_anteriores(cenas: list[dict], montagens: list[dict]) -> dict[str, int]:
+    """Quantas vezes cada cena atual já apareceu nas montagens dadas: cada plano conta para a cena do
+    mesmo arquivo que cobre a maior parte do material usado (≥ 50 %)."""
+    usos: dict[str, int] = {}
+    for j in montagens:
+        for pl in j.get("planos", []):
+            a = float(pl.get("inicio_fonte", 0.0))
+            b = a + float(pl.get("dur_fonte", 0.0))
+            if b <= a:
+                continue
+            melhor = max((c for c in cenas if c["arquivo"] == pl.get("arquivo")),
+                         key=lambda c: midia.sobreposicao(a, b, c["inicio"], c["fim"]), default=None)
+            if melhor is not None and midia.sobreposicao(a, b, melhor["inicio"], melhor["fim"]) >= 0.5 * (b - a):
+                usos[melhor["id"]] = usos.get(melhor["id"], 0) + 1
+    return usos
+
+
 def _completar(rank: list[dict], k: int) -> list[dict]:
     """As k primeiras do ranking; faltando, reaproveita as mais longas em outro trecho."""
     escolhidas = rank[:k]
@@ -137,7 +156,7 @@ def _ordenar(escolhidas: list[dict], sorteio_gancho: int = 0) -> list[dict]:
     """Gancho (melhor nota; numa versão alternativa, uma das 3 melhores) primeiro, resto em ordem do voo."""
     por_nota = sorted(range(len(escolhidas)), key=lambda j: -escolhidas[j]["_nota_ef"])
     j_gancho = por_nota[min(sorteio_gancho, len(por_nota) - 1)]
-    resto = sorted((c for j, c in enumerate(escolhidas) if j != j_gancho), key=lambda c: (c["arquivo"], c["inicio"]))
+    resto = sorted((c for j, c in enumerate(escolhidas) if j != j_gancho), key=lambda c: (midia.chave_natural(c["arquivo"]), c["inicio"]))
     return [escolhidas[j_gancho]] + resto
 
 
@@ -172,7 +191,7 @@ def _casar(escolhidas: list[dict], cortes: list[float], m: ritmo.Musica, sorteio
 
     por_nota = sorted(range(len(escolhidas)), key=lambda j: -escolhidas[j]["_nota_ef"])
     j_gancho = por_nota[min(sorteio_gancho, len(por_nota) - 1)]
-    resto = sorted((c for j, c in enumerate(escolhidas) if j != j_gancho), key=lambda c: (c["arquivo"], c["inicio"]))
+    resto = sorted((c for j, c in enumerate(escolhidas) if j != j_gancho), key=lambda c: (midia.chave_natural(c["arquivo"]), c["inicio"]))
     slots = list(zip(cortes[1:-1], cortes[2:]))
     if len(resto) < 2 or len(slots) != len(resto):
         return [escolhidas[j_gancho]] + resto
@@ -304,6 +323,9 @@ def _filtro_16x9(info: midia.InfoVideo, fmt: Formato, metodo: str) -> tuple[list
     return pre, vf
 
 
+TITULO_MEIO = 2.0  # meio do título na tela (s, entre Titulo.inicio e Titulo.fim): a capa usa esse quadro
+
+
 @dataclass
 class Titulo:
     texto: Path | None       # arquivos de texto (evita escapar acentos e dois-pontos no ffmpeg)
@@ -357,7 +379,13 @@ def renderizar_plano(pasta: Path, p: Plano, fmt: Formato, plano_vert: dict | Non
     vf += f",fps={FPS_NUM}/{FPS_DEN}"
     # cor sai em yuv 10 bits planar (drawtext/fade trabalham nele); converte para o encoder no fim
     inter = "yuv420p10le" if pix in ("p010le", "yuv420p10le") else "yuv420p"
-    vf += "," + (cor.cadeia_cor(trat, 1.0, inter) if trat else f"format={inter}")
+    if trat:
+        vf += "," + cor.cadeia_cor(trat, p.gama, inter)
+    elif abs(p.gama - 1) > 1e-3:
+        vf += f",eq=gamma={p.gama:.4f},format={inter}"
+    else:
+        vf += f",format={inter}"
+
     for e in extras:
         vf += "," + e
     vf += f",format={pix}"
@@ -366,6 +394,7 @@ def renderizar_plano(pasta: Path, p: Plano, fmt: Formato, plano_vert: dict | Non
            "-an", *args, "-video_track_timescale", "30000", str(destino)]
     r = subprocess.run(cmd, capture_output=True)
     if r.returncode != 0:
+        destino.unlink(missing_ok=True)  # não deixa arquivo pela metade
         raise midia.ErroMidia(f"falha no plano {p.n} ({p.cena}, {enc}): {r.stderr.decode(errors='replace')[-900:]}")
 
 
@@ -399,7 +428,7 @@ def juntar(dir_trab: Path, clipes: list[Path], audio: Path, dur: float, destino:
     lista.write_text("".join(f"file '{c.relative_to(dir_trab).as_posix()}'\n" for c in clipes), encoding="utf-8")
     cmd = ["ffmpeg", "-v", "error", "-y", "-nostdin", "-f", "concat", "-safe", "0", "-i", str(lista),
            "-i", str(audio), "-map", "0:v", "-map", "1:a", "-c", "copy", "-t", f"{dur:.3f}",
-           "-movflags", "+faststart", str(destino)]
+           "-movflags", "+faststart", "-f", "mp4", str(destino)]
     r = subprocess.run(cmd, capture_output=True)
     lista.unlink(missing_ok=True)
     if r.returncode != 0:
@@ -445,9 +474,11 @@ def executar(pasta: Path, formato: str, musica: Path, duracao: float, inicio_mus
              trat: cor.Tratamento | None, rampa: float = 1.0, lento: float = 1.0,
              plano_min: float | None = None, plano_max: float | None = None,
              modo: str = "fixo", titulo: str | None = None, subtitulo: str | None = None,
-             fade_final: float = 0.6, versao: int | str = 1, ordem_takes: str = "musica") -> Path:
+             fade_final: float = 0.6, versao: int | str = 1, ordem_takes: str = "musica",
+             normalizar: bool = True) -> Path:
     """`versao`: 1 = a montagem padrão (sempre a mesma para as mesmas opções); 2, 3… = alternativas
-    sorteadas que evitam as cenas das outras versões; "nova" = próximo número livre."""
+    sorteadas que evitam as cenas das outras versões; "nova" = próximo número livre. `normalizar`
+    aproxima o brilho das cenas entre si (sem saltos de exposição entre planos)."""
     fmt = FORMATOS[formato]
     p_min = plano_min if plano_min is not None else fmt.plano_min
     p_max = plano_max if plano_max is not None else fmt.plano_max
@@ -479,6 +510,7 @@ def executar(pasta: Path, formato: str, musica: Path, duracao: float, inicio_mus
     dir_final = pasta / midia.PASTA_SAIDA / "final"
     base_nome = f"{cor._slug(pasta.name)}_{slug}_{fmt.nome}"
     sufixo = lambda n: "" if n == 1 else f"_v{n}"  # noqa: E731
+    limpar_temporarios(dir_fmt, dir_final)  # sobras de um render interrompido
     # vídeos já gerados deste voo neste formato (qualquer música): versão e cenas usadas
     anteriores: dict[Path, dict] = {}
     for arq in dir_fmt.glob("*/montagem.json"):
@@ -499,12 +531,9 @@ def executar(pasta: Path, formato: str, musica: Path, duracao: float, inicio_mus
     rng, variacao, usos = None, 0.0, {}
     if n_versao > 1:
         rng, variacao = np.random.default_rng([n_versao, zlib.crc32(slug.encode())]), 1.0
-        for d, j in anteriores.items():  # cenas já usadas nos outros vídeos deste voo
-            if d == dir_trab:
-                continue
-            for pl in j.get("planos", []):
-                if "cena" in pl:
-                    usos[pl["cena"]] = usos.get(pl["cena"], 0) + 1
+        # cenas já usadas nos outros vídeos deste voo (pelo trecho do arquivo, não pelo ID: vale mesmo
+        # se a triagem rodou de novo depois)
+        usos = usos_anteriores(doc["cenas"], [j for d, j in anteriores.items() if d != dir_trab])
 
     dir_triagem = pasta / midia.PASTA_SAIDA / "triagem"
     if ordem_takes not in ("musica", "voo"):
@@ -522,31 +551,65 @@ def executar(pasta: Path, formato: str, musica: Path, duracao: float, inicio_mus
           + (f" · cenas casadas com a música (agito {agito_musica(m):.2f})" if casar else " · ordem do voo"))
 
     arq_planos = pasta / midia.PASTA_SAIDA / "vertical" / "enquadramento.json"
-    existentes = {vertical._chave(p): p for p in vertical.carregar_planos(arq_planos).values()}
+    existentes = vertical.carregar_planos(arq_planos)
+    gamas = gamas_normalizacao(doc["cenas"]) if normalizar else {}
     planos, enquadramentos = [], []
     for k, ((c, ini, pico), q, d, mc, ps) in enumerate(zip(escolha, quadros, duracoes, cortes, pos), 1):
         pv = None
         if fmt.altura > fmt.largura:
-            pv = existentes.get(vertical._chave(c)) or vertical.planejar(
+            pv = vertical.plano_da_cena(existentes, c) or vertical.planejar(
                 c, midia.probe(pasta / c["arquivo"]), dir_triagem / "cache", modo)
         enquadramentos.append(pv)
         planos.append(Plano(
             n=k, cena=c["id"], arquivo=c["arquivo"], orientacao=c["orientacao"], nota=c["nota"],
             inicio_fonte=ini, dur_fonte=round(d * _fator_rampa(pico), 3), dur_saida=round(d, 3), quadros=q,
             inicio_saida=round(ps / FPS, 3), musica_inicio=round(mc, 3),
-            velocidade="1x" if pico <= 1 else f"rampa 1x→{pico:g}x→1x", rampa=pico))
+            velocidade="1x" if pico <= 1 else f"rampa 1x→{pico:g}x→1x", rampa=pico,
+            gama=round(gamas.get(c["id"], 1.0), 4)))
 
-    dir_clipes = dir_trab / "clipes"
-    if dir_trab.exists():
-        shutil.rmtree(dir_trab)
-    dir_clipes.mkdir(parents=True)
+    # tudo é feito numa pasta temporária e só troca de lugar no fim: um render que falha ou é cancelado
+    # não apaga a versão anterior nem deixa pasta pela metade
     dir_final.mkdir(parents=True, exist_ok=True)
+    nome = f"{base_nome}{sufixo(n_versao)}"
+    video = dir_final / f"{nome}.mp4"
+    trab = dir_trab.with_name(dir_trab.name + SUFIXO_TMP)
+    video_tmp = video.with_name(video.name + SUFIXO_TMP)
+    if trab.exists():
+        shutil.rmtree(trab)
+    (trab / "clipes").mkdir(parents=True)
 
     cfg = midia.ENTREGA[fmt.perfil]
     estimado = dur * cfg["maximo"] * 1e6 / 8 * 2.2  # planos + final
-    livre = midia.espaco_livre(dir_trab)
+    livre = midia.espaco_livre(trab)
     if estimado > livre - 1.0e9:
+        shutil.rmtree(trab, ignore_errors=True)
         raise midia.ErroMidia(f"espaço insuficiente: ~{estimado / 1e9:.1f} GB necessários, {livre / 1e9:.1f} GB livres")
+    try:
+        _renderizar_tudo(pasta, fmt, planos, enquadramentos, trat, titulo, subtitulo, fade_final, musica, m_ini,
+                         dur, trab, video_tmp, m, n_versao, p_min, p_max, ordem_takes, normalizar, video)
+        if dir_trab.exists():
+            shutil.rmtree(dir_trab)
+        os.replace(trab, dir_trab)
+        os.replace(video_tmp, video)
+    except BaseException:
+        shutil.rmtree(trab, ignore_errors=True)
+        video_tmp.unlink(missing_ok=True)
+        raise
+
+    t_capa = TITULO_MEIO if titulo else planos[0].dur_saida / 2
+    capa(video, t_capa, dir_final / f"{nome}_capa.jpg", 1080 if fmt.altura > fmt.largura else 1280)
+    tam = video.stat().st_size / 1e6
+    print(f"\nFINAL: {video}  ({tam:.0f} MB, {dur:.1f}s, {time.time() - t0:.0f}s)")
+    print(f"capa:  {dir_final / f'{nome}_capa.jpg'}")
+    print(f"planos limpos p/ CapCut: {dir_trab / 'clipes'}")
+    return video
+
+
+def _renderizar_tudo(pasta, fmt, planos, enquadramentos, trat, titulo, subtitulo, fade_final, musica, m_ini, dur,
+                     dir_trab, video, m, n_versao, p_min, p_max, ordem_takes, normalizar, video_final) -> None:
+    """Planos, áudio, junção, storyboard e montagem.json dentro de `dir_trab` (temporária); o vídeo
+    vai para `video` (temporário) e o montagem.json já aponta para `video_final`."""
+    dir_clipes = dir_trab / "clipes"
 
     tit = Titulo(None, None)
     if titulo:
@@ -557,8 +620,10 @@ def executar(pasta: Path, formato: str, musica: Path, duracao: float, inicio_mus
             tit.subtitulo = dir_trab / "subtitulo.txt"
 
     enc_args = midia.args_entrega(fmt.perfil)
+    gs = [p.gama for p in planos]
     print(f"renderizando {len(planos)} planos {fmt.largura}x{fmt.altura} com {enc_args[0]}"
-          + (f", cor: {trat.rotulo()}" if trat else "") + (f", título: {titulo!r}" if titulo else ""))
+          + (f", cor: {trat.rotulo()}" if trat else "") + (f", título: {titulo!r}" if titulo else "")
+          + (f", brilho igualado (γ {min(gs):.2f}–{max(gs):.2f})" if normalizar else ""))
 
     # planos com título/fade (vídeo final) e, se houver título, também a versão limpa para o CapCut
     finais, limpos = [], []
@@ -581,29 +646,33 @@ def executar(pasta: Path, formato: str, musica: Path, duracao: float, inicio_mus
 
     audio = dir_trab / "audio.m4a"
     info_audio = audio_final(musica, m_ini, dur, audio)
-    nome = f"{base_nome}{sufixo(n_versao)}"
-    video = dir_final / f"{nome}.mp4"
     juntar(dir_trab, finais, audio, dur, video)
     for f in dir_trab.glob("final_*.mp4"):
         f.unlink()
 
-    t_capa = (tit.inicio + tit.fim) / 2 if titulo else planos[0].dur_saida / 2
-    capa(video, t_capa, dir_final / f"{nome}_capa.jpg", 1080 if fmt.altura > fmt.largura else 1280)
     storyboard(planos, video, fmt, dir_trab / "storyboard.jpg",
                f"{pasta.name} · {musica.stem} · {m.bpm:.0f} BPM · {dur:.1f}s · {fmt.nome} · versão {n_versao}")
+    # montagem.json por último: a pasta só "conta" como versão gerada quando ele existe
     (dir_trab / "montagem.json").write_text(json.dumps({
         "versao": 1, "formato": fmt.nome, "pasta": str(pasta), "musica": str(musica), "bpm": round(m.bpm, 2),
-        "musica_inicio": round(m_ini, 3), "musica_fim": round(m_fim, 3), "duracao": round(dur, 3),
-        "plano_min": p_min, "plano_max": p_max, "versao_montagem": n_versao, "ordem_takes": ordem_takes, "fps": f"{FPS_NUM}/{FPS_DEN}", "cor": trat.rotulo() if trat else None,
+        "musica_inicio": round(m_ini, 3), "musica_fim": round(m_ini + dur, 3), "duracao": round(dur, 3),
+        "plano_min": p_min, "plano_max": p_max, "versao_montagem": n_versao, "ordem_takes": ordem_takes,
+        "fps": f"{FPS_NUM}/{FPS_DEN}", "cor": trat.rotulo() if trat else None, "normalizar": normalizar,
         "titulo": titulo, "subtitulo": subtitulo, "audio": info_audio, "encoder": enc_args[0],
-        "final": str(video),
+        "final": str(video_final),
         "dica_capcut": (f"clipes/ sem título, em ordem; comece a música em "
                         f"{int(m_ini // 60)}:{m_ini % 60:05.2f} para os cortes caírem na batida"),
         "planos": [asdict(p) for p in planos],
     }, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    tam = video.stat().st_size / 1e6
-    print(f"\nFINAL: {video}  ({tam:.0f} MB, {dur:.1f}s, {time.time() - t0:.0f}s)")
-    print(f"capa:  {dir_final / f'{nome}_capa.jpg'}")
-    print(f"planos limpos p/ CapCut: {dir_clipes}")
-    return video
+
+SUFIXO_TMP = ".tmp"
+
+
+def limpar_temporarios(dir_fmt: Path, dir_final: Path) -> None:
+    """Apaga o que sobrou de renders interrompidos (pastas e vídeos com sufixo .tmp)."""
+    for d in dir_fmt.glob(f"*{SUFIXO_TMP}") if dir_fmt.is_dir() else []:
+        if d.is_dir():
+            shutil.rmtree(d, ignore_errors=True)
+    for f in dir_final.glob(f"*.mp4{SUFIXO_TMP}") if dir_final.is_dir() else []:
+        f.unlink(missing_ok=True)

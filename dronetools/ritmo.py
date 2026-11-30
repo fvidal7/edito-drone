@@ -1,6 +1,8 @@
 """Etapa 4a — análise da música: BPM, batidas, compassos e o trecho mais forte para o reel."""
 from __future__ import annotations
 
+import hashlib
+import os
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,7 +40,41 @@ def carregar_audio(caminho: Path, sr: int = SR) -> np.ndarray:
     return np.frombuffer(r.stdout, np.float32).copy()
 
 
+VERSAO_ANALISE = 1
+# cache da análise (a música fica onde está; o cache vai para a pasta do projeto, fora do git)
+PASTA_CACHE = Path(__file__).resolve().parent.parent / "cache" / "musica"
+
+
+def _arquivo_cache(caminho: Path) -> Path:
+    st = caminho.stat()
+    chave = f"{VERSAO_ANALISE}|{caminho.resolve()}|{st.st_size}|{int(st.st_mtime)}|{SR}|{HOP}"
+    return PASTA_CACHE / f"{hashlib.sha1(chave.encode('utf-8')).hexdigest()[:20]}.npz"
+
+
 def analisar(caminho: Path) -> Musica:
+    """BPM, batidas, compassos e energia. Guardado em cache: a mesma música (mesmo arquivo, tamanho e
+    data) não é analisada de novo — a interface consulta a cada mudança de duração."""
+    arq = _arquivo_cache(caminho)
+    if arq.exists():
+        try:
+            d = np.load(arq)
+            return Musica(caminho, float(d["duracao"]), float(d["bpm"]), d["batidas"], d["compassos"],
+                          d["energia"], d["t_energia"])
+        except (OSError, KeyError, ValueError):
+            pass  # cache corrompido: analisa de novo
+    m = _analisar(caminho)
+    try:
+        PASTA_CACHE.mkdir(parents=True, exist_ok=True)
+        tmp = arq.with_name(arq.stem + ".tmp.npz")
+        np.savez_compressed(tmp, duracao=m.duracao, bpm=m.bpm, batidas=m.batidas, compassos=m.compassos,
+                            energia=m.energia, t_energia=m.t_energia)
+        os.replace(tmp, arq)
+    except OSError:
+        pass  # sem cache não é erro
+    return m
+
+
+def _analisar(caminho: Path) -> Musica:
     import librosa
 
     y = carregar_audio(caminho)

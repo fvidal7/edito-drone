@@ -11,10 +11,11 @@ import time
 from pathlib import Path
 
 from . import cor, midia, montagem, vertical
-from .cor_preview import carregar_triagem
+from .cor_preview import carregar_triagem, gamas_normalizacao
 
 
-def executar(pasta: Path, formato: str, ids: list[str] | None, trat: cor.Tratamento | None, uhd: bool) -> Path:
+def executar(pasta: Path, formato: str, ids: list[str] | None, trat: cor.Tratamento | None, uhd: bool,
+             normalizar: bool = True) -> Path:
     pasta = pasta.resolve()
     midia.exigir_ffmpeg()
     doc = carregar_triagem(pasta)
@@ -46,8 +47,8 @@ def executar(pasta: Path, formato: str, ids: list[str] | None, trat: cor.Tratame
                               f"Use --cenas para exportar menos.")
 
     planos_v = vertical.carregar_planos(pasta / midia.PASTA_SAIDA / "vertical" / "enquadramento.json")
-    planos_v = {vertical._chave(p): p for p in planos_v.values()}
     cache = pasta / midia.PASTA_SAIDA / "triagem" / "cache"
+    gamas = gamas_normalizacao(doc["cenas"]) if normalizar else {}
     print(f"exportando {len(cenas)} takes ({total:.0f}s, ~{estimado / 1e9:.1f} GB) em {destino_dir}"
           + (f", cor: {trat.rotulo()}" if trat else ""))
     t0 = time.time()
@@ -55,12 +56,13 @@ def executar(pasta: Path, formato: str, ids: list[str] | None, trat: cor.Tratame
         q = round(c["duracao"] * montagem.FPS)
         p = montagem.Plano(n=k, cena=c["id"], arquivo=c["arquivo"], orientacao=c["orientacao"], nota=c["nota"],
                            inicio_fonte=c["inicio"], dur_fonte=c["duracao"], dur_saida=q / montagem.FPS,
-                           quadros=q, inicio_saida=0.0, musica_inicio=0.0, velocidade="1x")
+                           quadros=q, inicio_saida=0.0, musica_inicio=0.0, velocidade="1x",
+                           gama=round(gamas.get(c["id"], 1.0), 4))
         em_916 = formato == "vertical" or c["orientacao"] == "vertical"
         fmt = fmt_v if em_916 else fmt_h
         pv = None
         if em_916:
-            pv = planos_v.get(vertical._chave(c)) or vertical.planejar(c, midia.probe(pasta / c["arquivo"]), cache, "fixo")
+            pv = vertical.plano_da_cena(planos_v, c) or vertical.planejar(c, midia.probe(pasta / c["arquivo"]), cache, "fixo")
         nome = f"{c['id']}_{Path(c['arquivo']).stem}_{'9x16' if em_916 else '16x9'}.mp4"
         tp = time.time()
         montagem.renderizar_plano(pasta, p, fmt, pv, trat, destino_dir / nome, [], q_v if em_916 else q_h)
