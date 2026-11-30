@@ -18,7 +18,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from . import cor, midia
+from . import cor, midia, progresso
 
 SAIDA_W, SAIDA_H = 1080, 1920
 ASPECTO = 9 / 16
@@ -217,18 +217,24 @@ def _expr_x(plano: dict, t0: float, largura: int, w_rec: int) -> str:
 
 
 def filtro_vertical(info: midia.InfoVideo, plano: dict, t0: float, metodo: str,
-                    cadeia_cor: str | None, pix_fmt: str) -> tuple[list[str], str]:
-    """(args antes do -i, filtergraph -vf) para gerar 1080x1920 a partir de t0 (s do arquivo)."""
+                    cadeia_cor: str | None, pix_fmt: str, saida: tuple[int, int] = (SAIDA_W, SAIDA_H),
+                    lado_maior: int | None = None) -> tuple[list[str], str]:
+    """(args antes do -i, filtergraph -vf) para gerar `saida` (1080x1920) a partir de t0 (s do arquivo).
+    `lado_maior` decodifica o horizontal já reduzido (prévia: bem mais rápido que ler o 4K inteiro)."""
+    sw, sh = saida
     if info.vertical:
-        pre, vf, _ = midia.entrada_reduzida(info, SAIDA_H, metodo)
-        vf += (f",scale={SAIDA_W}:{SAIDA_H}:force_original_aspect_ratio=increase:flags=lanczos,"
-               f"crop={SAIDA_W}:{SAIDA_H},setsar=1")
+        pre, vf, _ = midia.entrada_reduzida(info, sh, metodo)
+        vf += (f",scale={sw}:{sh}:force_original_aspect_ratio=increase:flags=lanczos,"
+               f"crop={sw}:{sh},setsar=1")
     else:
-        pre, vf = midia.entrada_completa(info, metodo)
-        W, H = info.largura_exib, info.altura_exib
+        if lado_maior:
+            pre, vf, (W, H) = midia.entrada_reduzida(info, lado_maior, metodo)
+        else:
+            pre, vf = midia.entrada_completa(info, metodo)
+            W, H = info.largura_exib, info.altura_exib
         w_rec = min(W, int(round(H * ASPECTO / 2)) * 2)
         vf += (f",crop=w={w_rec}:h={H}:x='{_expr_x(plano, t0, W, w_rec)}':y=0,"
-               f"scale={SAIDA_W}:{SAIDA_H}:flags=lanczos,setsar=1")
+               f"scale={sw}:{sh}:flags=lanczos,setsar=1")
     vf += f",{cadeia_cor}" if cadeia_cor else f",format={pix_fmt}"
     return pre, vf
 
@@ -397,4 +403,5 @@ def executar(pasta: Path, modo: str, ids: list[str] | None, render: bool, trat: 
         t = time.time()
         renderizar(pasta, planos[c["id"]], dir_takes / nome, trat)
         print(f"  [{k:>2}/{len(cenas)}] {nome}  {c['fim'] - c['inicio']:5.1f}s  ({time.time() - t:.0f}s)", flush=True)
+        progresso.evento(k / len(cenas), "takes", feitos=k, total=len(cenas))
     print(f"takes em {dir_takes}  ({time.time() - t0:.0f}s)")

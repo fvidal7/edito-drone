@@ -194,6 +194,18 @@ def escolher_decodificador(amostra: Path) -> str:
     return "cpu"
 
 
+_dec_por_tipo: dict[tuple, str] = {}
+
+
+def decodificador_para(info: InfoVideo) -> str:
+    """Como escolher_decodificador, mas testa uma vez por tipo de vídeo (codec, formato de pixel) em vez
+    de uma vez por arquivo: no render de vários planos o teste pesava ~0,5 s por arquivo novo."""
+    chave = (info.codec, info.pix_fmt)
+    if chave not in _dec_por_tipo:
+        _dec_por_tipo[chave] = escolher_decodificador(info.caminho)
+    return _dec_por_tipo[chave]
+
+
 def _pre_entrada(metodo: str) -> list[str]:
     if metodo == "qsv":
         return ["-hwaccel", "qsv", "-hwaccel_output_format", "qsv"]
@@ -308,6 +320,19 @@ def args_entrega(perfil: str) -> tuple[str, list[str], str]:
         a = ["-c:v", enc, "-preset", "slow", "-crf", "18", "-maxrate", maxi, "-bufsize", buf, *perfil_codec]
     a += ["-g", "60"]
     return enc, a + _cauda(enc), pix_fmt_encoder(enc, cfg["bits"])
+
+
+def args_rapido(enc: str) -> list[str]:
+    """Encoder no modo mais rápido, qualidade só para conferir (prévia, player da triagem)."""
+    if enc.endswith("_nvenc"):
+        a = ["-c:v", enc, "-preset", "p1", "-rc", "vbr", "-cq", "30", "-b:v", "0"]
+    elif enc.endswith("_qsv"):
+        a = ["-c:v", enc, "-preset", "veryfast", "-global_quality", "28"]
+    elif enc.endswith("_amf"):
+        a = ["-c:v", enc, "-quality", "speed", "-rc", "cqp", "-qp_i", "28", "-qp_p", "30"]
+    else:
+        a = ["-c:v", enc, "-preset", "ultrafast", "-crf", "28"]
+    return a + ["-g", "15"] + _cauda(enc)
 
 
 def pix_fmt_encoder(enc: str, bits: int = 8) -> str:

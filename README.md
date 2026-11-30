@@ -18,9 +18,27 @@ confere as bibliotecas. `requirements.lock` tem as versões testadas; `requireme
 ## Interface (recomendado)
 
 Dê dois cliques em **`Edito Drone.bat`**. Abre no navegador uma página local (http://127.0.0.1:8765, só
-acessível neste PC) com tudo: escolher o voo, triagem com clique para incluir/tirar cenas, looks e LUTs,
-ajuste do recorte 9:16 arrastando, gerar Reels/YouTube/takes com barra de progresso e assistir ao resultado.
-Para encerrar, feche a janela preta do servidor.
+acessível neste PC) com tudo: escolher o voo, triagem interativa, looks e LUTs, ajuste do recorte 9:16
+arrastando, storyboard da montagem, prévia rápida, gerar Reels/YouTube/takes com barra de progresso e tempo
+restante, e assistir ao resultado. Para encerrar, feche a janela preta do servidor (se ela já estava aberta
+antes de atualizar o código, feche e abra de novo).
+
+**Triagem interativa.** Clique numa cena para incluir/tirar; passe o mouse sobre a miniatura para percorrer o
+trecho (scrub pelas miniaturas 1/s da triagem); **▶** abre o player (uma versão leve de 540p, gerada na
+primeira vez que você abre o take, em `triagem\proxy\`) com a linha do tempo do arquivo, onde dá para tocar
+o trecho em loop e mudar início e fim ("⇤ aqui" / "aqui ⇥"). **★** marca a cena como obrigatória: entra em
+todos os vídeos do voo (a de maior nota entre as ★ costuma abrir). **⛔** nunca usar: fica fora e não aparece
+nem nas sugestões do storyboard. Ordene por ordem do voo, nota ou manobra; filtre só as ★. Tudo isso é escolha
+manual: rodar a triagem de novo mantém. O pedaço que você corta de uma cena vira uma cena "fora: cortado à
+mão", para não voltar como aprovado.
+
+**Storyboard (Gerar vídeo).** "Montar storyboard" planeja em segundos, sem renderizar, e mostra os planos
+na ordem (com o recorte 9:16 de cada um no Reels). Arraste um plano pela imagem para mudar a ordem; **−/+**
+muda a duração em batidas da música; **⇄** troca a cena (sugestões com material para a duração, pela nota);
+**🔓/🔒** trava o plano. "Outra versão" sorteia de novo só os planos não travados (com nenhum travado, é uma
+versão nova inteira) sem apagar os vídeos já gerados. "Prévia rápida" renderiza em 540p com a música em
+~15–25 s; "Gerar vídeo" renderiza o storyboard em qualidade final. Se você mudar música, duração ou planos
+depois de montar, o storyboard avisa; sem edições suas, ele é montado de novo sozinho ao gerar.
 
 ## Fluxo pela linha de comando
 
@@ -37,8 +55,14 @@ $mus = "C:\...\musica.mp3"
 # 3. (opcional) revisar o recorte 9:16
 .venv\Scripts\python drone.py vertical $voo
 
-# vídeos finais
+# vídeos finais (planeja e renderiza de uma vez)
 .venv\Scripts\python drone.py reels   $voo --musica $mus --look natural --titulo "Saquarema · RJ"
+
+# ou em duas etapas: só planejar (storyboard em _saida\planoseels.json, editável) e depois renderizar
+.venv\Scripts\python drone.py plano   $voo --formato reels --musica $mus
+.venv\Scripts\python drone.py plano   $voo --formato reels --regerar      # outra versão, mantém os travados
+.venv\Scripts\python drone.py reels   $voo --do-storyboard --previa --look natural   # prévia 540p
+.venv\Scripts\python drone.py reels   $voo --do-storyboard --look natural --titulo "Saquarema · RJ"
 .venv\Scripts\python drone.py youtube $voo --musica $mus --look natural --titulo "Saquarema · RJ" --duracao 60
 .venv\Scripts\python drone.py takes   $voo --look natural
 ```
@@ -102,7 +126,10 @@ variável `EDITO_VOOS` (pastas separadas por `;`).
 | `triagem\` | `contact_sheet.jpg`, `triagem.json` (edite `selecionada`, `inicio`, `fim`) |
 | `cor\` | comparações de looks e clipe antes/depois |
 | `vertical\` | `enquadramento.json` (edite `x` e ponha `"manual": true`), folha do recorte |
-| `reels\<musica>\`, `youtube\<musica>\` | planos limpos (sem título) para ajustes no CapCut, storyboard, `montagem.json` |
+| `reels\<musica>\`, `youtube\<musica>\` | planos limpos (sem título) para ajustes no CapCut, storyboard, `montagem.json` (o plano que gerou o vídeo) |
+| `planos\` | storyboard de cada formato (`reels.json`…) e a prévia rápida (`reels_previa.mp4`) |
+| `cache_planos\` | planos já renderizados, reaproveitados quando nada mudou (até ~3 GB; os mais antigos saem primeiro) |
+| `triagem\proxy\` | versões leves (540p) dos takes para o player da triagem |
 | `takes\` | takes soltos tratados |
 | `logs\` | log completo de cada tarefa rodada pela interface |
 | `projeto.json` | título, música e cor deste voo (a interface preenche sozinha) |
@@ -119,6 +146,10 @@ Cortes na batida da música (BPM via librosa), trecho mais forte da música esco
 título opcional com fade, fade de saída (`--sem-fade` desliga). O brilho das cenas é aproximado da mediana do
 voo para não haver saltos de exposição entre planos (`--sem-normalizar` desliga; vale também para `takes`).
 Um render que falha ou é cancelado não apaga a versão anterior: tudo é feito numa pasta temporária.
+Cada plano renderizado fica em cache pela sua assinatura (arquivo, trecho, recorte, cor, formato, título):
+mudar só o título refaz só os planos com título (um Reels de 20 s: ~14 s em vez de ~40 s); dois planos são
+renderizados ao mesmo tempo (três na prévia). Os planos limpos em `clipes\` são hardlinks do cache (não
+ocupam espaço de novo).
 
 Reels de 15 a 60s. Cada plano dura entre `--plano-min` e `--plano-max` (padrão 1,5–3,5s no Reels e 3–6s no
 YouTube; `--plano 2` fixa): partes fortes da música ganham planos curtos, partes calmas planos longos, e

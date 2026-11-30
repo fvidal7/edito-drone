@@ -6,7 +6,6 @@ Os vídeos originais nunca são escritos.
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 import socket
@@ -22,7 +21,7 @@ from datetime import datetime
 
 from flask import Flask, abort, jsonify, request, send_file, send_from_directory
 
-from dronetools import cor, gabarito, midia
+from dronetools import cor, gabarito, midia, progresso, projeto
 
 RAIZ = Path(__file__).resolve().parent
 WEB = RAIZ / "web"
@@ -56,16 +55,8 @@ def _dentro(base: Path, alvo: Path) -> bool:
         return False
 
 
-def _ler_json(arq: Path) -> dict | None:
-    if not arq.exists():
-        return None
-    return json.loads(arq.read_text(encoding="utf-8"))
-
-
-def _gravar_json(arq: Path, dados: dict) -> None:
-    tmp = arq.with_suffix(".tmp")
-    tmp.write_text(json.dumps(dados, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, arq)
+_ler_json = projeto.ler_json
+_gravar_json = projeto.gravar_json
 
 
 def _rel(pasta: Path, arq: Path) -> str:
@@ -87,6 +78,8 @@ class Job:
         self.fim = 0.0
         self.cancelado = False
         self.arq_log: Path | None = None
+        self.prog: dict | None = None          # último evento de progresso estruturado
+        self.prog_t0: tuple[float, float] | None = None  # (instante, fração) do primeiro evento
         self.trava = threading.Lock()
 
     @property
@@ -102,6 +95,7 @@ class Job:
             self.codigo, self.inicio, self.fim = None, time.time(), 0.0
             self.cancelado = False
             self.arq_log = None
+            self.prog = self.prog_t0 = None
             try:  # log completo da tarefa em <pasta>/_saida/logs (o da tela guarda só as últimas linhas)
                 dir_logs = Path(pasta) / midia.PASTA_SAIDA / "logs"
                 dir_logs.mkdir(parents=True, exist_ok=True)
@@ -117,7 +111,14 @@ class Job:
 
     def _ler(self, proc: subprocess.Popen) -> None:
         for linha in iter(proc.stdout.readline, b""):
-            self._anotar(linha.decode("utf-8", errors="replace").rstrip())
+            txt = linha.decode("utf-8", errors="replace").rstrip()
+            ev = progresso.ler(txt)
+            if ev is not None:  # progresso estruturado: vai para a barra, não para o log
+                self.prog = {**ev, "t": time.time()}
+                if self.prog_t0 is None:
+                    self.prog_t0 = (time.time(), float(ev.get("frac", 0.0)))
+                continue
+            self._anotar(txt)
         proc.wait()
         self.codigo, self.fim = proc.returncode, time.time()
         self._anotar(f"[fim: código {self.codigo}, {self.fim - self.inicio:.0f}s]", so_arquivo=True)
@@ -141,12 +142,21 @@ class Job:
 
     def estado(self) -> dict:
         linhas = list(self.log)
+        frac = float(self.prog["frac"]) if self.prog else _progresso(linhas)
+        restante = None
+        if self.prog and self.prog_t0 and self.rodando:
+            t0, f0 = self.prog_t0
+            feito = frac - f0
+            if feito >= 0.04 and time.time() - t0 >= 2:  # ritmo já estável o bastante para estimar
+                restante = round((time.time() - t0) / feito * (1 - frac))
         return {"rodando": self.rodando, "comando": self.comando, "pasta": self.pasta, "codigo": self.codigo,
-                "inicio": self.inicio, "fim": self.fim, "cancelado": self.cancelado, "log": linhas[-200:], "progresso": _progresso(linhas)}
+                "inicio": self.inicio, "fim": self.fim, "cancelado": self.cancelado, "log": linhas[-200:],
+                "progresso": frac, "etapa": (self.prog or {}).get("etapa"), "restante_s": restante}
 
 
 def _progresso(linhas: list[str]) -> float | None:
-    """Fração concluída a partir das linhas '[ 3/34]' ou 'renderizando N planos' + '  NN cXXX'."""
+    """Fração concluída pelo texto do log (reserva para comandos sem progresso estruturado): linhas
+    '[ 3/34]' ou 'renderizando N planos' + '  NN cXXX'."""
     frac = None
     total = feitos = 0
     for ln in linhas:
@@ -157,7 +167,7 @@ def _progresso(linhas: list[str]) -> float | None:
         elif total and re.match(r"\s+\d{2} c\d{3} ", ln):
             feitos += 1
             frac = 0.95 * feitos / total  # falta juntar e o áudio
-        if re.match(r"(FINAL:|takes em|contact sheet:|comparação:|folha:|clipe antes)", ln.strip()):
+        if re.match(r"(FINAL:|PRÉVIA:|takes em|contact sheet:|comparação:|folha:|clipe antes)", ln.strip()):
             frac = 1.0
     return frac
 
@@ -208,7 +218,13 @@ def _montar_args(comando: str, o: dict) -> list[str]:
     if comando == "vertical":
         txt("modo", "--modo")
         flag("render", "--render")
-    if comando in ("reels", "youtube"):
+    if comando in ("reels", "youtube") and (o.get("do_storyboard") or o.get("previa")):
+        a.append("--do-storyboard")
+        flag("previa", "--previa")
+        txt("titulo", "--titulo")
+        txt("subtitulo", "--subtitulo")
+        flag("sem_fade", "--sem-fade")
+    elif comando in ("reels", "youtube"):
         txt("musica", "--musica")
         num("duracao", "--duracao")
         num("inicio_musica", "--inicio-musica")
@@ -226,7 +242,7 @@ def _montar_args(comando: str, o: dict) -> list[str]:
         flag("sem_fade", "--sem-fade")
     if comando in ("reels", "youtube", "takes") and o.get("normalizar") is False:
         a.append("--sem-normalizar")
-    if comando == "reels":
+    if comando == "reels" and not o.get("do_storyboard") and not o.get("previa"):
         txt("modo", "--modo")
     if comando == "youtube":
         txt("resolucao", "--resolucao")
@@ -306,12 +322,26 @@ def api_voo():
     if (saida / "cor").is_dir():
         for f in sorted((saida / "cor").glob("*"), key=lambda f: -f.stat().st_mtime):
             comparacoes.append({"nome": f.name, "rel": _rel(pasta, f), "mtime": f.stat().st_mtime})
+    if tri:
+        projeto.migrar_triagem(tri)
     return jsonify({
         "pasta": str(pasta), "nome": pasta.name,
         "videos": len(midia.listar_videos(pasta)),
         "triagem": tri, "finais": finais, "cor": comparacoes, "projeto": _ler_projeto(pasta),
+        "miniaturas": _miniaturas(pasta, tri),
         "espaco_livre_gb": round(midia.espaco_livre(pasta) / 1e9, 1),
     })
+
+
+def _miniaturas(pasta: Path, tri: dict | None) -> dict[str, list[int]]:
+    """Segundos com miniatura em cache (1 por segundo) de cada arquivo: o scrub da triagem usa isso."""
+    out: dict[str, list[int]] = {}
+    cache = pasta / midia.PASTA_SAIDA / "triagem" / "cache"
+    for a in (tri or {}).get("arquivos", []):
+        d = cache / Path(a["arquivo"]).stem
+        if d.is_dir():
+            out[a["arquivo"]] = sorted(int(f.stem) for f in d.glob("*.jpg") if f.stem.isdigit())
+    return out
 
 
 def _ler_projeto(pasta: Path) -> dict:
@@ -336,25 +366,191 @@ def api_projeto():
     return jsonify(proj)
 
 
+_trava_triagem = threading.Lock()
+
+
 @app.post("/api/triagem/cena")
 def api_triagem_cena():
+    """Edição à mão de uma cena: incluir/tirar, ★ obrigatória, ⛔ nunca usar, novo início/fim."""
     d = request.get_json()
     pasta = _pasta(d.get("pasta"))
     if JOB.rodando and JOB.comando == "triagem":
         abort(409, "aguarde a triagem terminar")
-    arq = pasta / midia.PASTA_SAIDA / "triagem" / "triagem.json"
-    doc = _ler_json(arq) or abort(404)
-    cena = next((c for c in doc["cenas"] if c["id"] == d["id"]), None) or abort(404, "cena não encontrada")
-    cena["selecionada"] = bool(d["selecionada"])
-    cena["manual"] = True  # mantida como está se a triagem rodar de novo
-    sel = [c for c in doc["cenas"] if c["selecionada"]]
-    doc["resumo"]["cenas_selecionadas"] = len(sel)
-    doc["resumo"]["duracao_selecionada_s"] = round(sum(c["duracao"] for c in sel), 1)
-    doc["resumo"]["cenas_descartadas"] = len(doc["cenas"]) - len(sel)
-    doc["resumo"]["cenas_manuais"] = sum(1 for c in doc["cenas"] if c.get("manual"))
-    _gravar_json(arq, doc)
-    gabarito.registrar(pasta, "incluir" if cena["selecionada"] else "tirar", cena)
-    return jsonify(doc["resumo"])
+    mudancas = {k: d[k] for k in ("selecionada", "estrela", "nunca", "inicio", "fim") if k in d}
+    with _trava_triagem:
+        arq = projeto.arq_triagem(pasta)
+        doc = _ler_json(arq) or abort(404)
+        projeto.migrar_triagem(doc)
+        try:
+            cena, eventos = projeto.editar_cena(doc, d.get("id", ""), mudancas)
+        except KeyError:
+            abort(404, "cena não encontrada")
+        except (TypeError, ValueError) as e:
+            abort(400, str(e))
+        _gravar_json(arq, doc)
+    for evento, extra in eventos:
+        gabarito.registrar(pasta, evento, cena, **extra)
+    # mudar o trecho pode criar a cena "cortado à mão" e aparar vizinhas: a tela recebe a lista toda
+    return jsonify({"resumo": doc["resumo"], "cena": cena,
+                    "cenas": doc["cenas"] if "inicio" in mudancas or "fim" in mudancas else None})
+
+
+@app.post("/api/proxy")
+def api_proxy():
+    """Versão leve (540p) de um take para o player da triagem; gerada na primeira vez."""
+    from dronetools import proxy
+
+    d = request.get_json()
+    pasta = _pasta(d.get("pasta"))
+    try:
+        arq = proxy.gerar(pasta, Path(d.get("arquivo", "")).name)
+    except midia.ErroMidia as e:
+        abort(422, str(e))
+    return jsonify({"rel": _rel(pasta, arq), "mtime": arq.stat().st_mtime})
+
+
+# --------------------------------------------------------------------------- storyboard (plano editável)
+
+_trava_plano = threading.Lock()
+FORMATOS_UI = ("reels", "youtube", "youtube1080")
+
+
+def _formato(valor: str | None) -> str:
+    if valor not in FORMATOS_UI:
+        abort(400, "formato inválido")
+    return valor
+
+
+def _plano_para_tela(pasta: Path, doc: dict | None) -> dict:
+    """Rascunho + o que a tela precisa para desenhar cada plano (miniatura, recorte 9:16, manobra)."""
+    from dronetools import montagem, vertical
+
+    if not doc:
+        return {"plano": None}
+    try:
+        tri = projeto.carregar_triagem(pasta)
+    except midia.ErroMidia:
+        tri = {"cenas": []}
+    por_id = {c["id"]: c for c in tri["cenas"]}
+    cache = pasta / midia.PASTA_SAIDA / "triagem" / "cache"
+    vert = doc["formato"] == "reels"
+    enq = vertical.carregar_planos(pasta / midia.PASTA_SAIDA / "vertical" / "enquadramento.json") if vert else {}
+    visual = []
+    for p in doc["planos"]:
+        c = por_id.get(p["cena"])
+        if c is None or c["arquivo"] != p["arquivo"]:
+            c = montagem.cena_do_plano(tri["cenas"], p)
+        meio = p["inicio_fonte"] + p["dur_fonte"] / 2
+        pasta_th = cache / Path(p["arquivo"]).stem
+        thumbs = [f for f in pasta_th.glob("*.jpg") if f.stem.isdigit()] if pasta_th.is_dir() else []
+        img = min(thumbs, key=lambda f: abs(int(f.stem) - meio)) if thumbs else None
+        x = None
+        if vert and p["orientacao"] == "horizontal" and c is not None:
+            pv = vertical.plano_da_cena(enq, c)
+            x = round(vertical.posicao(pv, meio), 3) if pv else None
+        visual.append({"img": _rel(pasta, img) if img else None, "x": x,
+                       "manobra": (c or {}).get("manobra", ""), "estrela": bool((c or {}).get("estrela")),
+                       "sumiu": c is None, "curto": midia.nome_curto(p["arquivo"])})
+    previa = projeto.arq_rascunho(pasta, doc["formato"]).with_name(f"{doc['formato']}_previa.mp4")
+    return {"plano": doc, "visual": visual, "resumo": montagem.resumo_plano(doc).strip(),
+            "previa": {"rel": _rel(pasta, previa), "mtime": previa.stat().st_mtime} if previa.exists() else None}
+
+
+@app.get("/api/plano")
+def api_plano():
+    pasta = _pasta(request.args.get("pasta"))
+    formato = _formato(request.args.get("formato"))
+    return jsonify(_plano_para_tela(pasta, projeto.carregar_rascunho(pasta, formato)))
+
+
+@app.post("/api/plano/montar")
+def api_plano_montar():
+    """Planeja (sem renderizar) com as opções da tela e guarda como storyboard deste formato."""
+    from dronetools import montagem
+
+    d = request.get_json()
+    pasta = _pasta(d.get("pasta"))
+    formato = _formato(d.get("formato"))
+    o = d.get("opcoes") or {}
+    musica = Path(o.get("musica") or "")
+    if musica.suffix.lower() not in EXTENSOES_AUDIO:
+        abort(400, "escolha a música (mp3, m4a, wav, flac, aac, ogg)")
+
+    def num(k, padrao=None):
+        v = o.get(k)
+        return float(v) if v not in (None, "") else padrao
+    with _trava_plano:
+        atual = projeto.carregar_rascunho(pasta, formato)
+        versao = "nova" if d.get("nova") else int((atual or {}).get("versao_montagem", 1))
+        try:
+            doc = montagem.montar_plano(
+                pasta, formato, musica, num("duracao", 20.0), num("inicio_musica"),
+                num("rampa", 2.0) if o.get("speed_ramp") else 1.0, num("lento", 1.0), num("plano_min"),
+                num("plano_max"), o.get("modo") or "fixo", versao,
+                o.get("ordem") if o.get("ordem") in ("musica", "voo") else "musica",
+                o.get("normalizar") is not False, atual)
+        except (TypeError, ValueError):
+            abort(400, "opções inválidas")
+        except midia.ErroMidia as e:
+            abort(422, str(e))
+        projeto.salvar_rascunho(pasta, formato, doc)
+    gabarito.registrar(pasta, "storyboard_montar", None, formato=formato, versao=doc["versao_montagem"],
+                       planos=[p["cena"] for p in doc["planos"]])
+    return jsonify(_plano_para_tela(pasta, doc))
+
+
+@app.post("/api/plano/editar")
+def api_plano_editar():
+    """Edições do storyboard: mover, trocar, batidas, travar, regerar (só os não travados)."""
+    from dronetools import montagem
+
+    d = request.get_json()
+    pasta = _pasta(d.get("pasta"))
+    formato = _formato(d.get("formato"))
+    acao = d.get("acao")
+    if acao not in ("travar", "mover", "batidas", "trocar", "regerar"):
+        abort(400, "ação inválida")
+    with _trava_plano:
+        doc = projeto.carregar_rascunho(pasta, formato) or abort(404, "monte o storyboard primeiro")
+        try:
+            if acao == "travar":
+                montagem.travar(doc, int(d["n"]), bool(d.get("travado")))
+            else:
+                ctx = montagem.contexto(pasta, doc)
+                if acao == "mover":
+                    montagem.mover(ctx, doc, int(d["n"]), int(d["para"]))
+                elif acao == "batidas":
+                    montagem.mudar_batidas(ctx, doc, int(d["n"]), int(d["batidas"]))
+                elif acao == "trocar":
+                    montagem.trocar(ctx, doc, int(d["n"]), str(d["cena"]))
+                else:
+                    doc = montagem.regerar(ctx, doc)
+        except (KeyError, TypeError, ValueError):
+            abort(400, "pedido incompleto")
+        except midia.ErroMidia as e:
+            abort(422, str(e))
+        projeto.salvar_rascunho(pasta, formato, doc)
+    gabarito.registrar(pasta, f"storyboard_{acao}", None, formato=formato, versao=doc["versao_montagem"],
+                       **{("id_cena" if k == "cena" else k): d[k] for k in ("n", "para", "batidas", "cena", "travado")
+                          if k in d})
+    return jsonify(_plano_para_tela(pasta, doc))
+
+
+@app.get("/api/plano/sugestoes")
+def api_plano_sugestoes():
+    from dronetools import montagem
+
+    pasta = _pasta(request.args.get("pasta"))
+    formato = _formato(request.args.get("formato"))
+    doc = projeto.carregar_rascunho(pasta, formato) or abort(404, "monte o storyboard primeiro")
+    try:
+        ctx = montagem.contexto(pasta, doc)
+        lista = montagem.sugestoes(ctx, doc, int(request.args.get("n", 1)))
+    except ValueError:
+        abort(400, "plano inválido")
+    except midia.ErroMidia as e:
+        abort(422, str(e))
+    return jsonify({"cenas": lista})
 
 
 @app.get("/api/enquadramento")
@@ -364,6 +560,7 @@ def api_enquadramento():
     pasta = _pasta(request.args.get("pasta"))
     saida = pasta / midia.PASTA_SAIDA
     tri = _ler_json(saida / "triagem" / "triagem.json") or abort(404, "rode a triagem antes")
+    projeto.migrar_triagem(tri)
     planos = vertical.carregar_planos(saida / "vertical" / "enquadramento.json")
     cache = saida / "triagem" / "cache"
     itens = []
@@ -499,6 +696,7 @@ def api_musica():
 
 @app.errorhandler(400)
 @app.errorhandler(403)
+@app.errorhandler(405)
 @app.errorhandler(404)
 @app.errorhandler(409)
 @app.errorhandler(422)
@@ -515,7 +713,7 @@ def _porta_livre(inicial: int = 8765) -> int:
 
 
 if __name__ == "__main__":
-    porta = _porta_livre()
+    porta = int(sys.argv[sys.argv.index("--porta") + 1]) if "--porta" in sys.argv else _porta_livre()
     url = f"http://127.0.0.1:{porta}"
     print(f"Edito Drone em {url}  (feche esta janela para encerrar)")
     if "--sem-navegador" not in sys.argv:

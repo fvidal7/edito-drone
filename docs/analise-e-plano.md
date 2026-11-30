@@ -410,6 +410,27 @@ suas ★.
 
 #### Fase C — Controle: planejar e renderizar (antiga Fase 3) · 15–20 dias
 
+> **Status (29/11/2026): implementada**, validada em cópias dos dois voos (triadas na v2; os voos reais não
+> foram tocados) e com 46 testes automáticos.
+> - **EG2 · MO1:** `projeto.py` (JSONs com versão de schema e migração, edição de cenas); `montagem.py` dividido
+>   em `montar_plano` (só planeja) e `renderizar_montagem` (só lê o plano). O plano novo é idêntico ao antigo
+>   em todos os casos testados (2 voos × 2 músicas × 2 formatos × v1/v2 × com e sem rampa). Rascunho em
+>   `_saida\planos\<formato>.json`; comando `plano` e `--do-storyboard` / `--previa` no CLI.
+> - **TR10:** scrub pelas miniaturas 1/s; player com proxy 540p sob demanda (~5 s por take); início/fim pelo
+>   player; ★ obrigatória (entra sempre; bônus no ranking) e ⛔ nunca usar; ordenar por voo/nota/manobra;
+>   filtro ★. Decisão: o pedaço cortado de uma cena vira cena "fora: cortado à mão" — senão re-triar o traria
+>   de volta aprovado; estender um trecho apara as vizinhas.
+> - **MO2:** storyboard com arrastar (eventos de ponteiro, funciona com toque), −/+ batidas, trocar cena
+>   (sugestões com material para a duração), travar e "Outra versão" só dos não travados.
+> - **MO3 · MO9 · UI4:** cache de planos por assinatura (hardlink para `clipes\`), 2 planos em paralelo (3 na
+>   prévia), decodificador testado uma vez por tipo de vídeo, progresso estruturado com etapa e tempo restante.
+> - **N3:** o laboratório passa a contar as ★ no top-10 e o erro de corte (quanto você move início/fim); o
+>   storyboard registra montar/mover/trocar/batidas/travar/regerar no gabarito.
+>
+> *Resultado contra o "pronto quando"* (Reels de 20 s, Saquarema): reordenar, travar e gerar outra versão só do
+> resto funcionam pela interface; prévia 540p em 13–22 s (3 s sem mudanças); render final 38–42 s; mudar só o
+> título refez 2 de 13 planos (14 s). Correção de brinde: em janela estreita a barra lateral cobria o conteúdo.
+
 | Item | Entrega | Esforço |
 |---|---|---|
 | EG2 · MO1 | Refatoração; plano editável | M + M |

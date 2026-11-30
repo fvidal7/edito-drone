@@ -27,7 +27,7 @@ import cv2
 import numpy as np
 from scenedetect import ContentDetector, FrameTimecode
 
-from . import midia, telemetria
+from . import midia, progresso, telemetria
 
 VERSAO_ANALISE = 2          # 2: fluxo óptico (giro/escala), estouro/empastado, interesse; quadros pulados no ffmpeg
 VERSAO_NOTA = 2
@@ -247,13 +247,15 @@ class Cena:
     curva: list = field(default_factory=list)  # qualidade 0-1 a cada PASSO_CURVA s (melhor pedaço na montagem)
     manual: bool = False     # escolhida/ajustada à mão: rodar a triagem de novo mantém como está
     manobra: str = ""        # tipo de plano (avanço, órbita, revelação…; + " rápido")
+    estrela: bool = False    # ★ obrigatória nos vídeos (marcada à mão)
+    nunca: bool = False      # ⛔ nunca usar, nem como sugestão no storyboard (marcada à mão)
 
 
 def foi_manual(c: dict) -> bool:
     """A cena foi mexida à mão? Marcada pela interface, ou deduzida de triagens antigas: o automático
     sempre aprova sem motivo e descarta com motivo, então aprovada com motivo (reativada) ou fora sem
     motivo (tirada) só pode ser escolha sua; início diferente do início da curva = editado no JSON."""
-    if c.get("manual"):
+    if c.get("manual") or c.get("estrela") or c.get("nunca"):
         return True
     if bool(c.get("selecionada")) == bool(c.get("motivo")):
         return True
@@ -815,6 +817,7 @@ def avaliar(info: midia.InfoVideo, dados: dict, p: Parametros, lim: dict | None 
         c.inicio, c.fim = round(float(m["inicio"]), 2), round(min(float(m["fim"]), info.duracao), 2)
         c.duracao = round(c.fim - c.inicio, 2)
         c.id, c.manual = m.get("id", ""), True
+        c.estrela, c.nunca = bool(m.get("estrela")), bool(m.get("nunca"))
 
     cenas.sort(key=lambda c: c.inicio)
     resumo_arq = {
@@ -998,6 +1001,7 @@ def executar(pasta: Path, p: Parametros, jobs: int = 0, decodificador: str = "au
             origem = "cache" if dados["do_cache"] else f"{time.time() - t0:5.0f}s"
             print(f"  [{k:>2}/{len(videos)}] {v.name}  {inf.duracao:5.1f}s  {inf.orientacao:<10} ({origem})",
                   flush=True)
+            progresso.evento(0.9 * k / len(videos), "analise", feitos=k, total=len(videos))
 
     arq_json = saida / "triagem.json"
     anterior = None
@@ -1044,6 +1048,7 @@ def executar(pasta: Path, p: Parametros, jobs: int = 0, decodificador: str = "au
             "duracao_selecionada_s": round(sum(c.duracao for c in sel), 1),
             "cenas_descartadas": len(cenas) - len(sel),
             "cenas_manuais": n_mantidas,
+            "estrelas": sum(1 for c in cenas if c.estrela),
         },
         "alertas": resumo_alertas(arquivos),
         "local": local_do_voo(arquivos),

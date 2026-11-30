@@ -92,6 +92,26 @@ def _decisoes(pasta: Path) -> dict[tuple, bool]:
     return decisoes
 
 
+def _estrelas(pasta: Path) -> list[tuple]:
+    """Trechos com ★ hoje, pelo último evento de cada um no gabarito: (arquivo, início, fim)."""
+    estado: dict[tuple, bool] = {}
+    for e in gabarito.ler(pasta):
+        if e.get("evento") in ("estrela", "sem_estrela", "nunca", "tirar") and e.get("arquivo"):
+            k = (e["arquivo"], round(e["inicio"], 1), round(e["fim"], 1))
+            if e["evento"] == "estrela":
+                estado[k] = True
+            elif k in estado:
+                estado[k] = False
+    return [k for k, v in estado.items() if v]
+
+
+def _erro_de_corte(pasta: Path) -> dict | None:
+    """Quanto você moveu o início/fim das cenas (eventos "ajuste"), em segundos."""
+    d = [abs(e["inicio_novo"] - e["inicio_antes"]) + abs(e["fim_novo"] - e["fim_antes"])
+         for e in gabarito.ler(pasta) if e.get("evento") == "ajuste" and "inicio_novo" in e]
+    return {"ajustes": len(d), "media_s": round(float(np.mean(d)), 2)} if d else None
+
+
 def _aprovado_auto(cenas: list[dict], arquivo: str, ini: float, fim: float) -> bool:
     """O automático "incluiria" o trecho se a maior parte dele cai em cenas aprovadas."""
     auto = [c for c in cenas if c["arquivo"] == arquivo and not c.get("manual")]
@@ -106,7 +126,7 @@ def confronto_gabarito(pasta: Path, cenas: list[dict]) -> dict | None:
       falsos negativos: o automático descarta e você incluiu (inclui pontas cortadas que você reativou);
       topo: das cenas que você incluiu à mão, quantas estão entre as 10 maiores notas."""
     decisoes = _decisoes(pasta)
-    if not decisoes:
+    if not decisoes and not _estrelas(pasta):
         return None
     fp = fn = concorda = 0
     for (arquivo, ini, fim), incluir in decisoes.items():
@@ -121,10 +141,15 @@ def confronto_gabarito(pasta: Path, cenas: list[dict]) -> dict | None:
                   if any(c["arquivo"] == arq and midia.sobreposicao(ini, fim, c["inicio"], c["fim"]) > 0.5 * (fim - ini)
                          for c in top10))
     tiradas = len(decisoes) - len(incluidas)
+    estrelas = _estrelas(pasta)
+    estrelas_topo = sum(1 for (arq, ini, fim) in estrelas
+                        if any(c["arquivo"] == arq and midia.sobreposicao(ini, fim, c["inicio"], c["fim"])
+                               > 0.5 * (fim - ini) for c in top10))
     return {"decisoes": len(decisoes), "concorda": concorda, "incluidas_a_mao": len(incluidas),
             "tiradas_a_mao": tiradas, "falsos_positivos": fp, "falsos_negativos": fn,
             "falsos_positivos_pct": round(100 * fp / max(len(aprovadas), 1), 1),
-            "incluidas_no_top10": no_topo}
+            "incluidas_no_top10": no_topo, "estrelas": len(estrelas), "estrelas_no_top10": estrelas_topo,
+            "erro_de_corte": _erro_de_corte(pasta)}
 
 
 def correlacao_movimento(r: dict) -> dict | None:
@@ -184,6 +209,11 @@ def executar(pasta: Path, mudancas: dict, manter_manuais: bool = True, arq_pesos
         print(f"  falsos positivos {g['falsos_positivos']} ({g['falsos_positivos_pct']}% das aprovadas) · "
               f"falsos negativos {g['falsos_negativos']} · incluídas por você no top-10: "
               f"{g['incluidas_no_top10']} de {g['incluidas_a_mao']}")
+        if g["estrelas"]:
+            print(f"  ★ no top-10 das notas: {g['estrelas_no_top10']} de {g['estrelas']} (meta: 7 de 10)")
+        if g["erro_de_corte"]:
+            print(f"  erro de corte: você moveu início/fim {g['erro_de_corte']['ajustes']} vezes, "
+                  f"{g['erro_de_corte']['media_s']} s em média")
     else:
         print("gabarito: nenhuma escolha registrada ainda (incluir/tirar cenas na interface vai registrando)")
     return 0

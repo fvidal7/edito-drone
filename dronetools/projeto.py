@@ -1,0 +1,211 @@
+"""Arquivos do projeto de um voo (<pasta>/_saida): leitura e gravação dos JSONs com versão de schema e
+migração automática, e as edições que a interface faz na triagem.
+
+  triagem/triagem.json      cenas, notas, curvas (gerado pela triagem; editável)
+  planos/<formato>.json     rascunho da montagem (storyboard): o plano que o render lê
+  <formato>/<musica>/montagem.json   o plano que gerou cada vídeo pronto
+  projeto.json              ajustes do voo na interface (título, música, cor)
+"""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+from . import midia
+
+SCHEMA_MONTAGEM = 2   # 2: planos com batidas e trava (storyboard)
+
+
+# --------------------------------------------------------------------------- JSON
+
+def ler_json(arq: Path) -> dict | None:
+    if not arq.exists():
+        return None
+    return json.loads(arq.read_text(encoding="utf-8"))
+
+
+def gravar_json(arq: Path, dados: dict) -> None:
+    """Grava num temporário e troca: um arquivo nunca fica pela metade."""
+    arq.parent.mkdir(parents=True, exist_ok=True)
+    tmp = arq.with_name(arq.name + ".tmp")
+    tmp.write_text(json.dumps(dados, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, arq)
+
+
+# --------------------------------------------------------------------------- triagem
+
+def arq_triagem(pasta: Path) -> Path:
+    return pasta / midia.PASTA_SAIDA / "triagem" / "triagem.json"
+
+
+def migrar_triagem(doc: dict) -> dict:
+    """Triagens antigas ganham os campos novos com o valor padrão."""
+    for c in doc.get("cenas", []):
+        c.setdefault("manual", False)
+        c.setdefault("manobra", "")
+        c.setdefault("estrela", False)
+        c.setdefault("nunca", False)
+    return doc
+
+
+def carregar_triagem(pasta: Path) -> dict:
+    arq = arq_triagem(pasta)
+    if not arq.exists():
+        raise midia.ErroMidia(f"rode a triagem antes: python drone.py triagem \"{pasta}\"")
+    return migrar_triagem(json.loads(arq.read_text(encoding="utf-8")))
+
+
+def atualizar_resumo(doc: dict) -> dict:
+    sel = [c for c in doc["cenas"] if c["selecionada"]]
+    r = doc.setdefault("resumo", {})
+    r["cenas_selecionadas"] = len(sel)
+    r["duracao_selecionada_s"] = round(sum(c["duracao"] for c in sel), 1)
+    r["cenas_descartadas"] = len(doc["cenas"]) - len(sel)
+    r["cenas_manuais"] = sum(1 for c in doc["cenas"] if c.get("manual"))
+    r["estrelas"] = sum(1 for c in doc["cenas"] if c.get("estrela"))
+    return r
+
+
+def duracao_arquivo(doc: dict, arquivo: str) -> float | None:
+    for a in doc.get("arquivos", []):
+        if a.get("arquivo") == arquivo and a.get("duracao"):
+            return float(a["duracao"])
+    return None
+
+
+MOTIVO_CORTE = "cortado à mão"
+
+
+def _novo_id(doc: dict) -> str:
+    usados = {c["id"] for c in doc["cenas"]}
+    n = max([int(doc.get("proximo_id", 1))]
+            + [int(i[1:]) + 1 for i in usados if len(i) > 1 and i[0] == "c" and i[1:].isdigit()])
+    while f"c{n:03d}" in usados:
+        n += 1
+    doc["proximo_id"] = n + 1
+    return f"c{n:03d}"
+
+
+def _pedaco(base: dict, doc: dict, ini: float, fim: float) -> dict:
+    """Cena "fora" com o trecho que você cortou: fica registrada como escolha manual, então rodar a triagem
+    de novo não traz esse pedaço de volta como cena aprovada."""
+    return {**base, "id": _novo_id(doc), "inicio": round(ini, 2), "fim": round(fim, 2), "duracao": round(fim - ini, 2),
+            "selecionada": False, "motivo": MOTIVO_CORTE, "manual": True, "estrela": False, "nunca": False,
+            "curva": [], "curva_t0": round(ini, 2)}
+
+
+def _novo_trecho(doc: dict, cena: dict, ini: float, fim: float) -> None:
+    """Muda o trecho da cena e mantém o arquivo sem sobreposições: o que saiu vira cena "cortado à mão";
+    vizinhas que o trecho novo invadiu são aparadas (ou somem, se ficarem com menos de 0,5 s)."""
+    velho_ini, velho_fim = float(cena["inicio"]), float(cena["fim"])
+    cena["inicio"], cena["fim"], cena["duracao"] = ini, fim, round(fim - ini, 2)
+    novas = []
+    for a, b in ((velho_ini, min(ini, velho_fim)), (max(fim, velho_ini), velho_fim)):
+        if b - a >= 0.5:
+            novas.append(_pedaco(cena, doc, a, b))
+    manter = []
+    for o in doc["cenas"]:
+        if o is cena or o["arquivo"] != cena["arquivo"] or midia.sobreposicao(o["inicio"], o["fim"], ini, fim) <= 0:
+            manter.append(o)
+            continue
+        partes = [(a, b) for a, b in ((o["inicio"], min(o["fim"], ini)), (max(o["inicio"], fim), o["fim"]))
+                  if b - a >= 0.5]
+        if not partes:
+            continue  # coberta pelo trecho novo: sai da lista
+        (a, b), resto = partes[0], partes[1:]
+        o.update(inicio=round(a, 2), fim=round(b, 2), duracao=round(b - a, 2), manual=True)
+        manter.append(o)
+        for a2, b2 in resto:  # a cena editada caiu no meio desta: a outra metade vira cena própria
+            novas.append({**o, "id": _novo_id(doc), "inicio": round(a2, 2), "fim": round(b2, 2),
+                          "duracao": round(b2 - a2, 2), "curva": [], "curva_t0": round(a2, 2)})
+    ordem_arq = {}
+    for c in doc["cenas"]:
+        ordem_arq.setdefault(c["arquivo"], len(ordem_arq))
+    doc["cenas"] = sorted(manter + novas, key=lambda c: (ordem_arq.get(c["arquivo"], 1 << 30), c["inicio"]))
+
+
+def editar_cena(doc: dict, id_: str, mudancas: dict) -> tuple[dict, list[tuple[str, dict]]]:
+    """Aplica uma edição feita à mão numa cena (incluir/tirar, ★, ⛔, novo início/fim) e devolve
+    (cena, eventos para o gabarito). A cena passa a ser "manual": rodar a triagem de novo a mantém.
+      ★ (estrela)  = obrigatória nos vídeos: também inclui a cena;
+      ⛔ (nunca)    = nunca usar, nem como sugestão no storyboard: também tira a cena."""
+    cena = next((c for c in doc["cenas"] if c["id"] == id_), None)
+    if cena is None:
+        raise KeyError(id_)
+    eventos: list[tuple[str, dict]] = []
+    if "inicio" in mudancas or "fim" in mudancas:
+        ini = round(float(mudancas.get("inicio", cena["inicio"])), 2)
+        fim = round(float(mudancas.get("fim", cena["fim"])), 2)
+        dur_arq = duracao_arquivo(doc, cena["arquivo"])
+        ini = max(0.0, ini)
+        if dur_arq:
+            fim = min(fim, dur_arq)
+        if fim - ini < 0.5:
+            raise ValueError("o trecho precisa ter pelo menos 0,5 s")
+        if (ini, fim) != (cena["inicio"], cena["fim"]):
+            eventos.append(("ajuste", {"inicio_antes": cena["inicio"], "fim_antes": cena["fim"],
+                                       "inicio_novo": ini, "fim_novo": fim}))
+            _novo_trecho(doc, cena, ini, fim)
+    if "selecionada" in mudancas:
+        sel = bool(mudancas["selecionada"])
+        if sel != cena["selecionada"]:
+            eventos.append(("incluir" if sel else "tirar", {}))
+        cena["selecionada"] = sel
+        if sel:
+            cena["nunca"] = False
+        else:
+            cena["estrela"] = False
+    if "estrela" in mudancas:
+        e = bool(mudancas["estrela"])
+        if e != bool(cena.get("estrela")):
+            eventos.append(("estrela" if e else "sem_estrela", {}))
+        cena["estrela"] = e
+        if e:
+            if not cena["selecionada"]:
+                eventos.append(("incluir", {}))
+            cena["selecionada"], cena["nunca"] = True, False
+    if "nunca" in mudancas:
+        n = bool(mudancas["nunca"])
+        if n != bool(cena.get("nunca")):
+            eventos.append(("nunca" if n else "liberar", {}))
+        cena["nunca"] = n
+        if n:
+            if cena["selecionada"]:
+                eventos.append(("tirar", {}))
+            cena["selecionada"], cena["estrela"] = False, False
+    cena["manual"] = True
+    atualizar_resumo(doc)
+    return cena, eventos
+
+
+# --------------------------------------------------------------------------- montagem (plano)
+
+def arq_rascunho(pasta: Path, formato: str) -> Path:
+    return pasta / midia.PASTA_SAIDA / "planos" / f"{formato}.json"
+
+
+def migrar_montagem(doc: dict) -> dict:
+    """montagem.json da versão 1 (sem batidas por plano) vira um plano editável da versão 2."""
+    if int(doc.get("versao", 1)) >= SCHEMA_MONTAGEM:
+        return doc
+    bpm = float(doc.get("bpm") or 120.0)
+    for p in doc.get("planos", []):
+        p.setdefault("batidas", max(1, round(float(p["dur_saida"]) * bpm / 60)))
+        p.setdefault("travado", False)
+    doc.setdefault("opcoes", {"rampa": 1.0, "lento": 1.0, "modo": "fixo",
+                              "normalizar": doc.get("normalizar", True)})
+    doc["versao"] = SCHEMA_MONTAGEM
+    return doc
+
+
+def carregar_rascunho(pasta: Path, formato: str) -> dict | None:
+    try:
+        doc = ler_json(arq_rascunho(pasta, formato))
+    except ValueError:
+        return None
+    return migrar_montagem(doc) if doc else None
+
+
+def salvar_rascunho(pasta: Path, formato: str, doc: dict) -> None:
+    gravar_json(arq_rascunho(pasta, formato), doc)

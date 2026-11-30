@@ -10,7 +10,7 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from . import cor, midia, montagem, vertical
+from . import cor, midia, montagem, progresso, vertical
 from .cor_preview import carregar_triagem, gamas_normalizacao
 
 
@@ -25,7 +25,7 @@ def executar(pasta: Path, formato: str, ids: list[str] | None, trat: cor.Tratame
     if not cenas:
         raise midia.ErroMidia("nenhuma cena para exportar")
 
-    sufixo = cor._slug(trat.rotulo()) if trat else "sem-cor"
+    sufixo = cor.slug(trat.rotulo()) if trat else "sem-cor"
     destino_dir = pasta / midia.PASTA_SAIDA / "takes" / f"{formato}_{sufixo}"
     destino_dir.mkdir(parents=True, exist_ok=True)
 
@@ -67,5 +67,6 @@ def executar(pasta: Path, formato: str, ids: list[str] | None, trat: cor.Tratame
         tp = time.time()
         montagem.renderizar_plano(pasta, p, fmt, pv, trat, destino_dir / nome, [], q_v if em_916 else q_h)
         print(f"  [{k:>2}/{len(cenas)}] {nome}  {c['duracao']:5.1f}s  ({time.time() - tp:.0f}s)", flush=True)
+        progresso.evento(k / len(cenas), "takes", feitos=k, total=len(cenas))
     print(f"takes em {destino_dir}  ({time.time() - t0:.0f}s)")
     return destino_dir

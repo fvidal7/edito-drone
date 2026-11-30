@@ -9,6 +9,8 @@
     python drone.py reels <pasta> --musica x.mp3 --look natural [--titulo "Saquarema"] [--speed-ramp]
                           [--plano-min 1.5 --plano-max 3.5] [--versao nova]
     python drone.py youtube <pasta> --musica x.mp3 --look natural [--resolucao 4k|1080] [--duracao 60]
+    python drone.py plano <pasta> --formato reels --musica x.mp3 [--versao nova | --regerar]   # só planeja
+    python drone.py reels <pasta> --do-storyboard [--previa] --look natural   # renderiza o storyboard
     python drone.py takes <pasta> --look natural [--formato original|vertical|horizontal] [--uhd]
 
 Saídas sempre em <pasta>/_saida/. Os vídeos originais nunca são alterados.
@@ -133,18 +135,59 @@ def cmd_vertical(args) -> int:
     return 0
 
 
+def _versao(txt: str):
+    versao = txt.strip().lower()
+    if versao != "nova" and not (versao.isdigit() and int(versao) >= 1):
+        raise midia.ErroMidia("--versao aceita um número (1, 2, 3…) ou 'nova'")
+    return versao if versao == "nova" else int(versao)
+
+
 def _montar(args, formato: str) -> int:
     from dronetools import montagem
 
     pasta = Path(args.pasta)
+    fade = 0.0 if args.sem_fade else 0.6
+    if args.do_storyboard or args.previa:
+        montagem.executar_rascunho(pasta, formato, _tratamento(args, pasta), args.titulo, args.subtitulo, fade,
+                                   previa=args.previa)
+        return 0
+    if not args.musica:
+        raise midia.ErroMidia("escolha a música (--musica) ou use --do-storyboard")
     p_min, p_max = (args.plano, args.plano) if args.plano else (args.plano_min, args.plano_max)
-    versao = args.versao.strip().lower()
-    if versao != "nova" and not (versao.isdigit() and int(versao) >= 1):
-        raise midia.ErroMidia("--versao aceita um número (1, 2, 3…) ou 'nova'")
     montagem.executar(pasta, formato, Path(args.musica), args.duracao, args.inicio_musica, _tratamento(args, pasta),
                       args.rampa if args.speed_ramp else 1.0, args.lento, p_min, p_max, getattr(args, "modo", "fixo"),
-                      args.titulo, args.subtitulo, 0.0 if args.sem_fade else 0.6,
-                      versao if versao == "nova" else int(versao), args.ordem, not args.sem_normalizar)
+                      args.titulo, args.subtitulo, fade, _versao(args.versao), args.ordem, not args.sem_normalizar)
+    return 0
+
+
+def cmd_plano(args) -> int:
+    """Só planeja (rascunho do storyboard); nada é renderizado."""
+    from dronetools import montagem, projeto
+
+    pasta = Path(args.pasta).resolve()
+    formato = {"youtube4k": "youtube"}.get(args.formato, args.formato)
+    atual = projeto.carregar_rascunho(pasta, formato)
+    if args.regerar:
+        if not atual:
+            raise midia.ErroMidia("não há storyboard para regerar: monte um antes")
+        doc = montagem.regerar(montagem.contexto(pasta, atual), atual)
+    else:
+        if not args.musica:
+            raise midia.ErroMidia("escolha a música (--musica)")
+        fmt = montagem.FORMATOS[formato]
+        p_min, p_max = (args.plano, args.plano) if args.plano else (args.plano_min or fmt.plano_min,
+                                                                   args.plano_max or fmt.plano_max)
+        duracao = args.duracao or (20.0 if formato == "reels" else 60.0)
+        doc = montagem.montar_plano(pasta, formato, Path(args.musica), duracao, args.inicio_musica,
+                                    args.rampa if args.speed_ramp else 1.0, args.lento, p_min, p_max, args.modo,
+                                    _versao(args.versao), args.ordem, not args.sem_normalizar, atual)
+    projeto.salvar_rascunho(pasta, formato, doc)
+    print(montagem.resumo_plano(doc))
+    for p in doc["planos"]:
+        print(f"  {p['n']:02d} {p['cena']} {midia.nome_curto(p['arquivo']):>6} @{p['inicio_fonte']:6.2f}s  "
+              f"{p['batidas']:>2} batidas ({p['dur_saida']:.2f}s)  {p['velocidade']}"
+              + ("  [travado]" if p.get("travado") else ""))
+    print(f"storyboard: {projeto.arq_rascunho(pasta, formato)}")
     return 0
 
 
@@ -167,7 +210,11 @@ def cmd_takes(args) -> int:
 
 def _args_montagem(p: argparse.ArgumentParser, duracao: float, plano_min: float, plano_max: float) -> None:
     p.add_argument("pasta", help="pasta do voo (já triada)")
-    p.add_argument("--musica", required=True, help="mp3/m4a/wav")
+    p.add_argument("--musica", help="mp3/m4a/wav (obrigatória, exceto com --do-storyboard)")
+    p.add_argument("--do-storyboard", action="store_true",
+                   help="renderiza o storyboard salvo deste formato (o plano editado na interface)")
+    p.add_argument("--previa", action="store_true",
+                   help="prévia rápida em 540p do storyboard salvo (em _saida/planos/<formato>_previa.mp4)")
     p.add_argument("--duracao", type=float, default=duracao, help=f"duração alvo em s (padrão {duracao:g})")
     p.add_argument("--inicio-musica", type=float, help="força o início do trecho da música (s); padrão: o trecho mais forte")
     p.add_argument("--plano-min", type=float, default=plano_min, help=f"plano mais curto (s, padrão {plano_min:g})")
@@ -206,7 +253,7 @@ def main(argv: list[str] | None = None) -> int:
     for s in (sys.stdout, sys.stderr):
         if hasattr(s, "reconfigure"):
             s.reconfigure(encoding="utf-8", errors="replace")
-    ap =argparse.ArgumentParser(prog="drone.py", description="Edição automática de vídeos de drone.")
+    ap = argparse.ArgumentParser(prog="drone.py", description="Edição automática de vídeos de drone.")
     sub = ap.add_subparsers(dest="comando", required=True)
 
     sub.add_parser("checar", help="verifica ffmpeg, NVENC/QuickSync e dependências").set_defaults(func=cmd_checar)
@@ -279,6 +326,26 @@ def main(argv: list[str] | None = None) -> int:
     _args_montagem(y, 60.0, 3.0, 6.0)
     y.add_argument("--resolucao", choices=("4k", "1080"), default="4k")
     y.set_defaults(func=cmd_youtube)
+
+    pl = sub.add_parser("plano", help="só planeja a montagem (storyboard em _saida/planos/<formato>.json)")
+    pl.add_argument("pasta", help="pasta do voo (já triada)")
+    pl.add_argument("--formato", choices=("reels", "youtube", "youtube1080"), default="reels")
+    pl.add_argument("--musica", help="mp3/m4a/wav")
+    pl.add_argument("--duracao", type=float, help="duração alvo em s (padrão 20 no reels, 60 no youtube)")
+    pl.add_argument("--inicio-musica", type=float)
+    pl.add_argument("--plano-min", type=float)
+    pl.add_argument("--plano-max", type=float)
+    pl.add_argument("--plano", type=float)
+    pl.add_argument("--ordem", choices=("musica", "voo"), default="musica")
+    pl.add_argument("--versao", default="1")
+    pl.add_argument("--speed-ramp", action="store_true")
+    pl.add_argument("--rampa", type=float, default=2.0)
+    pl.add_argument("--lento", type=float, default=1.0)
+    pl.add_argument("--modo", choices=("fixo", "seguir", "centro"), default="fixo")
+    pl.add_argument("--regerar", action="store_true",
+                    help="outra versão do storyboard salvo: mantém os planos travados, sorteia o resto")
+    _arg_normalizar(pl)
+    pl.set_defaults(func=cmd_plano)
 
     k = sub.add_parser("takes", help="takes soltos tratados (cor + enquadramento), um arquivo por cena")
     k.add_argument("pasta", help="pasta do voo (já triada)")

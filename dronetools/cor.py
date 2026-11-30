@@ -86,10 +86,10 @@ def resolver_lut(nome: str) -> Path:
     if p.suffix.lower() == ".cube" and p.exists():
         return p.resolve()
     if PASTA_LUTS_PADRAO.is_dir():
-        alvo = _slug(nome)
+        alvo = slug(nome)
         cands = sorted(PASTA_LUTS_PADRAO.glob("*.cube"))
-        exatos = [c for c in cands if _slug(c.stem) == alvo]
-        parciais = [c for c in cands if alvo in _slug(c.stem)]
+        exatos = [c for c in cands if slug(c.stem) == alvo]
+        parciais = [c for c in cands if alvo in slug(c.stem)]
         if exatos or len(parciais) == 1:
             return (exatos or parciais)[0]
         if len(parciais) > 1:
@@ -98,15 +98,19 @@ def resolver_lut(nome: str) -> Path:
     raise ValueError(f"LUT '{nome}' não encontrada. Em {PASTA_LUTS_PADRAO}: {disponiveis}")
 
 
-def _slug(txt: str) -> str:
+def slug(txt: str) -> str:
+    """Texto só com a-z, 0-9 e hífen (nomes de arquivo e de pasta)."""
     txt = unicodedata.normalize("NFKD", txt).encode("ascii", "ignore").decode()
     return re.sub(r"[^a-z0-9]+", "-", txt.lower()).strip("-")
+
+
+_slug = slug  # nome antigo
 
 
 def preparar_lut(lut: Path, dir_saida: Path) -> Path:
     """Copia a LUT para _saida/luts com nome ASCII simples (o ffmpeg engasga com acentos/aspas)."""
     dir_saida.mkdir(parents=True, exist_ok=True)
-    destino = dir_saida / f"{_slug(lut.stem) or 'lut'}.cube"
+    destino = dir_saida / f"{slug(lut.stem) or 'lut'}.cube"
     if not destino.exists() or destino.stat().st_size != lut.stat().st_size:
         shutil.copyfile(lut, destino)
     return destino

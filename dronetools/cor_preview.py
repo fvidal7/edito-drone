@@ -1,7 +1,6 @@
 """Comando `cor`: compara looks/LUT em quadros reais do voo e gera um clipe antes/depois."""
 from __future__ import annotations
 
-import json
 import statistics
 import subprocess
 import time
@@ -12,13 +11,7 @@ from PIL import Image, ImageDraw
 
 from . import cor, midia
 from .contato import BRANCO, CINZA, FUNDO, _fonte, _nome_curto
-
-
-def carregar_triagem(pasta: Path) -> dict:
-    arq = pasta / midia.PASTA_SAIDA / "triagem" / "triagem.json"
-    if not arq.exists():
-        raise midia.ErroMidia(f"rode a triagem antes: python drone.py triagem \"{pasta}\"")
-    return json.loads(arq.read_text(encoding="utf-8"))
+from .projeto import carregar_triagem  # noqa: F401 — usado por outros módulos daqui
 
 
 def gamas_normalizacao(cenas: list[dict], forca: float = 0.5) -> dict[str, float]:
@@ -165,7 +158,7 @@ def executar(pasta: Path, looks: list[str] | None, lut: str | None, lut_intensid
         raise midia.ErroMidia("nenhuma cena selecionada no triagem.json")
 
     t0 = time.time()
-    sufixo = "_".join(cor._slug(r) for r, t in variantes[1:]) if looks else "todos"
+    sufixo = "_".join(cor.slug(r) for r, t in variantes[1:]) if looks else "todos"
     if lut_pronta and not looks:
         sufixo += f"_{lut_pronta.stem}"
     destino = saida / f"comparacao_{sufixo[:80]}.jpg"
@@ -177,5 +170,5 @@ def executar(pasta: Path, looks: list[str] | None, lut: str | None, lut_intensid
         rotulo, trat = variantes[1]
         horiz = [c for c in amostras if c["orientacao"] == "horizontal"] or amostras
         cena = max(horiz, key=lambda c: c["nota"])
-        nome = cor._slug(rotulo) or "look"
+        nome = cor.slug(rotulo) or "look"
         clipe_antes_depois(pasta, cena, trat, gamas.get(cena["id"], 1.0), saida / f"antes_depois_{nome}.mp4")

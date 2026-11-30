@@ -36,7 +36,8 @@
     <header>
       <h1>Triagem</h1>
       <p>Divide os takes em cenas (e as tomadas longas por manobra), descarta decolagem/pouso, tremido, borrado e
-         escuro, e dá nota a cada cena. Nos originais da DJI usa a telemetria do drone. Clique numa cena para incluir ou tirar.</p>
+         escuro, e dá nota a cada cena. Clique numa cena para incluir ou tirar; passe o mouse para ver o trecho;
+         <b>▶</b> abre o player para ajustar início e fim; <b>★</b> marca como obrigatória nos vídeos.</p>
     </header>
     <div class="barra">
       <button id="bt-triagem" class="pri">Rodar triagem</button>
@@ -44,7 +45,7 @@
         <summary>Ajustes</summary>
         <div class="grade-campos">
           <label class="check"><input type="checkbox" id="t-corte_auto" checked> Detectar arranque/parada no início e fim</label>
-          <label class="check" title="cenas que você incluiu ou tirou à mão continuam como estão"><input type="checkbox" id="t-manter_manuais" checked> Manter minhas escolhas manuais</label>
+          <label class="check" title="cenas que você incluiu, tirou, marcou ou ajustou à mão continuam como estão"><input type="checkbox" id="t-manter_manuais" checked> Manter minhas escolhas manuais</label>
           <label class="check" title="tremor e solavanco medidos contra o normal deste voo; os máximos abaixo viram teto"><input type="checkbox" id="t-limites_adaptativos" checked> Limites adaptados ao voo</label>
           <label>Corte mín. início (s)<input type="number" step="0.5" id="t-corte_inicio" placeholder="0.5"></label>
           <label>Corte mín. fim (s)<input type="number" step="0.5" id="t-corte_fim" placeholder="0.5"></label>
@@ -58,8 +59,15 @@
       <div class="filtros" id="filtro-triagem">
         <button data-f="todas" class="ativo">Todas</button>
         <button data-f="sel">Selecionadas</button>
+        <button data-f="estrela">★</button>
         <button data-f="desc">Descartadas</button>
       </div>
+      <label class="inline">Ordem
+        <select id="t-ordem">
+          <option value="voo">do voo</option>
+          <option value="nota">maior nota</option>
+          <option value="manobra">manobra</option>
+        </select></label>
       <span id="resumo-triagem" class="mudo"></span>
     </div>
     <details id="alertas-triagem" class="alertas" hidden><summary></summary><ul></ul></details>
@@ -111,7 +119,8 @@
   <section class="aba" id="aba-montar">
     <header>
       <h1>Gerar vídeo</h1>
-      <p>Monta as melhores cenas cortando na batida da música e entrega o arquivo pronto para postar.</p>
+      <p>Monta as melhores cenas cortando na batida da música. O storyboard mostra o plano antes de renderizar:
+         arraste para mudar a ordem, troque cenas, mude a duração em batidas e trave os planos que quer manter.</p>
     </header>
     <div class="cartoes" id="formatos">
       <button data-fmt="reels" class="ativo"><b>Reels / Shorts</b><span>9:16 · 1080x1920 · H.264 · 15-60s</span></button>
@@ -140,11 +149,19 @@
           <option value="voo">ordem do voo (cronológica)</option>
         </select></label>
     </div>
+
     <div class="barra">
+      <button id="bt-montar" class="sec">Montar storyboard</button>
+      <button id="bt-regerar" class="sec" title="outra versão: mantém os planos travados e sorteia o resto (sem apagar os vídeos já gerados)">Outra versão</button>
+      <button id="bt-previa" class="sec" title="540p em poucos segundos, com a música, para conferir antes do render final">Prévia rápida</button>
       <button id="bt-gerar" class="pri grande">Gerar vídeo</button>
-      <button id="bt-gerar-outra" class="pri sec" title="outra seleção de cenas e cortes, sem apagar as versões anteriores">Gerar outra versão</button>
       <span class="mudo" id="m-resumo"></span>
     </div>
+    <section id="storyboard" class="storyboard">
+      <div class="sb-topo"><b>Storyboard</b> <span id="sb-resumo" class="mudo"></span></div>
+      <div id="sb-planos" class="sb-planos"></div>
+      <div id="sb-previa"></div>
+    </section>
     <div id="res-montar"></div>
   </section>
 
@@ -178,6 +195,45 @@
     <div id="lista-finais" class="finais"></div>
   </section>
 </main>
+
+<!-- player/editor de uma cena da triagem -->
+<dialog id="editor">
+  <div class="ed-topo">
+    <b id="ed-titulo"></b> <span id="ed-sub" class="mudo"></span>
+    <button id="ed-fechar" class="sec mini" title="fechar (Esc)">✕</button>
+  </div>
+  <div class="ed-video"><video id="ed-video" muted playsinline preload="auto"></video>
+    <div id="ed-carregando" class="mudo">preparando o player (só na primeira vez deste take)…</div></div>
+  <div id="ed-linha" class="ed-linha" title="clique para ir a esse ponto do take">
+    <div id="ed-outras"></div><div id="ed-faixa"></div><div id="ed-cursor"></div>
+  </div>
+  <div class="ed-ctl">
+    <button id="ed-play" class="sec mini">▶ tocar o trecho</button>
+    <span id="ed-tempo" class="mudo"></span>
+    <span class="espaco"></span>
+    <label class="inline">início <input type="number" id="ed-ini" step="0.1" min="0"></label>
+    <button id="ed-marca-ini" class="sec mini" title="o início passa a ser o ponto atual do player">⇤ aqui</button>
+    <label class="inline">fim <input type="number" id="ed-fim" step="0.1" min="0"></label>
+    <button id="ed-marca-fim" class="sec mini" title="o fim passa a ser o ponto atual do player">aqui ⇥</button>
+    <button id="ed-salvar" class="pri mini">Salvar trecho</button>
+  </div>
+  <div class="ed-ctl">
+    <button id="ed-sel" class="sec"></button>
+    <button id="ed-estrela" class="sec" title="obrigatória: entra em todos os vídeos deste voo">★ obrigatória</button>
+    <button id="ed-nunca" class="sec" title="nunca usar: fica fora e não aparece nas sugestões do storyboard">⛔ nunca usar</button>
+    <span class="espaco"></span>
+    <button id="ed-ant" class="sec mini" title="cena anterior (←)">‹ anterior</button>
+    <button id="ed-prox" class="sec mini" title="próxima cena (→)">próxima ›</button>
+  </div>
+  <div id="ed-info" class="mudo"></div>
+</dialog>
+
+<!-- trocar a cena de um plano do storyboard -->
+<dialog id="trocar">
+  <div class="ed-topo"><b id="tr-titulo">Trocar cena</b> <span class="mudo">cenas com material para a duração do plano</span>
+    <button id="tr-fechar" class="sec mini">✕</button></div>
+  <div id="tr-lista" class="tr-lista"></div>
+</dialog>
 
 <div id="tarefa" class="oculto">
   <div class="topo">
