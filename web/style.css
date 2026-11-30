@@ -112,6 +112,13 @@ label.inline select { width: auto; }
   position: absolute; top: 6px; right: 6px; border-radius: 6px; padding: 1px 8px; font-weight: 700;
   background: rgba(0,0,0,.75);
 }
+.cena .manobra {
+  position: absolute; bottom: 6px; left: 6px; background: rgba(0,0,0,.75); border-radius: 5px;
+  padding: 1px 7px; font-size: 11.5px;
+}
+.alertas { margin: 0 0 12px; color: #e6b43c; font-size: 13px; }
+.alertas summary { cursor: pointer; }
+.alertas ul { margin: 6px 0 0; padding-left: 20px; color: var(--texto, inherit); }
 .cena .info { padding: 8px 10px 10px; font-size: 12.5px; }
 .cena .info b { font-size: 13.5px; }
 .cena .estado { margin-top: 3px; }

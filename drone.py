@@ -2,6 +2,7 @@
 
     python drone.py checar                 # ffmpeg, aceleração por hardware, dependências
     python drone.py triagem <pasta>        # etapa 1: seleciona cenas, gera contact sheet + JSON
+    python drone.py laboratorio <pasta> [--pesos x.json] [--tremor-max 0.2]   # reavalia pelo cache
     python drone.py looks                  # lista looks e LUTs
     python drone.py cor <pasta> [--look quente] [--lut "Colorfull Scape"] [--antes-depois]
     python drone.py vertical <pasta> [--modo fixo|seguir|centro] [--render --look natural]
@@ -62,6 +63,7 @@ def cmd_triagem(args) -> int:
         acel_max=args.acel_max, dur_min=args.dur_min,
         limiar_cena=args.limiar_cena, brilho_min=args.brilho_min,
         tremor_max=args.tremor_max, velocidade_max=args.velocidade_max,
+        limites_adaptativos=not args.sem_limites_adaptativos, manobra_min=args.manobra_min,
     )
     triagem.executar(Path(args.pasta), p, jobs=args.jobs, decodificador=args.decodificador,
                      manter_manuais=not args.ignorar_manuais)
@@ -72,10 +74,14 @@ def cmd_laboratorio(args) -> int:
     from dronetools import laboratorio
 
     mudancas = {k: getattr(args, k) for k in ("corte_inicio", "corte_fim", "acel_max", "dur_min", "brilho_min",
-                                              "tremor_max", "velocidade_max") if getattr(args, k) is not None}
+                                              "tremor_max", "velocidade_max", "manobra_min")
+                if getattr(args, k) is not None}
     if args.sem_corte_auto:
         mudancas["corte_auto"] = False
-    return laboratorio.executar(Path(args.pasta), mudancas, not args.ignorar_manuais)
+    if args.sem_limites_adaptativos:
+        mudancas["limites_adaptativos"] = False
+    pesos = Path(args.pesos) if args.pesos else None
+    return laboratorio.executar(Path(args.pasta), mudancas, not args.ignorar_manuais, pesos)
 
 
 def cmd_cor(args) -> int:
@@ -219,9 +225,13 @@ def main(argv: list[str] | None = None) -> int:
     t.add_argument("--brilho-min", type=float, default=pd.brilho_min, help="luma média mínima (0-255)")
     t.add_argument("--tremor-max", type=float, default=pd.tremor_max, help="tremor máx. (%% do quadro, RMS)")
     t.add_argument("--velocidade-max", type=float, default=pd.velocidade_max, help="movimento máx. (%% do quadro/s)")
+    t.add_argument("--sem-limites-adaptativos", action="store_true",
+                   help="tremor/solavanco só pelos limites fixos (por padrão, contra o normal do próprio voo)")
+    t.add_argument("--manobra-min", type=float, default=pd.manobra_min,
+                   help="s: manobra que dura ao menos isso vira cena própria (0 = não dividir as tomadas)")
     t.add_argument("--ignorar-manuais", action="store_true",
                    help="refaz tudo do zero, sem manter as cenas escolhidas/ajustadas à mão")
-    t.add_argument("--jobs", type=int, default=2, help="arquivos analisados em paralelo")
+    t.add_argument("--jobs", type=int, default=0, help="arquivos analisados em paralelo (0 = automático, 2 a 4)")
     t.add_argument("--decodificador", choices=("auto", *midia.DECODIFICADORES), default="auto")
     t.set_defaults(func=cmd_triagem)
 
@@ -239,9 +249,12 @@ def main(argv: list[str] | None = None) -> int:
     lab = sub.add_parser("laboratorio", help="reavalia um voo já triado pelo cache (segundos, nada é gravado): "
                                              "testa limites novos e confronta com as suas escolhas")
     lab.add_argument("pasta", help="pasta do voo (já triada)")
-    for nome in ("corte-inicio", "corte-fim", "acel-max", "dur-min", "brilho-min", "tremor-max", "velocidade-max"):
+    for nome in ("corte-inicio", "corte-fim", "acel-max", "dur-min", "brilho-min", "tremor-max", "velocidade-max",
+                 "manobra-min"):
         lab.add_argument(f"--{nome}", type=float, help="mesmo significado da triagem; padrão: o do triagem.json")
     lab.add_argument("--sem-corte-auto", action="store_true")
+    lab.add_argument("--sem-limites-adaptativos", action="store_true")
+    lab.add_argument("--pesos", help="JSON com pesos da nota a testar (sobrepõe dronetools/pesos_nota.json)")
     lab.add_argument("--ignorar-manuais", action="store_true", help="reavalia sem reaplicar as escolhas manuais")
     lab.set_defaults(func=cmd_laboratorio)
 

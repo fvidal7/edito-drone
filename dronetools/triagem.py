@@ -1,11 +1,16 @@
 """Etapa 1 — triagem de um voo.
 
-Para cada vídeo: decodifica uma versão reduzida (480 px), mede por frame brilho, contraste,
-nitidez (variância do Laplaciano), movimento global (correlação de fase) e cor; detecta cortes
-de cena com PySceneDetect; corta o início/fim de cada arquivo onde há tranco ou o drone ainda está
-parado antes de mover (análise do movimento, não tempo fixo); descarta trechos tremidos, borrados,
-rápidos demais, com solavanco ou escuros; dá nota aos trechos bons (inclui quão constante é o
-movimento), guarda uma curva de qualidade por cena e gera JSON editável + contact sheet.
+Para cada vídeo: decodifica uma versão reduzida (480 px, ~15 fps) e mede por frame brilho, contraste,
+nitidez (variância do Laplaciano), áreas estouradas/empastadas, cor, ponto de interesse (saliência) e
+o movimento completo do quadro (fluxo óptico + modelo de similaridade: deslizamento, giro e escala,
+isto é, avanço/recuo). Nos originais da DJI lê também a telemetria (velocidade real, altura, rumo,
+gimbal, WB, ISO), que vira a fonte principal do movimento e do tipo de manobra.
+
+Depois: corta o início/fim de cada arquivo onde há tranco ou o drone ainda está parado; divide as
+tomadas longas por manobra (avanço → giro → subida…); descarta trechos tremidos, borrados, rápidos
+demais, com solavanco ou escuros (tremor e solavanco contra o normal do próprio voo); dá a nota v2
+(componentes relativos ao voo, foco em vez de textura, manobra, pesos em pesos_nota.json); guarda uma
+curva de qualidade por cena; aponta alertas de captação; gera JSON editável + contact sheet.
 """
 from __future__ import annotations
 
@@ -22,12 +27,14 @@ import cv2
 import numpy as np
 from scenedetect import ContentDetector, FrameTimecode
 
-from . import midia
+from . import midia, telemetria
 
-VERSAO_ANALISE = 1
+VERSAO_ANALISE = 2          # 2: fluxo óptico (giro/escala), estouro/empastado, interesse; quadros pulados no ffmpeg
+VERSAO_NOTA = 2
 LADO_ANALISE = 480          # px do lado maior dos frames analisados
 FPS_ALVO = 15.0             # frames/s efetivamente analisados
 INTERVALO_MINIATURA = 1.0   # s entre miniaturas guardadas em cache
+ARQ_PESOS = Path(__file__).with_name("pesos_nota.json")
 
 
 @dataclass
@@ -36,15 +43,17 @@ class Parametros:
     corte_fim: float = 0.5         # s descartados sempre no fim (mínimo)
     corte_auto: bool = True        # além do mínimo, corta arranque/parada detectados pelo movimento
     busca_corte: float = 6.0       # até quantos s de cada ponta o corte automático pode tirar
-    acel_max: float = 40.0         # solavanco: aceleração do movimento em % do quadro/s²
+    acel_max: float = 40.0         # solavanco: aceleração do movimento em % do quadro/s² (teto)
     dur_min: float = 2.0           # duração mínima de um trecho aproveitável
-    limiar_cena: float = 27.0      # ContentDetector do PySceneDetect
+    limiar_cena: float = 27.0      # ContentDetector do PySceneDetect (só em material sem telemetria)
     brilho_min: float = 40.0       # luma média 0-255 abaixo disso = escuro
     brilho_max: float = 235.0      # acima disso = estourado
-    tremor_max: float = 0.30       # RMS do tremor, em % do lado maior do quadro
+    tremor_max: float = 0.30       # RMS do tremor, em % do lado maior do quadro (teto)
     velocidade_max: float = 70.0   # movimento global em % do quadro por segundo
     nitidez_min_rel: float = 0.35  # nitidez relativa (vs p90 do arquivo) p/ considerar borrado
     folga: float = 0.2             # s de margem em volta de cada trecho ruim
+    limites_adaptativos: bool = True  # tremor/solavanco contra o normal do próprio voo (os de cima são o teto)
+    manobra_min: float = 3.0       # s: manobra que dura ao menos isso vira cena própria (0 = não dividir)
 
 
 # --------------------------------------------------------------------------- análise (cara, em cache)
@@ -55,6 +64,42 @@ def _colorido(bgr: np.ndarray) -> float:
     rg = r - g
     yb = 0.5 * (r + g) - b
     return float(np.hypot(rg.std(), yb.std()) + 0.3 * np.hypot(rg.mean(), yb.mean()))
+
+
+def _interesse(bgr: np.ndarray) -> float:
+    """Força do ponto de interesse: fração da saliência concentrada nos 5 % de pixels mais salientes
+    (0,05 = espalhada, como textura uniforme; perto de 1 = um objeto que chama o olho)."""
+    from .vertical import saliencia
+
+    s = saliencia(bgr).ravel()
+    tot = float(s.sum())
+    if tot <= 0:
+        return 0.0
+    k = max(1, len(s) // 20)
+    return float(np.partition(s, len(s) - k)[-k:].sum() / tot)
+
+
+def _movimento_lk(anterior: np.ndarray, atual: np.ndarray) -> tuple[float, float, float, float, int]:
+    """Movimento do quadro anterior para o atual por fluxo óptico esparso (Lucas-Kanade) e modelo de
+    similaridade com RANSAC: (desloc. x e y do centro em px, giro em rad, log da escala, pontos bons).
+    Escala > 0 = a imagem "cresce" (avanço); giro > 0 = horário na tela."""
+    pts = cv2.goodFeaturesToTrack(anterior, maxCorners=250, qualityLevel=0.01, minDistance=8, blockSize=7)
+    if pts is None or len(pts) < 8:
+        return 0.0, 0.0, 0.0, 0.0, 0
+    nxt, st, _ = cv2.calcOpticalFlowPyrLK(anterior, atual, pts, None, winSize=(21, 21), maxLevel=3)
+    ok = st.ravel() == 1
+    if ok.sum() < 8:
+        return 0.0, 0.0, 0.0, 0.0, 0
+    M, inl = cv2.estimateAffinePartial2D(pts[ok], nxt[ok], method=cv2.RANSAC, ransacReprojThreshold=1.0,
+                                         maxIters=500, confidence=0.99)
+    if M is None:
+        return 0.0, 0.0, 0.0, 0.0, 0
+    h, w = anterior.shape
+    cx, cy = w / 2, h / 2
+    a, b = float(M[0, 0]), float(M[1, 0])
+    mx = a * cx - b * cy + float(M[0, 2]) - cx
+    my = b * cx + a * cy + float(M[1, 2]) - cy
+    return mx, my, float(np.arctan2(b, a)), float(np.log(max(np.hypot(a, b), 1e-6))), int(inl.sum())
 
 
 def _chave_cache(info: midia.InfoVideo) -> dict:
@@ -83,8 +128,10 @@ def ler_cache(info: midia.InfoVideo, dir_cache: Path, limiar_cena: float, valida
         return None
 
 
-def analisar(info: midia.InfoVideo, dir_cache: Path, metodo: str, limiar_cena: float) -> dict:
-    """Mede tudo por frame (≈15 fps) e guarda em cache. Retorna dict de arrays."""
+def analisar(info: midia.InfoVideo, dir_cache: Path, metodo: str, limiar_cena: float,
+             detectar_cortes: bool = True) -> dict:
+    """Mede tudo por frame (≈15 fps) e guarda em cache. Retorna dict de arrays. `detectar_cortes`:
+    procurar cortes de cena (PySceneDetect); dentro de um take original do drone não há cortes."""
     arq_npz = dir_cache / f"{info.caminho.stem}.npz"
     arq_meta = dir_cache / f"{info.caminho.stem}.json"
     dir_thumbs = dir_cache / info.caminho.stem
@@ -98,49 +145,51 @@ def analisar(info: midia.InfoVideo, dir_cache: Path, metodo: str, limiar_cena: f
     fps_an = info.fps / passo
     passo_thumb = max(1, round(INTERVALO_MINIATURA * fps_an))
 
-    det = ContentDetector(threshold=limiar_cena, min_scene_len=max(2, int(round(fps_an))))
-    t, luma, contraste, nitidez, dx, dy, resp, cor = ([] for _ in range(8))
+    det = ContentDetector(threshold=limiar_cena, min_scene_len=max(2, int(round(fps_an)))) if detectar_cortes else None
+    campos = ("t", "luma", "contraste", "nitidez", "dx", "dy", "resp", "cor",
+              "mx", "my", "giro", "escala", "pontos", "estouro", "empastado", "interesse")
+    m: dict[str, list] = {k: [] for k in campos}
     cortes: list[float] = []
-    anterior = None
+    anterior = anterior_u8 = None
     janela = None
     j = 0
-    for i, bgr in midia.ler_frames(info, LADO_ANALISE, metodo):
-        if i % passo:
-            continue
+    for i, bgr in midia.ler_frames(info, LADO_ANALISE, metodo, passo):
         gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
         g32 = gray.astype(np.float32)
         if janela is None:
             janela = cv2.createHanningWindow(g32.shape[::-1], cv2.CV_32F)
         if anterior is None:
-            (mx, my), rsp = (0.0, 0.0), 1.0
+            (px, py), rsp = (0.0, 0.0), 1.0
+            lk = (0.0, 0.0, 0.0, 0.0, 0)
         else:
-            (mx, my), rsp = cv2.phaseCorrelate(anterior, g32, janela)
-        anterior = g32
+            (px, py), rsp = cv2.phaseCorrelate(anterior, g32, janela)
+            lk = _movimento_lk(anterior_u8, gray)
+        anterior, anterior_u8 = g32, gray
 
-        t.append(i / info.fps)
-        luma.append(float(gray.mean()))
-        contraste.append(float(gray.std()))
-        nitidez.append(float(cv2.Laplacian(gray, cv2.CV_32F).var()))
-        dx.append(mx)
-        dy.append(my)
-        resp.append(rsp)
-        cor.append(_colorido(bgr))
+        hist = cv2.calcHist([gray], [0], None, [256], [0, 256]).ravel()
+        tot = float(hist.sum()) or 1.0
+        for k, v in (("t", i / info.fps), ("luma", float(gray.mean())), ("contraste", float(gray.std())),
+                     ("nitidez", float(cv2.Laplacian(gray, cv2.CV_32F).var())), ("dx", px), ("dy", py),
+                     ("resp", rsp), ("cor", _colorido(bgr)), ("mx", lk[0]), ("my", lk[1]), ("giro", lk[2]),
+                     ("escala", lk[3]), ("pontos", lk[4]), ("estouro", float(hist[250:].sum()) / tot),
+                     ("empastado", float(hist[:7].sum()) / tot), ("interesse", _interesse(bgr))):
+            m[k].append(v)
 
-        for c in det.process_frame(FrameTimecode(j, fps_an), bgr):
-            cortes.append(c.get_seconds())
+        if det is not None:
+            for c in det.process_frame(FrameTimecode(j, fps_an), bgr):
+                cortes.append(c.get_seconds())
         if j % passo_thumb == 0:
             cv2.imwrite(str(dir_thumbs / f"{int(round(i / info.fps)):04d}.jpg"), bgr,
                         [cv2.IMWRITE_JPEG_QUALITY, 88])
         j += 1
-    if j:
+    if j and det is not None:
         for c in det.post_process(FrameTimecode(j - 1, fps_an)):
             cortes.append(c.get_seconds())
 
-    dados = {k: np.asarray(v, np.float32) for k, v in dict(
-        t=t, luma=luma, contraste=contraste, nitidez=nitidez, dx=dx, dy=dy, resp=resp, cor=cor).items()}
+    dados = {k: np.asarray(v, np.float32) for k, v in m.items()}
     np.savez_compressed(arq_npz, **dados)
-    arq_meta.write_text(json.dumps({"chave": chave, "cortes": cortes, "fps_analise": fps_an}),
-                        encoding="utf-8")
+    arq_meta.write_text(json.dumps({"chave": chave, "cortes": cortes, "fps_analise": fps_an,
+                                    "detectar_cortes": detectar_cortes}), encoding="utf-8")
     dados["cortes"] = cortes
     dados["fps_analise"] = fps_an
     dados["do_cache"] = False
@@ -197,6 +246,7 @@ class Cena:
     curva_t0: float = 0.0    # s no arquivo do 1º ponto da curva
     curva: list = field(default_factory=list)  # qualidade 0-1 a cada PASSO_CURVA s (melhor pedaço na montagem)
     manual: bool = False     # escolhida/ajustada à mão: rodar a triagem de novo mantém como está
+    manobra: str = ""        # tipo de plano (avanço, órbita, revelação…; + " rápido")
 
 
 def foi_manual(c: dict) -> bool:
@@ -215,54 +265,242 @@ MOTIVOS = {"escuro": "escuro", "estourado": "estourado", "tremido": "tremido",
 ACEL_REF = 15.0      # % do quadro/s²: aceleração a partir da qual o movimento já não parece "constante"
 PASSO_CURVA = 0.25   # s entre pontos da curva de qualidade guardada em cada cena
 
+# tipos de plano; a ordem é o código guardado por frame
+MANOBRAS = ("pairando", "avanço", "recuo", "lateral", "subida", "descida", "giro", "órbita",
+            "revelação", "inclina", "top-down", "vertical")
+_COD = {m: k for k, m in enumerate(MANOBRAS)}
+VEL_RAPIDA = 8.0         # m/s: a partir daqui a manobra é "rápida" (o Mini 4 Pro faz 12 m/s no modo normal)
+VEL_RAPIDA_IMG = 25.0    # %/s: idem, só pela imagem
+# limites adaptativos: típico do voo + K desvios robustos, entre o piso e o teto (Parametros)
+K_ADAPT = 6.0
+# pisos calibrados nos voos de Saquarema (gimbal) e Trilhão (reencodado): abaixo disso a "cauda" do tremor
+# medido é ruído de medição (entardecer sobre a água), não tremor que se vê
+PISO_TREMOR = 0.20
+PISO_ACEL = 30.0
 
-def series(dados: dict, p: Parametros) -> dict:
-    """Séries derivadas por frame: tremor, velocidade, nitidez relativa e flags."""
+
+def carregar_pesos(arq: Path | None = None) -> dict:
+    """Pesos da nota v2 (pesos_nota.json); `arq` sobrepõe só o que trouxer."""
+    base = json.loads(ARQ_PESOS.read_text(encoding="utf-8"))
+    if arq:
+        extra = json.loads(Path(arq).read_text(encoding="utf-8"))
+        for k, v in extra.items():
+            base[k] = {**base[k], **v} if isinstance(v, dict) and isinstance(base.get(k), dict) else v
+    return base
+
+
+def _preencher(x: np.ndarray, ok: np.ndarray) -> np.ndarray:
+    """Valores onde ok=False interpolados dos vizinhos confiáveis."""
+    x = np.asarray(x, np.float64).copy()
+    if ok.all():
+        return x
+    if ok.sum() < 2:
+        return np.zeros_like(x)
+    idx = np.arange(len(x))
+    x[~ok] = np.interp(idx[~ok], idx[ok], x[ok])
+    return x
+
+
+def movimento_imagem(dados: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """(dx, dy, giro, escala) por frame: deslocamento do centro em px, giro em rad e log da escala.
+    Fluxo óptico quando há pontos suficientes; senão a correlação de fase (só deslocamento); céu liso
+    ou água sem nenhum dos dois -> interpola o movimento vizinho."""
+    n = len(dados["t"])
+    pc_ok = np.asarray(dados["resp"]) >= 0.02
+    if n:
+        pc_ok[0] = True
+    if "pontos" in dados:  # análise v2
+        lk_ok = np.asarray(dados["pontos"]) >= 12
+        if n:
+            lk_ok[0] = True
+        dx = np.where(lk_ok, dados["mx"], dados["dx"])
+        dy = np.where(lk_ok, dados["my"], dados["dy"])
+        ok = lk_ok | pc_ok
+        return (_preencher(dx, ok), _preencher(dy, ok), _preencher(dados["giro"], lk_ok),
+                _preencher(dados["escala"], lk_ok))
+    z = np.zeros(n)
+    return _preencher(dados["dx"], pc_ok), _preencher(dados["dy"], pc_ok), z, z.copy()
+
+
+def translacao_fase(dados: dict) -> tuple[np.ndarray, np.ndarray]:
+    """Deslocamento por frame pela correlação de fase (px), para tremor e solavanco: nos dois voos de
+    referência ela é bem menos ruidosa que a translação do fluxo óptico. Onde a fase não é confiável
+    (céu liso, água), usa o fluxo óptico; sem nenhum dos dois, interpola."""
+    pc_ok = np.asarray(dados["resp"]) >= 0.02
+    if len(pc_ok):
+        pc_ok[0] = True
+    dx, dy = np.asarray(dados["dx"], np.float64), np.asarray(dados["dy"], np.float64)
+    ok = pc_ok
+    if "pontos" in dados:
+        lk_ok = np.asarray(dados["pontos"]) >= 12
+        dx = np.where(pc_ok, dx, dados["mx"])
+        dy = np.where(pc_ok, dy, dados["my"])
+        ok = pc_ok | lk_ok
+    return _preencher(dx, ok), _preencher(dy, ok)
+
+
+def _energia_tel(tl: dict) -> np.ndarray:
+    """0-1 por frame: quanto o drone está se mexendo de verdade (velocidade, giro, gimbal, subida)."""
+    return np.clip(np.maximum.reduce([tl["vel"] / 12, np.abs(tl["giro"]) / 30, np.abs(tl["tilt"]) / 15,
+                                      np.abs(tl["subida"]) / 5]), 0, 1)
+
+
+def _manobras_tel(tl: dict) -> tuple[np.ndarray, np.ndarray]:
+    """Tipo de plano por frame pela telemetria (no referencial da câmera) e se é rápido."""
+    fr, la, su, gi, ti, gb = tl["frente"], tl["lado"], tl["subida"], tl["giro"], tl["tilt"], tl["gimbal"]
+    h = np.hypot(fr, la)
+    # órbita: anda de lado (ou na diagonal) girando para dentro da curva — giro com sinal oposto ao do
+    # deslocamento lateral. Nos voos reais as órbitas têm 60-310 m de raio, ou seja, 2 a 9°/s a 10 m/s.
+    orbita = (np.abs(la) >= 1.0) & (np.abs(la) >= 0.5 * np.abs(fr)) & (gi * la < 0) & (np.abs(gi) >= 1.5)
+    cod = np.select(
+        [np.abs(ti) >= 4, gb <= -70, orbita,
+         (np.abs(gi) >= 6) & (h < 1.5) & (np.abs(su) < 0.8), (np.abs(su) >= 0.8) & (np.abs(su) >= 0.6 * h),
+         (h >= 1.0) & (np.abs(fr) >= np.abs(la)), h >= 1.0, np.abs(gi) >= 6],
+        [np.where(ti > 0, _COD["revelação"], _COD["inclina"]), _COD["top-down"], _COD["órbita"], _COD["giro"],
+         np.where(su > 0, _COD["subida"], _COD["descida"]), np.where(fr > 0, _COD["avanço"], _COD["recuo"]),
+         _COD["lateral"], _COD["giro"]],
+        _COD["pairando"])
+    return cod.astype(np.int16), tl["vel"] >= VEL_RAPIDA
+
+
+def _manobras_img(rx: np.ndarray, ry: np.ndarray, rz: np.ndarray, rg: np.ndarray,
+                  vel: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Idem só pela imagem (material sem telemetria): rx/ry deslizamento (%/s), rz escala (%/s),
+    rg giro na tela (°/s). Não distingue panorâmica de voo lateral nem inclinação de subida."""
+    tr = np.hypot(rx, ry)
+    ze = 0.5 * np.abs(rz)  # deslocamento da borda do quadro causado pela escala, em %/s
+    cod = np.select(
+        [(ze >= 1.0) & (ze >= 0.5 * tr), np.abs(rg) >= 4, (tr >= 3) & (np.abs(rx) >= np.abs(ry)), tr >= 3],
+        [np.where(rz > 0, _COD["avanço"], _COD["recuo"]), _COD["giro"], _COD["lateral"], _COD["vertical"]],
+        _COD["pairando"])
+    return cod.astype(np.int16), vel >= VEL_RAPIDA_IMG
+
+
+def series(dados: dict, p: Parametros, lim: dict | None = None, tel: dict | None = None) -> dict:
+    """Séries derivadas por frame: tremor, velocidade, nitidez relativa, flags, tipo de manobra e
+    energia do movimento. `lim` = limites de tremor/solavanco do voo (padrão: os tetos de `p`);
+    `tel` = telemetria bruta do arquivo (telemetria.carregar), se houver."""
     t = dados["t"].astype(np.float64)
     fa = float(dados["fps_analise"])
     lado = float(LADO_ANALISE)
-    dx = dados["dx"].astype(np.float64)
-    dy = dados["dy"].astype(np.float64)
-    # correlação de fase pouco confiável (céu liso, água) -> interpola o movimento vizinho
-    ruim = dados["resp"] < 0.02
-    ruim[0] = False
-    if ruim.any() and (~ruim).sum() >= 2:
-        idx = np.arange(len(t))
-        dx[ruim] = np.interp(idx[ruim], idx[~ruim], dx[~ruim])
-        dy[ruim] = np.interp(idx[ruim], idx[~ruim], dy[~ruim])
+    dx, dy, giro, escala = movimento_imagem(dados)
 
-    passo_pct = np.hypot(dx, dy) / lado * 100.0
+    tr_pct = np.hypot(dx, dy) / lado * 100.0
+    # avanço/recuo (escala) e giro movem a borda do quadro: 50 % do lado por unidade
+    passo_pct = np.sqrt(tr_pct ** 2 + (50 * escala) ** 2 + (50 * giro) ** 2)
     velocidade = _media_movel(passo_pct, round(0.5 * fa)) * fa
-    x, y = np.cumsum(dx), np.cumsum(dy)
+    fx, fy = translacao_fase(dados)
+    x, y = np.cumsum(fx), np.cumsum(fy)
     m = max(1, int(round(0.5 * fa)))  # janela ~1 s
     res = np.hypot(x - _savgol2(x, m), y - _savgol2(y, m)) / lado * 100.0
     tremor = np.sqrt(_media_movel(res ** 2, round(0.5 * fa)))
     # aceleração do movimento suavizado: alta = tranco, correção de manche, arrancada/freada
-    vx = _savgol2(dx, m) / lado * 100.0 * fa
-    vy = _savgol2(dy, m) / lado * 100.0 * fa
-    aceleracao = _media_movel(np.hypot(np.gradient(vx), np.gradient(vy)) * fa, round(0.5 * fa)) if len(t) > 1         else np.zeros_like(t)
+    vx = _savgol2(fx, m) / lado * 100.0 * fa
+    vy = _savgol2(fy, m) / lado * 100.0 * fa
+    aceleracao = _media_movel(np.hypot(np.gradient(vx), np.gradient(vy)) * fa, round(0.5 * fa)) if len(t) > 1 \
+        else np.zeros_like(t)
 
     nit = dados["nitidez"].astype(np.float64)
     ref = np.percentile(nit, 90) if len(nit) else 1.0
     nit_rel = nit / max(ref, 1e-6)
 
+    lim = lim or {"tremor": p.tremor_max, "acel": p.acel_max}
     flags = {
         "escuro": dados["luma"] < p.brilho_min,
         "estourado": dados["luma"] > p.brilho_max,
-        "tremido": tremor > p.tremor_max,
+        "tremido": tremor > lim["tremor"],
         "rapido": velocidade > p.velocidade_max,
-        "solavanco": aceleracao > p.acel_max,
+        "solavanco": aceleracao > lim["acel"],
         "borrado": (nit_rel < p.nitidez_min_rel)
-                   & ((velocidade > 0.5 * p.velocidade_max) | (tremor > 0.5 * p.tremor_max)),
+                   & ((velocidade > 0.5 * p.velocidade_max) | (tremor > 0.5 * lim["tremor"])),
     }
+
+    n1 = round(fa)
+    tl = None
+    if tel is not None and len(t):
+        tl = telemetria.no_tempo(telemetria.derivar(tel), t)
+    e_img = np.clip(np.log1p(velocidade) / np.log1p(40.0), 0, 1)
+    if tl is not None:
+        manobra, rapido = _manobras_tel(tl)
+        e_tel = _energia_tel(tl)
+        energia = np.maximum(e_img, e_tel)
+    else:
+        rx = _media_movel(dx, n1) / lado * 100.0 * fa
+        ry = _media_movel(dy, n1) / lado * 100.0 * fa
+        rz = _media_movel(escala, n1) * 100.0 * fa
+        rg = np.degrees(_media_movel(giro, n1)) * fa
+        manobra, rapido = _manobras_img(rx, ry, rz, rg, velocidade)
+        e_tel = None
+        energia = e_img
     return dict(t=t, fa=fa, velocidade=velocidade, tremor=tremor, aceleracao=aceleracao, nit_rel=nit_rel,
-                flags=flags)
+                flags=flags, lim=lim, tel=tl, manobra=manobra, rapido=rapido, energia=energia, energia_tel=e_tel)
+
+
+def limites_voo(series_voo: list[dict], p: Parametros) -> dict:
+    """Limites de tremor e solavanco do voo: o típico do próprio voo + K desvios robustos (MAD), entre
+    um piso e o teto dos parâmetros. Material de gimbal (tremor ~0,01 %) passa a ter filtro de verdade;
+    o teto nunca é afrouxado."""
+    teto = {"tremor": p.tremor_max, "acel": p.acel_max}
+    if not p.limites_adaptativos or not series_voo:
+        return {**teto, "adaptativo": False}
+    out = {"adaptativo": True}
+    for k, chave, piso in (("tremor", "tremor", PISO_TREMOR), ("acel", "aceleracao", PISO_ACEL)):
+        x = np.concatenate([s[chave] for s in series_voo if len(s[chave])])
+        if not len(x):
+            out[k] = teto[k]
+            continue
+        med = float(np.median(x))
+        mad = 1.4826 * float(np.median(np.abs(x - med)))
+        out[k] = round(float(np.clip(med + K_ADAPT * mad, min(piso, teto[k]), teto[k])), 3)
+    return out
+
+
+def segmentos_manobra(cod: np.ndarray, fa: float, minimo_s: float) -> list[int]:
+    """Onde a manobra muda (índices relativos a `cod`), sem pedaços mais curtos que `minimo_s`:
+    rótulos suavizados por maioria (~1,5 s) e trechos curtos absorvidos pelo vizinho."""
+    n = len(cod)
+    if n < 2 or minimo_s <= 0:
+        return []
+    w = max(1, int(round(1.5 * fa)) | 1)
+    contagens = np.stack([np.convolve((cod == k).astype(np.float32), np.ones(w), mode="same")
+                          for k in range(len(MANOBRAS))])
+    lab = contagens.argmax(axis=0)
+    trocas = np.flatnonzero(np.diff(lab)) + 1
+    runs = [[int(lab[a]), int(a), int(b)] for a, b in zip([0, *trocas], [*trocas, n])]
+    min_n = minimo_s * fa
+
+    def juntar():
+        k = 0
+        while k < len(runs) - 1:
+            if runs[k][0] == runs[k + 1][0]:
+                runs[k][2] = runs[k + 1][2]
+                del runs[k + 1]
+            else:
+                k += 1
+
+    while len(runs) > 1:
+        k = min(range(len(runs)), key=lambda j: runs[j][2] - runs[j][1])
+        if runs[k][2] - runs[k][1] >= min_n:
+            break
+        esq = runs[k - 1] if k > 0 else None
+        dir_ = runs[k + 1] if k < len(runs) - 1 else None
+        if esq and dir_ and esq[0] == dir_[0]:
+            alvo = esq
+        elif esq and dir_:
+            alvo = esq if esq[2] - esq[1] >= dir_[2] - dir_[1] else dir_
+        else:
+            alvo = esq or dir_
+        runs[k][0] = alvo[0]
+        juntar()
+    return [r[1] for r in runs[1:]]
 
 
 def cortes_pontas(s: dict, duracao: float, p: Parametros) -> tuple[float, float, str, str]:
     """Quanto cortar no início e no fim do arquivo, e por quê. Além do mínimo fixo, avança enquanto
     houver tranco (aceleração bem acima do normal do arquivo) ou o drone estiver parado num take
-    que depois se move, até achar 1,5 s limpos seguidos (no máximo `busca_corte` s)."""
+    que depois se move, até achar 1,5 s limpos seguidos (no máximo `busca_corte` s). Com telemetria,
+    "parado" exige o drone parado de verdade (voo para frente olhando o horizonte quase não mexe a
+    imagem, mas não é parado)."""
     ci = min(p.corte_inicio, 0.25 * duracao)
     cf = min(p.corte_fim, 0.25 * duracao)
     t = s["t"]
@@ -274,9 +512,14 @@ def cortes_pontas(s: dict, duracao: float, p: Parametros) -> tuple[float, float,
     if not meio.any():
         meio = np.ones_like(t, bool)
     lim = max(8.0, 3.0 * float(np.median(acc[meio])))
-    se_move = float(np.median(vel[meio])) > 4.0
     tranco = acc > lim
-    parado = (vel < 1.0) & se_move
+    if s.get("energia_tel") is not None:
+        e = s["energia_tel"]
+        se_move = float(np.median(e[meio])) > 0.15
+        parado = (e < 0.06) & (vel < 1.0) & se_move
+    else:
+        se_move = float(np.median(vel[meio])) > 4.0
+        parado = (vel < 1.0) & se_move
     ruim = tranco | parado
     acum = np.concatenate([[0], np.cumsum(ruim)])
     janela = 1.5
@@ -320,18 +563,25 @@ def cortes_pontas(s: dict, duracao: float, p: Parametros) -> tuple[float, float,
     return round(novo_ci, 2), round(novo_cf, 2), m_ini, m_fim
 
 
-def _qualidade_frames(dados: dict, s: dict, p: Parametros, nit_ref: float) -> np.ndarray:
-    """Nota 0-1 por frame (estabilidade, movimento constante, nitidez, exposição, ritmo do movimento):
-    usada para escolher o melhor pedaço de cada cena na montagem."""
-    estab = np.clip(1 - s["tremor"] / p.tremor_max, 0, 1)
-    suav = np.clip(1 - s["aceleracao"] / ACEL_REF, 0, 1)
-    nit = np.clip(dados["nitidez"].astype(np.float64) / max(nit_ref, 1e-6), 0, 1)
-    luma = dados["luma"].astype(np.float64)
-    expo = np.where(luma < 60, np.clip((luma - p.brilho_min) / (60 - p.brilho_min), 0, 1),
+def _expo(luma):
+    """Exposição 0-1 pela luma média (escalar ou array)."""
+    luma = np.asarray(luma, np.float64)
+    return np.where(luma < 60, np.clip((luma - 40.0) / 20.0, 0, 1),
                     np.where(luma > 180, np.clip((240 - luma) / 60, 0, 1), 1.0))
+
+
+def _qualidade_frames(dados: dict, s: dict, p: Parametros) -> np.ndarray:
+    """Nota 0-1 por frame (estabilidade, movimento constante, foco, exposição, ritmo do movimento):
+    usada para escolher o melhor pedaço de cada cena na montagem."""
+    estab = np.clip(1 - s["tremor"] / max(s["lim"]["tremor"], 1e-6), 0, 1)
+    suav = np.clip(1 - s["aceleracao"] / ACEL_REF, 0, 1)
+    nit = np.clip(s["nit_rel"] / 0.8, 0, 1)
+    expo = _expo(dados["luma"])
     vel = s["velocidade"]
     mov = np.where(vel < 5, 0.75 + 0.25 * vel / 5,
                    np.where(vel <= 40, 1.0, np.clip(1 - (vel - 40) / max(p.velocidade_max * 1.25 - 40, 1), 0, 1)))
+    if s.get("energia_tel") is not None:  # voo rápido olhando longe: a imagem anda pouco, mas não é parado
+        mov = np.maximum(mov, 0.75 + 0.25 * s["energia_tel"])
     q = 0.30 * estab + 0.30 * suav + 0.15 * nit + 0.10 * expo + 0.15 * mov
     ruim = np.zeros(len(q), bool)
     for v in s["flags"].values():
@@ -339,53 +589,124 @@ def _qualidade_frames(dados: dict, s: dict, p: Parametros, nit_ref: float) -> np
     return np.where(ruim, 0.3 * q, q)
 
 
-def _nota(dados: dict, s: dict, a: int, b: int, p: Parametros, nit_ref: float) -> tuple[float, dict]:
-    luma = float(dados["luma"][a:b].mean())
-    contr = float(dados["contraste"][a:b].mean())
-    cor = float(dados["cor"][a:b].mean())
-    tremor = float(s["tremor"][a:b].mean())
-    vel = float(s["velocidade"][a:b].mean())
-    acel = float(s["aceleracao"][a:b].mean())
-    nit = float(np.median(dados["nitidez"][a:b]))
-    dur = (b - a) / s["fa"]
+def _moda(cod: np.ndarray) -> int:
+    return int(np.bincount(cod.astype(np.int64), minlength=len(MANOBRAS)).argmax()) if len(cod) else 0
 
-    estab = np.clip(1 - tremor / p.tremor_max, 0, 1)
-    if luma < 60:
-        expo = np.clip((luma - p.brilho_min) / (60 - p.brilho_min), 0, 1)
-    elif luma > 180:
-        expo = np.clip((240 - luma) / 60, 0, 1)
-    else:
-        expo = 1.0
-    c_contr = np.clip(contr / 55, 0, 1)
-    c_nit = np.clip(nit / max(nit_ref, 1e-6), 0, 1)
-    c_cor = np.clip(cor / 50, 0, 1)
-    if vel < 5:
-        c_mov = 0.75 + 0.25 * vel / 5
-    elif vel <= 40:
-        c_mov = 1.0
-    else:
-        c_mov = np.clip(1 - (vel - 40) / max(p.velocidade_max * 1.25 - 40, 1), 0, 1)
-    c_suav = np.clip(1 - acel / ACEL_REF, 0, 1)  # movimento constante (sem trancos/correções)
-    base = (0.25 * estab + 0.20 * expo + 0.10 * c_contr + 0.10 * c_nit + 0.15 * c_cor + 0.05 * c_mov
-            + 0.15 * c_suav)
-    nota = 10 * base * (0.85 + 0.15 * min(dur / 6, 1))
-    metricas = {
+
+def _componentes(dados: dict, s: dict, a: int, b: int, pesos: dict) -> tuple[dict, dict, dict]:
+    """(componentes absolutos 0-1, valores brutos para comparar com o voo, métricas) do trecho [a, b)."""
+    sl = slice(a, b)
+    luma = float(dados["luma"][sl].mean())
+    contr = float(dados["contraste"][sl].mean())
+    cor = float(dados["cor"][sl].mean())
+    tremor = float(s["tremor"][sl].mean())
+    vel = float(s["velocidade"][sl].mean())
+    acel = float(s["aceleracao"][sl].mean())
+    nit = float(np.median(dados["nitidez"][sl]))
+    foco = float(np.median(s["nit_rel"][sl]))
+    estouro = float(dados["estouro"][sl].mean()) if "estouro" in dados else 0.0
+    empastado = float(dados["empastado"][sl].mean()) if "empastado" in dados else 0.0
+    inter = float(np.median(dados["interesse"][sl])) if "interesse" in dados else None
+    energia = float(np.mean(s["energia"][sl]))
+    nome_man = MANOBRAS[_moda(s["manobra"][sl])]
+    rapido = bool(np.mean(s["rapido"][sl]) >= 0.5)
+
+    expo = float(_expo(luma)) * (1 - 0.6 * np.clip((estouro - 0.01) / 0.09, 0, 1)) \
+        * (1 - 0.4 * np.clip((empastado - 0.02) / 0.13, 0, 1))
+    c_man = min(1.0, pesos["manobras"].get(nome_man, 0.6) + (pesos.get("bonus_rapido", 0) if rapido else 0))
+    comp = {
+        "estabilidade": float(np.clip(1 - tremor / max(s["lim"]["tremor"], 1e-6), 0, 1)),
+        "suavidade": float(np.clip(1 - acel / ACEL_REF, 0, 1)),
+        "foco": float(np.clip(foco / 0.8, 0, 1)),
+        "exposicao": float(expo),
+        "contraste": float(np.clip(contr / 55, 0, 1)),
+        "cor": float(np.clip(cor / 50, 0, 1)),
+        "interesse": float(np.clip((inter - 0.08) / 0.25, 0, 1)) if inter is not None else 0.5,
+        "manobra": float(c_man),
+    }
+    bruto = {"estabilidade": -tremor, "suavidade": -acel, "foco": foco, "exposicao": expo, "contraste": contr,
+             "cor": cor, "interesse": inter if inter is not None else 0.0, "manobra": c_man}
+    met = {
         "brilho": round(luma, 1), "contraste": round(contr, 1), "cor": round(cor, 1),
         "tremor_pct": round(tremor, 3), "velocidade_pct_s": round(vel, 1), "aceleracao_pct_s2": round(acel, 1),
-        "nitidez": round(nit, 1),
-        "componentes": {"estabilidade": round(float(estab), 2), "exposicao": round(float(expo), 2),
-                        "contraste": round(float(c_contr), 2), "nitidez": round(float(c_nit), 2),
-                        "cor": round(float(c_cor), 2), "movimento": round(float(c_mov), 2),
-                        "suavidade": round(float(c_suav), 2)},
+        "nitidez": round(nit, 1), "foco": round(foco, 2), "estouro_pct": round(100 * estouro, 2),
+        "empastado_pct": round(100 * empastado, 2),
+        "interesse": round(inter, 3) if inter is not None else None,
+        "manobra": nome_man + (" rápido" if rapido else ""), "energia": round(energia, 2),
+        "fonte_movimento": "telemetria" if s["tel"] is not None else "imagem",
     }
-    return round(float(nota), 1), metricas
+    tl = s["tel"]
+    if tl is not None:
+        met.update({
+            "velocidade_m_s": round(float(np.mean(tl["vel"][sl])), 1),
+            "altura_m": round(float(np.mean(tl["altura"][sl])), 1),
+            "giro_graus_s": round(float(np.mean(np.abs(tl["giro"][sl]))), 1),
+            "angular_graus_s": round(float(np.mean(tl["angular"][sl])), 1),
+            "gimbal_graus": round(float(np.mean(tl["gimbal"][sl])), 0),
+            "kelvin": round(float(np.median(tl["kelvin"][sl])), 0),
+            "iso": round(float(np.max(tl["iso"][sl])), 0),
+        })
+    return comp, bruto, met
 
 
-def avaliar(info: midia.InfoVideo, dados: dict, p: Parametros, nit_ref: float,
-            manuais: list[dict] | None = None) -> tuple[list[Cena], dict]:
-    """Transforma as medições de um arquivo em trechos selecionados/descartados. `manuais` = cenas
-    deste arquivo mexidas à mão numa triagem anterior (mantidas como estão)."""
-    s = series(dados, p)
+def nota_de(comp: dict, dur: float, pesos: dict) -> float:
+    w = pesos["pesos"]
+    tot = sum(w.values()) or 1.0
+    base = sum(w[k] * comp.get(k, 0.5) for k in w) / tot
+    return round(float(10 * base * (0.85 + 0.15 * min(dur / pesos.get("duracao_cheia_s", 6.0), 1))), 1)
+
+
+def relativizar(cenas: list[Cena], pesos: dict) -> None:
+    """Nota v2: mistura cada componente com a posição da cena entre as aprovadas do próprio voo
+    (percentil), na proporção de pesos["relativo"]. Separa as boas quando todas medem parecido."""
+    pop = [c for c in cenas if c.selecionada and "bruto" in c.metricas]
+    if len(pop) < 3:
+        return
+    mix = pesos.get("relativo", {})
+    ordenados = {k: np.sort([c.metricas["bruto"][k] for c in pop]) for k in mix}
+    for c in cenas:
+        br = c.metricas.get("bruto")
+        if not br:
+            continue
+        comp = dict(c.metricas["componentes"])
+        for k, m in mix.items():
+            if m <= 0 or k not in comp:
+                continue
+            xs = ordenados[k]
+            rel = (np.searchsorted(xs, br[k], "left") + np.searchsorted(xs, br[k], "right")) / (2 * len(xs))
+            comp[k] = (1 - m) * comp[k] + m * float(rel)
+        c.metricas["componentes"] = {k: round(v, 2) for k, v in comp.items()}
+        c.nota = nota_de(comp, c.duracao, pesos)
+
+
+def _alertas(info: midia.InfoVideo, s: dict) -> list[str]:
+    """Avisos de captação deste arquivo (para o relatório do voo)."""
+    out = []
+    if info.duracao < 5:
+        out.append(f"take curto ({info.duracao:.1f} s)")
+    tl = s["tel"]
+    if tl is None:
+        return out
+    k = tl["kelvin"][tl["kelvin"] > 0]
+    if len(k) and k.max() - k.min() >= 250:
+        out.append(f"balanço de branco automático variando ({k.min():.0f}–{k.max():.0f} K)")
+    if len(tl["iso"]) and tl["iso"].max() > 400:
+        out.append(f"ISO alto ({tl['iso'].max():.0f})")
+    if len(tl["giro"]) and np.abs(tl["giro"]).max() >= 40:
+        out.append(f"giro rápido ({np.abs(tl['giro']).max():.0f}°/s)")
+    if len(tl["tilt"]) and np.abs(tl["tilt"]).max() >= 20:
+        out.append(f"gimbal rápido ({np.abs(tl['tilt']).max():.0f}°/s)")
+    return out
+
+
+def avaliar(info: midia.InfoVideo, dados: dict, p: Parametros, lim: dict | None = None,
+            manuais: list[dict] | None = None, tel: dict | None = None,
+            pesos: dict | None = None) -> tuple[list[Cena], dict]:
+    """Transforma as medições de um arquivo em trechos selecionados/descartados. `lim` = limites de
+    tremor/solavanco do voo (limites_voo); `manuais` = cenas deste arquivo mexidas à mão numa triagem
+    anterior (mantidas como estão); `tel` = telemetria do arquivo."""
+    pesos = pesos or carregar_pesos()
+    s = series(dados, p, lim, tel)
     t, fa = s["t"], s["fa"]
     n = len(t)
     nome = info.caminho.name
@@ -394,7 +715,7 @@ def avaliar(info: midia.InfoVideo, dados: dict, p: Parametros, nit_ref: float,
 
     ci, cf, motivo_ci, motivo_cf = cortes_pontas(s, info.duracao, p)
     dentro = (t >= ci) & (t < info.duracao - cf)
-    qual = _qualidade_frames(dados, s, p, nit_ref)
+    qual = _qualidade_frames(dados, s, p)
 
     folga = int(round(p.folga * fa))
     flags = {k: _dilatar(v, folga) for k, v in s["flags"].items()}
@@ -402,12 +723,19 @@ def avaliar(info: midia.InfoVideo, dados: dict, p: Parametros, nit_ref: float,
     for v in flags.values():
         ruim |= v
 
-    # limites de cena (PySceneDetect) -> índices onde quebrar os trechos
+    # limites de cena (PySceneDetect) e mudanças de manobra -> índices onde quebrar os trechos
     quebra = np.zeros(n, bool)
     for c in dados["cortes"]:
         k = int(np.searchsorted(t, c))
         if 0 < k < n:
             quebra[k] = True
+    trocas_manobra = []
+    idx_dentro = np.flatnonzero(dentro)
+    if p.manobra_min > 0 and len(idx_dentro):
+        a0 = int(idx_dentro[0])
+        for k in segmentos_manobra(s["manobra"][a0:int(idx_dentro[-1]) + 1], fa, p.manobra_min):
+            quebra[a0 + k] = True
+            trocas_manobra.append(round(float(t[a0 + k]), 2))
 
     def tempo(k: int) -> float:
         return round(float(t[k]) if k < n else float(min(info.duracao, t[-1] + 1 / fa)), 2)
@@ -416,13 +744,16 @@ def avaliar(info: midia.InfoVideo, dados: dict, p: Parametros, nit_ref: float,
     passo_curva = max(1, int(round(PASSO_CURVA * fa)))
 
     def adicionar(a: int, b: int, ok: bool, motivo: str) -> Cena:
-        nota, met = _nota(dados, s, a, b, p, nit_ref)
+        comp, bruto, met = _componentes(dados, s, a, b, pesos)
+        met["componentes"] = {k: round(v, 2) for k, v in comp.items()}
+        met["bruto"] = {k: round(float(v), 4) for k, v in bruto.items()}
+        dur = tempo(b) - tempo(a)
         # média por janela de PASSO_CURVA s; também nas descartadas (se você reativar, a montagem usa)
         curva = [round(float(qual[k:min(k + passo_curva, b)].mean()), 2) for k in range(a, b, passo_curva)]
         c = Cena(id="", arquivo=nome, inicio=tempo(a), fim=tempo(b),
-                 duracao=round(tempo(b) - tempo(a), 2), orientacao=info.orientacao,
-                 selecionada=ok, nota=nota, motivo=motivo, metricas=met,
-                 curva_t0=tempo(a), curva=curva)
+                 duracao=round(dur, 2), orientacao=info.orientacao,
+                 selecionada=ok, nota=nota_de(comp, dur, pesos), motivo=motivo, metricas=met,
+                 curva_t0=tempo(a), curva=curva, manobra=met["manobra"])
         cenas.append(c)
         return c
 
@@ -494,11 +825,23 @@ def avaliar(info: midia.InfoVideo, dados: dict, p: Parametros, nit_ref: float,
         "fps": round(info.fps, 3),
         "codec": info.codec,
         "cortes_de_cena": [round(c, 2) for c in dados["cortes"]],
+        "trocas_de_manobra": trocas_manobra,
         "descartado_inicio": round(ci, 2),
         "descartado_fim": round(cf, 2),
         "motivo_inicio": motivo_ci,
         "motivo_fim": motivo_cf,
+        "alertas": _alertas(info, s),
     }
+    tl = s["tel"]
+    if tl is not None:
+        lat, lon = tl["lat"], tl["lon"]
+        resumo_arq["telemetria"] = {
+            "modelo": (tel or {}).get("info", {}).get("modelo", ""),
+            "lat": round(float(np.nanmean(lat)), 5) if np.isfinite(lat).any() else None,
+            "lon": round(float(np.nanmean(lon)), 5) if np.isfinite(lon).any() else None,
+            "altura_max_m": round(float(np.max(tl["altura"])), 1),
+            "velocidade_max_m_s": round(float(np.max(tl["vel"])), 1),
+        }
     return cenas, resumo_arq
 
 
@@ -550,12 +893,16 @@ def atribuir_ids(cenas: list[Cena], anterior: dict | None) -> tuple[int, int]:
 
 
 def avaliar_voo(infos: dict[str, midia.InfoVideo], resultados: dict[str, dict], p: Parametros,
-                anterior: dict | None = None, manter_manuais: bool = True) -> tuple[list[Cena], list[dict], dict]:
+                anterior: dict | None = None, manter_manuais: bool = True,
+                tels: dict[str, dict | None] | None = None,
+                pesos: dict | None = None) -> tuple[list[Cena], list[dict], dict]:
     """Medições de todos os arquivos (por nome, na ordem do voo) -> cenas com nota e IDs estáveis.
-    Só cálculo, sem ler vídeo: a triagem, o laboratório e os testes passam por aqui."""
-    # referência de nitidez do voo todo (para a nota ser comparável entre arquivos)
-    p90s = [np.percentile(d["nitidez"], 90) for d in resultados.values() if len(d["nitidez"])]
-    nit_ref = float(np.median(p90s)) if p90s else 1.0
+    Só cálculo, sem ler vídeo: a triagem, o laboratório e os testes passam por aqui.
+    `tels` = telemetria por arquivo (telemetria.carregar); `pesos` = pesos da nota (carregar_pesos)."""
+    tels = tels or {}
+    pesos = pesos or carregar_pesos()
+    # limites de tremor/solavanco pelo normal do próprio voo
+    lim = limites_voo([series(d, p) for d in resultados.values() if len(d["t"])], p)
 
     manuais: dict[str, list[dict]] = {}
     if anterior and manter_manuais:
@@ -569,17 +916,43 @@ def avaliar_voo(infos: dict[str, midia.InfoVideo], resultados: dict[str, dict], 
         if nome not in resultados:
             arquivos.append({"arquivo": nome, "erro": "falha na decodificação"})
             continue
-        cs, resumo = avaliar(info, resultados[nome], p, nit_ref, manuais.get(nome))
+        cs, resumo = avaliar(info, resultados[nome], p, lim, manuais.get(nome), tels.get(nome), pesos)
         cenas.extend(cs)
         arquivos.append(resumo)
 
+    relativizar(cenas, pesos)
     proximo_id, ids_mantidos = atribuir_ids(cenas, anterior)
     return cenas, arquivos, {"proximo_id": proximo_id, "ids_mantidos": ids_mantidos,
                              "manuais_antes": sum(len(v) for v in manuais.values()),
-                             "manuais_mantidas": sum(1 for c in cenas if c.manual)}
+                             "manuais_mantidas": sum(1 for c in cenas if c.manual), "limites": lim}
 
 
-def executar(pasta: Path, p: Parametros, jobs: int = 2, decodificador: str = "auto",
+def resumo_alertas(arquivos: list[dict]) -> list[str]:
+    """Alertas de captação do voo, agrupados (ex.: "balanço de branco automático variando: 12 takes")."""
+    grupos: dict[str, list[str]] = {}
+    for a in arquivos:
+        for al in a.get("alertas", []):
+            grupos.setdefault(al.split(" (")[0], []).append(midia.nome_curto(a["arquivo"]))
+    return [f"{k}: {len(v)} take{'s' if len(v) > 1 else ''} ({', '.join(v[:6])}{'…' if len(v) > 6 else ''})"
+            for k, v in sorted(grupos.items(), key=lambda kv: -len(kv[1]))]
+
+
+def local_do_voo(arquivos: list[dict]) -> dict | None:
+    """Posição média do voo pelo GPS da telemetria (para título/local automático no futuro)."""
+    pts = [(a["telemetria"]["lat"], a["telemetria"]["lon"]) for a in arquivos
+           if (a.get("telemetria") or {}).get("lat") is not None]
+    if not pts:
+        return None
+    return {"lat": round(float(np.mean([p[0] for p in pts])), 5), "lon": round(float(np.mean([p[1] for p in pts])), 5)}
+
+
+def jobs_padrao() -> int:
+    """Arquivos analisados em paralelo: 2 a 4, pelo número de núcleos (o decodificador de vídeo da GPU
+    é dividido entre eles, então mais que isso não acelera)."""
+    return max(2, min(4, (os.cpu_count() or 4) // 4))
+
+
+def executar(pasta: Path, p: Parametros, jobs: int = 0, decodificador: str = "auto",
              manter_manuais: bool = True) -> Path:
     from . import contato
 
@@ -597,15 +970,20 @@ def executar(pasta: Path, p: Parametros, jobs: int = 2, decodificador: str = "au
     dir_cache.mkdir(parents=True, exist_ok=True)
 
     metodo = decodificador if decodificador != "auto" else midia.escolher_decodificador(videos[0])
+    jobs = jobs if jobs and jobs > 0 else jobs_padrao()
     print(f"{len(videos)} vídeos em {pasta}")
     print(f"decodificação: {metodo} | análise a ~{FPS_ALVO:g} fps, {LADO_ANALISE}px | jobs: {jobs}")
 
     infos = {v: midia.probe(v) for v in videos}
     resultados: dict[Path, dict] = {}
+    tels: dict[str, dict | None] = {}
     t0 = time.time()
 
     def tarefa(v: Path):
-        return v, analisar(infos[v], dir_cache, metodo, p.limiar_cena)
+        tel = telemetria.carregar(v, dir_cache)  # segundos; sem a trilha da DJI = None
+        tels[v.name] = tel
+        # dentro de um take original do drone não há cortes de cena: o PySceneDetect só roda sem telemetria
+        return v, analisar(infos[v], dir_cache, metodo, p.limiar_cena, detectar_cortes=tel is None)
 
     with ThreadPoolExecutor(max_workers=max(1, jobs)) as ex:
         futuros = [ex.submit(tarefa, v) for v in videos]
@@ -630,7 +1008,8 @@ def executar(pasta: Path, p: Parametros, jobs: int = 2, decodificador: str = "au
             print(f"AVISO: triagem.json anterior ilegível ({e}); começando do zero", file=sys.stderr)
 
     cenas, arquivos, ids = avaliar_voo({v.name: infos[v] for v in videos},
-                                       {v.name: d for v, d in resultados.items()}, p, anterior, manter_manuais)
+                                       {v.name: d for v, d in resultados.items()}, p, anterior, manter_manuais,
+                                       tels)
     proximo_id, ids_mantidos = ids["proximo_id"], ids["ids_mantidos"]
     n_manuais, n_mantidas = ids["manuais_antes"], ids["manuais_mantidas"]
 
@@ -655,6 +1034,8 @@ def executar(pasta: Path, p: Parametros, jobs: int = 2, decodificador: str = "au
                        "novo. As próximas etapas usam só as cenas com selecionada=true."),
         "parametros": asdict(p),
         "decodificador": metodo,
+        "versao_nota": VERSAO_NOTA,
+        "limites": ids["limites"],
         "proximo_id": proximo_id,
         "resumo": {
             "arquivos": len(videos),
@@ -664,6 +1045,8 @@ def executar(pasta: Path, p: Parametros, jobs: int = 2, decodificador: str = "au
             "cenas_descartadas": len(cenas) - len(sel),
             "cenas_manuais": n_mantidas,
         },
+        "alertas": resumo_alertas(arquivos),
+        "local": local_do_voo(arquivos),
         "cenas": [asdict(c) for c in cenas],
         "arquivos": arquivos,
     }
@@ -680,6 +1063,16 @@ def executar(pasta: Path, p: Parametros, jobs: int = 2, decodificador: str = "au
     r = doc["resumo"]
     print(f"\n{r['cenas_selecionadas']} cenas selecionadas ({r['duracao_selecionada_s']}s de "
           f"{r['duracao_total_s']}s), {r['cenas_descartadas']} descartadas — {time.time() - t0:.0f}s")
+    lim = ids["limites"]
+    print(f"limites do voo: tremor {lim['tremor']:g}% · solavanco {lim['acel']:g}%/s²"
+          + (" (adaptados ao voo)" if lim.get("adaptativo") else ""))
+    manobras: dict[str, int] = {}
+    for c in sel:
+        manobras[c.manobra] = manobras.get(c.manobra, 0) + 1
+    if manobras:
+        print("manobras: " + ", ".join(f"{k} {v}" for k, v in sorted(manobras.items(), key=lambda kv: -kv[1])))
+    for al in doc["alertas"]:
+        print(f"alerta: {al}")
     if anterior:
         print(f"{ids_mantidos} de {len(cenas)} cenas mantiveram o ID da triagem anterior")
         if manter_manuais:

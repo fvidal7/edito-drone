@@ -161,8 +161,19 @@ def _ordenar(escolhidas: list[dict], sorteio_gancho: int = 0) -> list[dict]:
 
 
 def _intensidade(c: dict) -> float:
-    """Quanto a cena "anda": movimento do quadro (%/s) em escala log (0,5 / 5 / 50 bem distintos)."""
-    return float(np.log1p(c["metricas"].get("velocidade_pct_s", 0.0)))
+    """Quanto a cena "anda": a energia do movimento da triagem v2 (0-1: imagem + telemetria, então voo
+    rápido olhando o horizonte conta como rápido); em triagens antigas, o movimento do quadro (%/s) em
+    escala log (0,5 / 5 / 50 bem distintos), levado à mesma escala."""
+    m = c["metricas"]
+    if m.get("energia") is not None:
+        return float(m["energia"])
+    return float(np.clip(np.log1p(m.get("velocidade_pct_s", 0.0)) / np.log1p(40.0), 0, 1))
+
+
+def _lenta(c: dict, lento: float) -> bool:
+    """Cena candidata ao speed ramp: a imagem anda pouco e, se há telemetria, o drone também."""
+    m = c["metricas"]
+    return m.get("velocidade_pct_s", 0.0) < lento and m.get("velocidade_m_s", 0.0) < 4.0         and m.get("giro_graus_s", 0.0) < 8.0
 
 
 def _rank01(x) -> np.ndarray:
@@ -262,7 +273,7 @@ def posicionar(ordem: list[dict], duracoes: list[float], rampa: float, lento: fl
     saida = []
     for c, d in zip(ordem, duracoes):
         pico = 1.0
-        if rampa > 1 and c["metricas"]["velocidade_pct_s"] < lento and c["duracao"] >= d * _fator_rampa(rampa) + 0.1:
+        if rampa > 1 and _lenta(c, lento) and c["duracao"] >= d * _fator_rampa(rampa) + 0.1:
             pico = rampa
         L = d * _fator_rampa(pico)
         ja = usados.setdefault(c["id"], [])

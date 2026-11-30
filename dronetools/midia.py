@@ -316,16 +316,22 @@ def pix_fmt_encoder(enc: str, bits: int = 8) -> str:
     return "yuv420p10le" if bits == 10 else "yuv420p"
 
 
-def ler_frames(info: InfoVideo, lado_maior: int = 480, metodo: str = "cpu"):
-    """Gera (indice, frame_bgr) para todos os frames, reduzidos e já na orientação de exibição.
+def ler_frames(info: InfoVideo, lado_maior: int = 480, metodo: str = "cpu", passo: int = 1):
+    """Gera (indice, frame_bgr) para um a cada `passo` frames (índice no arquivo original), reduzidos e
+    já na orientação de exibição. Os frames pulados são descartados dentro do ffmpeg, antes de
+    redimensionar e converter — não chegam ao Python.
 
     Os originais são só lidos; nada é escrito ao lado deles.
     """
     pre, vf, (fw, fh) = entrada_reduzida(info, lado_maior, metodo)
     tamanho = fw * fh * 3
+    passo = max(1, int(passo))
+    if passo > 1:
+        vf = f"select=not(mod(n\\,{passo})),{vf}"
 
     cmd = ["ffmpeg", "-v", "error", "-nostdin", *pre,
-           "-i", str(info.caminho), "-vf", vf, "-pix_fmt", "bgr24", "-f", "rawvideo", "-"]
+           "-i", str(info.caminho), "-vf", vf, "-fps_mode", "passthrough",
+           "-pix_fmt", "bgr24", "-f", "rawvideo", "-"]
     with tempfile.TemporaryFile() as err:
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err, bufsize=tamanho * 2)
         i = 0
@@ -334,7 +340,7 @@ def ler_frames(info: InfoVideo, lado_maior: int = 480, metodo: str = "cpu"):
                 buf = proc.stdout.read(tamanho)
                 if len(buf) < tamanho:
                     break
-                yield i, np.frombuffer(buf, np.uint8).reshape(fh, fw, 3)
+                yield i * passo, np.frombuffer(buf, np.uint8).reshape(fh, fw, 3)
                 i += 1
         finally:
             proc.stdout.close()

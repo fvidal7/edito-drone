@@ -49,8 +49,26 @@ Cada arquivo perde sempre 0,5s nas pontas (`--corte-inicio`/`--corte-fim`) e, al
 cortados pela análise do movimento: tranco/arrancada brusca, freada, ou drone parado antes de começar (ou depois
 de terminar) um movimento, até no máximo 6s por ponta (`--sem-corte-auto` desliga). Esses trechos aparecem na
 triagem como cenas "fora" com o motivo (ex.: `início: parado antes de mover`) — um clique reativa se o corte errou.
-A nota das cenas considera também quão constante é o movimento, e cada cena guarda uma curva de qualidade que a
-montagem usa para pegar o **melhor pedaço** da cena (não mais o do meio).
+Cada cena guarda uma curva de qualidade que a montagem usa para pegar o **melhor pedaço** da cena.
+
+**Telemetria e manobras.** Nos MP4 originais da DJI a triagem lê a telemetria gravada pelo drone (trilha `djmd`:
+velocidade, altura, rumo, gimbal, GPS, balanço de branco e ISO, quadro a quadro — leva menos de 1 s por arquivo) e
+classifica cada cena pelo tipo de plano: avanço, recuo, lateral, subida, descida, giro, órbita, revelação (gimbal
+subindo), inclina, top-down ou pairando, com "rápido" a partir de 8 m/s. Sem telemetria (material reencodado ou de
+outra câmera), o movimento vem só da imagem: fluxo óptico que mede deslizamento, giro **e escala** (avanço/recuo).
+Tomadas longas são divididas onde a manobra muda (avanço → giro → subida), em pedaços de pelo menos 3 s
+(`--manobra-min`, `0` desliga). A montagem usa essa "energia" do movimento para casar as cenas com a música — um voo
+rápido olhando o horizonte, que quase não mexe a imagem, conta como rápido — e o speed ramp não acelera mais cena
+em que o drone está rápido.
+
+**Nota v2.** Estabilidade, suavidade, foco (nitidez comparada ao melhor quadro do próprio take, não a textura da
+paisagem), exposição (com penalidade para área estourada/empastada), contraste, cor, ponto de interesse e o tipo de
+manobra; parte de cada componente é a posição da cena entre as do próprio voo, para separar as boas quando todas
+medem parecido. Os pesos ficam em `dronetools\pesos_nota.json`. Tremor e solavanco são medidos contra o normal do
+próprio voo, com os valores de `--tremor-max`/`--acel-max` como teto (`--sem-limites-adaptativos` desliga).
+
+**Alertas de captação** (no fim da triagem, no `triagem.json` e na interface): balanço de branco automático
+variando, ISO alto, giro ou gimbal rápido demais, take curto.
 
 Rodar a triagem de novo **mantém as suas escolhas**: cenas que você incluiu ou tirou à mão (e trechos com
 `"manual": true` no JSON) ficam como estão, as cenas mantêm o ID quando o trecho é praticamente o mesmo e o
@@ -62,8 +80,10 @@ Os arquivos entram na ordem natural do nome (`voo-2` antes de `voo-10`).
 
 ### Laboratório
 
-`drone.py laboratorio <pasta> [--tremor-max 0.15 ...]` reavalia um voo já triado pelo cache, em segundos e sem
-gravar nada: mostra quantas cenas passariam com outros limites e quantas das suas escolhas batem com o automático.
+`drone.py laboratorio <pasta> [--tremor-max 0.15 ...] [--pesos outros.json]` reavalia um voo já triado pelo cache,
+em segundos e sem gravar nada: mostra quantas cenas passariam com outros limites ou pesos, a faixa das notas, as
+manobras, o top 5, quanto a velocidade medida pela imagem acompanha a telemetria e o acerto contra as suas
+escolhas (falsos positivos e negativos, quantas das cenas que você incluiu estão no top 10).
 
 ## Testes
 

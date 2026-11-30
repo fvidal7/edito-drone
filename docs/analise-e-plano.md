@@ -371,6 +371,29 @@ testes rodam em menos de 1 minuto.
 
 #### Fase B — Enxergar o voo · 12–17 dias
 
+> **Status (29/11/2026): implementada**, validada em cópias dos dois voos (hardlinks; os `triagem.json` reais não
+> foram tocados) e com 30 testes automáticos.
+> - **N1:** leitor próprio da trilha `djmd` (protobuf mínimo em Python, sem dependência nova; o telemetry-parser
+>   não foi necessário), ~0,3 s por arquivo, com cache. Campos confirmados: velocidade N/L/baixo, altura, rumo e
+>   inclinação da aeronave, inclinação do gimbal, GPS, Kelvin e ISO (ver docstring de `telemetria.py`). O rumo do
+>   gimbal tem um deslocamento próprio por voo e não é usado.
+> - **TR1 · TR8:** fluxo óptico + similaridade (deslizamento, giro, escala); o ffmpeg descarta os quadros pulados;
+>   PySceneDetect só sem telemetria; tarefas em paralelo pelo nº de núcleos. Saquarema inteiro em 144 s.
+>   Decisão: tremor e solavanco continuam pela correlação de fase — nos dois voos ela é bem menos ruidosa que a
+>   translação do fluxo óptico.
+> - **TR3 · N2:** manobra por quadro (telemetria; imagem como reserva), tomadas divididas onde a manobra muda
+>   (≥ 3 s). Órbita = deslocamento lateral girando para dentro da curva (raios de 60–310 m nos voos reais).
+> - **TR4 · TR5:** nota v2 com pesos em `dronetools/pesos_nota.json`; limites adaptativos com piso calibrado
+>   (0,20 % / 30 %/s²) — com "mediana + 6 desvios" puro, o entardecer sobre a água virava "tremido".
+> - **TR9 · N3 (parte 2):** alertas de captação; laboratório com faixa das notas, manobras, top 5, correlação
+>   imagem × telemetria e falsos positivos/negativos contra o gabarito.
+>
+> *Resultado contra o "pronto quando":* o `0120` sai como **avanço rápido** (15 m/s); notas das aprovadas de
+> Saquarema em 5,4–8,5 (p10–p90 6,5–8,2; antes 8,2–9,7), mesmas ~600 s aprovadas; 9 órbitas, revelação e top-down
+> reconhecidas. Correlação imagem × telemetria: 0,50 contra a velocidade em m/s (v1: 0,25) e 0,69 contra a
+> velocidade angular estimada (v1: 0,61) — abaixo da meta de 0,8, mas a imagem só precisa valer para material sem
+> telemetria. O acerto do top-10 contra as suas ★ ainda não dá para medir: não há ★ (Fase C) nem escolhas no gabarito.
+
 | Item | Entrega | Esforço |
 |---|---|---|
 | N1 | Spike (mapear os campos em 3–4 takes conhecidos; checar se a biblioteca telemetry-parser, do projeto Gyroflow, já lê o Mini 4 Pro) + módulo de telemetria | P + M |

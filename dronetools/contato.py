@@ -65,7 +65,7 @@ def gerar(doc: dict, dir_base: Path, destino: Path, buscar_frame=None) -> None:
            font=f_sub, fill=BRANCO)
     d.text((MARGEM, 78),
            f"corte início/fim {p['corte_inicio']:g}s/{p['corte_fim']:g}s · mín {p['dur_min']:g}s · "
-           f"tremor máx {p['tremor_max']:g}% · vel. máx {p['velocidade_max']:g}%/s · "
+           f"tremor máx {doc.get('limites', {}).get('tremor', p['tremor_max']):g}% · vel. máx {p['velocidade_max']:g}%/s · "
            f"brilho mín {p['brilho_min']:g}   |   verde = selecionada, vermelho = descartada (motivo)",
            font=_fonte(14), fill=CINZA)
 
@@ -113,8 +113,12 @@ def gerar(doc: dict, dir_base: Path, destino: Path, buscar_frame=None) -> None:
         cor_st = VERDE if ok else VERMELHO
         d.ellipse([x + 1, ty + 34, x + 11, ty + 44], fill=cor_st)
         d.text((x + 17, ty + 28), status, font=f_txt, fill=cor_st)
-        d.text((x, ty + 48),
-               f"brilho {m['brilho']:.0f} · tremor {m['tremor_pct']:.2f}% · vel {m['velocidade_pct_s']:.0f}%/s",
-               font=f_txt, fill=CINZA)
+        if c.get("manobra"):  # triagem v2: tipo de plano + velocidade real (telemetria) ou da imagem
+            vel = (f"{m['velocidade_m_s']:.0f} m/s · {m['altura_m']:.0f} m" if "velocidade_m_s" in m
+                   else f"vel {m['velocidade_pct_s']:.0f}%/s")
+            linha = f"{c['manobra']} · {vel} · tremor {m['tremor_pct']:.2f}%"
+        else:
+            linha = f"brilho {m['brilho']:.0f} · tremor {m['tremor_pct']:.2f}% · vel {m['velocidade_pct_s']:.0f}%/s"
+        d.text((x, ty + 48), linha, font=f_txt, fill=CINZA)
 
     folha.save(destino, quality=88, optimize=True)

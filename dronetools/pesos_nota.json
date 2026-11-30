@@ -1,0 +1,39 @@
+{
+  "_leia": "Pesos da nota v2 da triagem. 'pesos': quanto cada componente vale (normalizados para somar 1). 'relativo': 0 = só o valor absoluto, 1 = só a posição da cena entre as do próprio voo (separa as boas quando todas são parecidas). 'manobras': valor de cada tipo de plano. Teste mudanças com: python drone.py laboratorio <voo> --pesos outro.json",
+  "pesos": {
+    "estabilidade": 0.12,
+    "suavidade": 0.13,
+    "foco": 0.12,
+    "exposicao": 0.13,
+    "contraste": 0.07,
+    "cor": 0.10,
+    "interesse": 0.10,
+    "manobra": 0.23
+  },
+  "relativo": {
+    "estabilidade": 0.6,
+    "suavidade": 0.6,
+    "foco": 0.3,
+    "exposicao": 0.0,
+    "contraste": 0.7,
+    "cor": 0.7,
+    "interesse": 0.8,
+    "manobra": 0.0
+  },
+  "manobras": {
+    "revelação": 1.0,
+    "órbita": 0.95,
+    "avanço": 0.85,
+    "top-down": 0.85,
+    "lateral": 0.8,
+    "subida": 0.75,
+    "recuo": 0.75,
+    "descida": 0.7,
+    "vertical": 0.7,
+    "giro": 0.65,
+    "inclina": 0.6,
+    "pairando": 0.45
+  },
+  "bonus_rapido": 0.05,
+  "duracao_cheia_s": 6.0
+}

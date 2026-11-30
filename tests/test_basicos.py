@@ -8,7 +8,7 @@ from unittest import mock
 
 import numpy as np
 
-from dronetools import cor, cor_preview, gabarito, midia, montagem, ritmo, triagem, vertical
+from dronetools import cor, cor_preview, gabarito, midia, montagem, ritmo, telemetria, triagem, vertical
 
 
 class Midia(unittest.TestCase):
@@ -46,6 +46,26 @@ def _dados_sinteticos(dur=20.0, fa=15.0, vel_px=0.6):
             "cortes": [], "fps_analise": fa}
 
 
+def _dados_v2(dur=20.0, fa=15.0, escala=0.0, dx=0.6):
+    """Medições da análise v2 (fluxo óptico): deslocamento, giro e escala por frame."""
+    d = _dados_sinteticos(dur, fa, dx)
+    n = len(d["t"])
+    d.update({"mx": np.full(n, dx, np.float32), "my": np.zeros(n, np.float32), "giro": np.zeros(n, np.float32),
+              "escala": np.full(n, escala, np.float32), "pontos": np.full(n, 200, np.float32),
+              "estouro": np.zeros(n, np.float32), "empastado": np.zeros(n, np.float32),
+              "interesse": np.full(n, 0.2, np.float32)})
+    return d
+
+
+def _telemetria(dur=20.0, frente=10.0, fps=30.0):
+    """Telemetria bruta (como telemetria.ler) de um voo reto para o norte a `frente` m/s."""
+    t = np.arange(int(dur * fps)) / fps
+    z = np.zeros(len(t))
+    return {"t": t, "vn": z + frente, "ve": z.copy(), "vd": z.copy(), "a_incl": z.copy(), "a_rol": z.copy(),
+            "a_rumo": z.copy(), "g_incl": z - 10, "g_rol": z.copy(), "g_rumo": z.copy(), "altura": z + 60,
+            "lat": z - 22.9, "lon": z - 42.5, "iso": z + 100, "kelvin": z + 5600, "info": {"modelo": "teste"}}
+
+
 def _info(nome="a.mp4", dur=20.0):
     return midia.InfoVideo(Path(nome), 3840, 2160, 30.0, dur, 0, "hevc", "yuv420p", "bt709")
 
@@ -79,10 +99,10 @@ class Triagem(unittest.TestCase):
     def test_escolha_manual_sobrevive_a_reavaliar(self):
         p = triagem.Parametros(corte_auto=False)
         dados = _dados_sinteticos()
-        auto, _ = triagem.avaliar(_info(), dados, p, 500.0)
+        auto, _ = triagem.avaliar(_info(), dados, p)
         self.assertEqual([c.selecionada for c in auto], [True])  # take liso = uma cena aprovada
         tirada = _cena("c042", inicio=6.0, fim=9.0, selecionada=False, manual=True)
-        cenas, _ = triagem.avaliar(_info(), dados, p, 500.0, [tirada])
+        cenas, _ = triagem.avaliar(_info(), dados, p, manuais=[tirada])
         manual = [c for c in cenas if c.manual]
         self.assertEqual(len(manual), 1)
         self.assertEqual((manual[0].id, manual[0].inicio, manual[0].fim, manual[0].selecionada),
@@ -100,6 +120,121 @@ class Triagem(unittest.TestCase):
         ci, _, motivo, _ = triagem.cortes_pontas(s, 20.0, triagem.Parametros())
         self.assertGreater(ci, 2.5)
         self.assertEqual(motivo, "parado antes de mover")
+
+    def test_avanco_pela_escala_da_imagem(self):
+        """Análise v2: voo para frente olhando longe quase não desliza o quadro, mas a imagem cresce."""
+        dados = _dados_v2(escala=0.0035, dx=0.05)  # +5 %/s de escala a 15 fps
+        cenas, _ = triagem.avaliar(_info(), dados, triagem.Parametros(corte_auto=False))
+        aprovadas = [c for c in cenas if c.selecionada]
+        self.assertEqual([c.manobra for c in aprovadas], ["avanço"])
+        self.assertGreater(aprovadas[0].metricas["velocidade_pct_s"], 2.0)  # antes: ~0,2 %/s ("parado")
+
+    def test_telemetria_define_manobra_e_nao_corta_voo_rapido(self):
+        dados = _dados_v2()  # a imagem quase não anda...
+        dados["dx"][:] = dados["mx"][:] = 0.0
+        tel = _telemetria(frente=15.0)  # ...mas o drone voa a 15 m/s para frente
+        p = triagem.Parametros()
+        s = triagem.series(dados, p, tel=tel)
+        _, _, motivo, _ = triagem.cortes_pontas(s, 20.0, p)
+        self.assertEqual(motivo, "")  # não é "parado antes de mover"
+        cenas, resumo = triagem.avaliar(_info(), dados, p, tel=tel)
+        aprovadas = [c for c in cenas if c.selecionada]
+        self.assertEqual(aprovadas[0].manobra, "avanço rápido")
+        self.assertEqual(aprovadas[0].metricas["velocidade_m_s"], 15.0)
+        self.assertGreater(aprovadas[0].metricas["energia"], 0.9)
+        self.assertEqual(resumo["telemetria"]["velocidade_max_m_s"], 15.0)
+
+    def test_tomada_longa_dividida_por_manobra(self):
+        dados = _dados_v2(dur=24.0)
+        tel = _telemetria(dur=24.0, frente=5.0)
+        tel["a_rumo"] = np.where(tel["t"] < 12, 0.0, 20.0 * (tel["t"] - 12))  # 2ª metade: gira 20°/s
+        tel["vn"] = np.where(tel["t"] < 12, 5.0, 0.0)  # e para de avançar
+        p = triagem.Parametros(corte_auto=False)
+        cenas, resumo = triagem.avaliar(_info(dur=24.0), dados, p, tel=tel)
+        aprovadas = [c for c in cenas if c.selecionada]
+        self.assertEqual([c.manobra for c in aprovadas], ["avanço", "giro"])
+        self.assertAlmostEqual(resumo["trocas_de_manobra"][0], 12.0, delta=1.0)
+        sem_divisao, _ = triagem.avaliar(_info(dur=24.0), dados, triagem.Parametros(corte_auto=False, manobra_min=0),
+                                         tel=tel)
+        self.assertEqual(sum(c.selecionada for c in sem_divisao), 1)
+
+    def test_segmentos_absorvem_trechos_curtos(self):
+        cod = np.array([1] * 60 + [6] * 10 + [1] * 60 + [7] * 60)  # 4 s avanço, 0,7 s giro, 4 s avanço, 4 s órbita
+        self.assertEqual(triagem.segmentos_manobra(cod, 15.0, 3.0), [130])
+
+    def test_limites_adaptativos(self):
+        p = triagem.Parametros()
+        gimbal = [{"tremor": np.full(100, 0.01), "aceleracao": np.full(100, 2.0)}]  # tremor desprezível
+        lim = triagem.limites_voo(gimbal, p)
+        self.assertEqual((lim["tremor"], lim["acel"]), (triagem.PISO_TREMOR, triagem.PISO_ACEL))  # piso
+        ruim = [{"tremor": np.linspace(0.1, 0.6, 100), "aceleracao": np.linspace(10, 90, 100)}]
+        lim = triagem.limites_voo(ruim, p)
+        self.assertEqual((lim["tremor"], lim["acel"]), (p.tremor_max, p.acel_max))  # nunca passa do teto
+        self.assertFalse(triagem.limites_voo(ruim, triagem.Parametros(limites_adaptativos=False))["adaptativo"])
+
+    def test_nota_relativa_espalha_as_boas(self):
+        pesos = triagem.carregar_pesos()
+        cenas = []
+        for k, cor_ in enumerate((20.0, 25.0, 30.0, 35.0, 40.0)):
+            comp = {"estabilidade": 0.95, "suavidade": 0.9, "foco": 1.0, "exposicao": 1.0, "contraste": 0.8,
+                    "cor": cor_ / 50, "interesse": 0.5, "manobra": 0.85}
+            bruto = {**comp, "estabilidade": -0.01, "suavidade": -1.0, "contraste": 44.0, "cor": cor_}
+            c = triagem.Cena(f"c{k}", "a.mp4", 0, 8, 8, "horizontal", True, 0, "",
+                             metricas={"componentes": comp, "bruto": bruto})
+            c.nota = triagem.nota_de(comp, 8, pesos)
+            cenas.append(c)
+        antes = cenas[-1].nota - cenas[0].nota
+        triagem.relativizar(cenas, pesos)
+        self.assertGreater(cenas[-1].nota - cenas[0].nota, antes)
+        self.assertEqual(sorted(cenas, key=lambda c: c.nota), cenas)
+
+
+class Telemetria(unittest.TestCase):
+    @staticmethod
+    def _varint(v):
+        v &= (1 << 64) - 1
+        out = bytearray()
+        while True:
+            b = v & 0x7F
+            v >>= 7
+            out.append(b | (0x80 if v else 0))
+            if not v:
+                return bytes(out)
+
+    def _msg(self, campos):
+        import struct
+        out = b""
+        for num, v in campos:
+            if isinstance(v, bytes):
+                out += self._varint(num << 3 | 2) + self._varint(len(v)) + v
+            elif isinstance(v, float):
+                out += self._varint(num << 3 | 5) + struct.pack("<f", v)
+            else:
+                out += self._varint(num << 3) + self._varint(v)
+        return out
+
+    def test_decodifica_pacote(self):
+        m = self._msg
+        pacote = m([(3, m([(2, m([(7, m([(1, 100.0)])), (24, m([(1, 5735)]))])),
+                           (3, m([(2, m([(1, 6.9), (2, 12.6)])), (3, m([(1, -263), (3, 620)])),
+                                  (5, m([(1, 62100.0)]))])),
+                           (4, m([(3, m([(1, -63)]))]))]))])
+        d = telemetria._decodificar(pacote)
+        self.assertEqual(d["kelvin"], 5735)
+        self.assertEqual(d["a_incl"], -263)  # varint negativo (int32 em 64 bits)
+        self.assertEqual(d["a_rumo"], 620)
+        self.assertAlmostEqual(d["ve"], 12.6, places=5)
+        self.assertIsNone(d["vd"])  # campo zero é omitido pelo protobuf
+        self.assertEqual(d["g_incl"], -63)
+        self.assertEqual(telemetria.pegar(pacote, (3, 3, 5, 1)), 62100.0)
+
+    def test_referencial_da_camera(self):
+        tel = _telemetria(frente=0.0)
+        tel["vn"][:], tel["ve"][:] = 6.9, 12.6
+        tel["a_rumo"][:] = 62.0  # aponta para onde voa
+        d = telemetria.derivar(tel)
+        self.assertAlmostEqual(float(np.median(d["frente"])), 14.36, delta=0.05)
+        self.assertLess(abs(float(np.median(d["lado"]))), 0.2)
 
 
 def _musica(bpm=120.0, dur=90.0):

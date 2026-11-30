@@ -130,6 +130,7 @@ function renderTriagem() {
   const t = E.voo?.triagem;
   if (!t) { vazio(g, "Este voo ainda não foi triado. Clique em <b>Rodar triagem</b>."); $("#resumo-triagem").textContent = ""; return; }
   resumoTriagem(t.resumo);
+  alertasTriagem(t.alertas || []);
   g.innerHTML = "";
   for (const c of t.cenas) {
     const d = document.createElement("div");
@@ -140,6 +141,7 @@ function renderTriagem() {
       <div class="img" style="background-image:url('${c.miniatura ? arq("_saida/triagem/" + c.miniatura, t.gerado_em) : ""}')">
         <span class="tag">${c.orientacao === "vertical" ? "9:16" : "16:9"}</span>
         <span class="nota" style="color:${corNota}">${c.nota.toFixed(1)}</span>
+        ${c.manobra ? `<span class="manobra" title="${dicaManobra(c)}">${c.manobra}</span>` : ""}
       </div>
       <div class="info"><b>${c.id}</b> <span class="mudo">${curto(c.arquivo)} · ${c.inicio.toFixed(1)}–${c.fim.toFixed(1)}s (${c.duracao.toFixed(1)}s)</span>
         <div class="estado">${c.selecionada ? "● usar" : "● fora" + (c.motivo ? ": " + c.motivo : "")}</div></div>`;
@@ -158,6 +160,21 @@ function renderTriagem() {
   }
   aplicarFiltro();
 }
+function dicaManobra(c) {
+  const m = c.metricas || {};
+  if (m.velocidade_m_s !== undefined)
+    return `telemetria: ${m.velocidade_m_s} m/s · ${m.altura_m} m de altura · giro ${m.giro_graus_s}°/s · gimbal ${m.gimbal_graus}°`;
+  return `pela imagem: ${m.velocidade_pct_s}%/s`;
+}
+function alertasTriagem(lista) {
+  const box = $("#alertas-triagem");
+  box.hidden = !lista.length;
+  if (!lista.length) return;
+  $("summary", box).textContent = `⚠ ${lista.length} alerta${lista.length > 1 ? "s" : ""} de captação`;
+  const ul = $("ul", box);
+  ul.innerHTML = "";
+  for (const a of lista) { const li = document.createElement("li"); li.textContent = a; ul.appendChild(li); }
+}
 function resumoTriagem(r) {
   $("#resumo-triagem").textContent = `${r.cenas_selecionadas} selecionadas (${r.duracao_selecionada_s}s) · ${r.cenas_descartadas} fora`;
 }
@@ -173,11 +190,12 @@ $$("#filtro-triagem button").forEach(b => b.onclick = () => {
 $("#bt-triagem").onclick = () => {
   if (!exigeVoo()) return;
   const o = {};
-  for (const k of ["corte_inicio", "corte_fim", "dur_min", "tremor_max", "velocidade_max", "brilho_min"]) {
+  for (const k of ["corte_inicio", "corte_fim", "dur_min", "tremor_max", "velocidade_max", "brilho_min", "manobra_min"]) {
     const v = $("#t-" + k).value; if (v !== "") o[k] = v;
   }
   o.corte_auto = $("#t-corte_auto").checked;
   o.manter_manuais = $("#t-manter_manuais").checked;
+  o.limites_adaptativos = $("#t-limites_adaptativos").checked;
   rodar("triagem", o, carregarVoo);
 };
 

@@ -186,10 +186,12 @@ def _montar_args(comando: str, o: dict) -> list[str]:
     if comando == "triagem":
         for k, f in [("corte_inicio", "--corte-inicio"), ("corte_fim", "--corte-fim"), ("dur_min", "--dur-min"),
                      ("tremor_max", "--tremor-max"), ("velocidade_max", "--velocidade-max"),
-                     ("brilho_min", "--brilho-min")]:
+                     ("brilho_min", "--brilho-min"), ("manobra_min", "--manobra-min")]:
             num(k, f)
         if o.get("corte_auto") is False:
             a.append("--sem-corte-auto")
+        if o.get("limites_adaptativos") is False:
+            a.append("--sem-limites-adaptativos")
         if o.get("manter_manuais") is False:
             a.append("--ignorar-manuais")
     if comando in ("cor", "vertical", "reels", "youtube", "takes"):
