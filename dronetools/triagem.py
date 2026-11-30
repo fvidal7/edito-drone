@@ -978,12 +978,28 @@ def executar(pasta: Path, p: Parametros, jobs: int = 0, decodificador: str = "au
     dir_thumbs = saida / "miniaturas"
     dir_cache.mkdir(parents=True, exist_ok=True)
 
+    print(f"{len(videos)} vídeos em {pasta}", flush=True)
+    # um arquivo corrompido (cópia interrompida, cartão com defeito) não derruba a triagem do voo inteiro
+    infos: dict[Path, midia.InfoVideo] = {}
+    ignorados: list[dict] = []
+    for v in videos:
+        try:
+            infos[v] = midia.probe(v)
+        except midia.ErroMidia as e:
+            ignorados.append({"arquivo": v.name, "erro": str(e).splitlines()[0]})
+    if ignorados:
+        print(f"AVISO: {len(ignorados)} arquivo(s) ilegível(is) ficam de fora "
+              "(provavelmente corrompidos; confira a cópia do cartão):", file=sys.stderr)
+        for i in ignorados:
+            print(f"  - {i['arquivo']}", file=sys.stderr)
+    videos = [v for v in videos if v in infos]
+    if not videos:
+        raise midia.ErroMidia(f"nenhum vídeo legível em {pasta}")
+
     metodo = decodificador if decodificador != "auto" else midia.escolher_decodificador(videos[0])
     jobs = jobs if jobs and jobs > 0 else jobs_padrao()
-    print(f"{len(videos)} vídeos em {pasta}")
     print(f"decodificação: {metodo} | análise a ~{FPS_ALVO:g} fps, {LADO_ANALISE}px | jobs: {jobs}")
 
-    infos = {v: midia.probe(v) for v in videos}
     resultados: dict[Path, dict] = {}
     tels: dict[str, dict | None] = {}
     t0 = time.time()
@@ -1060,6 +1076,7 @@ def executar(pasta: Path, p: Parametros, jobs: int = 0, decodificador: str = "au
         "local": local_do_voo(arquivos),
         "cenas": [asdict(c) for c in cenas],
         "arquivos": arquivos,
+        "ignorados": ignorados,
     }
     if arq_json.exists():
         os.replace(arq_json, saida / "triagem.anterior.json")
