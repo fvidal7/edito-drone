@@ -240,6 +240,11 @@ def _montar_args(comando: str, o: dict) -> list[str]:
         num("rampa", "--rampa")
         num("lento", "--lento")
         flag("sem_fade", "--sem-fade")
+        if str(o.get("fps", "")) in ("30", "25", "24"):
+            a.extend(["--fps", str(o["fps"])])
+        flag("conform", "--conform")
+        if o.get("camera_lenta") is False:
+            a.append("--sem-camera-lenta")
     if comando in ("reels", "youtube", "takes") and o.get("normalizar") is False:
         a.append("--sem-normalizar")
     if comando == "reels" and not o.get("do_storyboard") and not o.get("previa"):
@@ -312,12 +317,7 @@ def api_voo():
     pasta = _pasta(request.args.get("pasta"))
     saida = pasta / midia.PASTA_SAIDA
     tri = _ler_json(saida / "triagem" / "triagem.json")
-    finais = []
-    if (saida / "final").is_dir():
-        for f in sorted((saida / "final").glob("*.mp4"), key=lambda f: -f.stat().st_mtime):
-            capa = f.with_name(f.stem + "_capa.jpg")
-            finais.append({"nome": f.name, "rel": _rel(pasta, f), "mb": round(f.stat().st_size / 1e6, 1),
-                           "capa": _rel(pasta, capa) if capa.exists() else None, "mtime": f.stat().st_mtime})
+    finais = _finais(pasta)
     comparacoes = []
     if (saida / "cor").is_dir():
         for f in sorted((saida / "cor").glob("*"), key=lambda f: -f.stat().st_mtime):
@@ -331,6 +331,35 @@ def api_voo():
         "miniaturas": _miniaturas(pasta, tri),
         "espaco_livre_gb": round(midia.espaco_livre(pasta) / 1e9, 1),
     })
+
+
+def _montagens_por_final(pasta: Path) -> dict[str, tuple[Path, dict]]:
+    """Nome do vídeo final -> (pasta da versão, montagem.json) — o plano que gerou cada vídeo pronto."""
+    from dronetools import montagem
+
+    return {Path(j["final"]).name: (d, j) for d, j in montagem.montagens_do_voo(pasta).items() if j.get("final")}
+
+
+def _finais(pasta: Path) -> list[dict]:
+    """Vídeos em _saida/final, do mais novo ao mais antigo, com formato, música, versão e se foi postado."""
+    dir_final = pasta / midia.PASTA_SAIDA / "final"
+    if not dir_final.is_dir():
+        return []
+    montagens = _montagens_por_final(pasta)
+    out = []
+    for f in sorted((x for x in dir_final.glob("*.mp4") if ".tmp" not in x.name), key=lambda f: -f.stat().st_mtime):
+        capa = f.with_name(f.stem + "_capa.jpg")
+        item = {"nome": f.name, "rel": _rel(pasta, f), "mb": round(f.stat().st_size / 1e6, 1),
+                "capa": _rel(pasta, capa) if capa.exists() else None, "mtime": f.stat().st_mtime}
+        d, j = montagens.get(f.name, (None, None))
+        if j:
+            item.update(formato=j.get("formato"), musica=Path(j.get("musica", "")).stem,
+                        versao=j.get("versao_montagem"), duracao=j.get("duracao"), planos=len(j.get("planos", [])),
+                        bpm=j.get("bpm"), postado=j.get("postado"), renderizado_em=j.get("renderizado_em"),
+                        fps=j.get("fps"), trecho=(j.get("trecho") or {}).get("descricao"), cor=j.get("cor"),
+                        titulo=j.get("titulo"))
+        out.append(item)
+    return out
 
 
 def _miniaturas(pasta: Path, tri: dict | None) -> dict[str, list[int]]:
@@ -488,7 +517,9 @@ def api_plano_montar():
                 num("rampa", 2.0) if o.get("speed_ramp") else 1.0, num("lento", 1.0), num("plano_min"),
                 num("plano_max"), o.get("modo") or "fixo", versao,
                 o.get("ordem") if o.get("ordem") in ("musica", "voo") else "musica",
-                o.get("normalizar") is not False, atual)
+                o.get("normalizar") is not False, atual,
+                str(o.get("fps")) if str(o.get("fps")) in montagem.FPS_SAIDA else "30",
+                bool(o.get("conform")), o.get("camera_lenta") is not False)
         except (TypeError, ValueError):
             abort(400, "opções inválidas")
         except midia.ErroMidia as e:
@@ -551,6 +582,126 @@ def api_plano_sugestoes():
     except midia.ErroMidia as e:
         abort(422, str(e))
     return jsonify({"cenas": lista})
+
+
+# --------------------------------------------------------------------------- vídeos prontos
+
+def _final(pasta: Path, nome: str | None) -> Path:
+    f = (pasta / midia.PASTA_SAIDA / "final" / Path(nome or "").name).resolve()
+    if f.suffix.lower() != ".mp4" or not _dentro(pasta / midia.PASTA_SAIDA / "final", f) or not f.is_file():
+        abort(404, "vídeo não encontrado")
+    return f
+
+
+@app.post("/api/final/postado")
+def api_final_postado():
+    """Marca (ou desmarca) um vídeo pronto como postado: os próximos vídeos do voo evitam de leve as cenas
+    dele, e a escolha vai para o gabarito."""
+    d = request.get_json()
+    pasta = _pasta(d.get("pasta"))
+    f = _final(pasta, d.get("nome"))
+    dir_v, j = _montagens_por_final(pasta).get(f.name, (None, None))
+    if j is None:
+        abort(404, "esse vídeo não tem montagem.json (foi gerado por uma versão antiga ou a pasta foi apagada)")
+    postar = bool(d.get("postado"))
+    if postar:
+        j["postado"] = datetime.now().isoformat(timespec="seconds")
+    else:
+        j.pop("postado", None)
+    _gravar_json(dir_v / "montagem.json", j)
+    gabarito.registrar(pasta, "versao_postada" if postar else "versao_despostada", None, nome=f.name,
+                       formato=j.get("formato"), versao=j.get("versao_montagem"),
+                       planos=[p.get("cena") for p in j.get("planos", [])])
+    return jsonify({"finais": _finais(pasta)})
+
+
+@app.post("/api/final/apagar")
+def api_final_apagar():
+    """Apaga uma versão: o vídeo, a capa e a pasta de trabalho (planos limpos, storyboard, montagem.json).
+    Vídeo marcado como postado não é apagado (desmarque antes)."""
+    import shutil
+
+    d = request.get_json()
+    pasta = _pasta(d.get("pasta"))
+    if JOB.rodando:
+        abort(409, "aguarde a tarefa atual terminar")
+    f = _final(pasta, d.get("nome"))
+    dir_v, j = _montagens_por_final(pasta).get(f.name, (None, None))
+    if j and j.get("postado"):
+        abort(409, "esse vídeo está marcado como postado: desmarque antes de apagar")
+    antes = midia.espaco_livre(pasta)
+    capa = f.with_name(f.stem + "_capa.jpg")
+    f.unlink()
+    capa.unlink(missing_ok=True)
+    if dir_v is not None and _dentro(pasta / midia.PASTA_SAIDA, dir_v) and dir_v.is_dir():
+        shutil.rmtree(dir_v, ignore_errors=True)
+    gabarito.registrar(pasta, "versao_apagada", None, nome=f.name, formato=(j or {}).get("formato"),
+                       versao=(j or {}).get("versao_montagem"))
+    return jsonify({"finais": _finais(pasta),
+                    "liberado_mb": round(max(0, midia.espaco_livre(pasta) - antes) / 1e6, 1)})
+
+
+def _pastas_espaco(pasta: Path) -> dict[str, Path]:
+    saida = pasta / midia.PASTA_SAIDA
+    return {"cache_planos": saida / "cache_planos", "proxy": saida / "triagem" / "proxy",
+            "previas": saida / "planos"}
+
+
+def _tamanho(d: Path, so_previas: bool = False) -> tuple[int, int]:
+    """(bytes no total, bytes que apagar libera de fato — arquivos sem outro hardlink)."""
+    total = livre = 0
+    for x in d.rglob("*") if d.is_dir() else []:
+        if x.is_file() and (not so_previas or x.name.endswith("_previa.mp4")):
+            st = x.stat()
+            total += st.st_size
+            livre += st.st_size if st.st_nlink <= 1 else 0
+    return total, livre
+
+
+@app.get("/api/espaco")
+def api_espaco():
+    """O que dá para apagar sem perder nada (tudo é refeito quando precisar)."""
+    pasta = _pasta(request.args.get("pasta"))
+    itens = {}
+    for k, d in _pastas_espaco(pasta).items():
+        total, livre = _tamanho(d, k == "previas")
+        itens[k] = {"mb": round(total / 1e6, 1), "liberavel_mb": round(livre / 1e6, 1)}
+    return jsonify({"itens": itens, "espaco_livre_gb": round(midia.espaco_livre(pasta) / 1e9, 1)})
+
+
+@app.post("/api/espaco/liberar")
+def api_espaco_liberar():
+    """Apaga o cache de planos renderizados, as versões leves do player da triagem e as prévias rápidas.
+    Não toca em vídeos prontos nem nos planos limpos (clipes/) das versões."""
+    import shutil
+
+    d = request.get_json()
+    pasta = _pasta(d.get("pasta"))
+    if JOB.rodando:
+        abort(409, "aguarde a tarefa atual terminar")
+    antes = midia.espaco_livre(pasta)
+    pastas = _pastas_espaco(pasta)
+    for k in d.get("itens") or list(pastas):
+        alvo = pastas.get(k)
+        if alvo is None or not alvo.is_dir():
+            continue
+        if k == "previas":
+            for x in alvo.glob("*_previa.mp4"):
+                x.unlink(missing_ok=True)
+        else:
+            shutil.rmtree(alvo, ignore_errors=True)
+    return jsonify({"liberado_mb": round(max(0, midia.espaco_livre(pasta) - antes) / 1e6, 1),
+                    "espaco_livre_gb": round(midia.espaco_livre(pasta) / 1e9, 1)})
+
+
+@app.post("/api/ab")
+def api_ab():
+    """Resultado de um teste cego entre duas versões (vai para o gabarito)."""
+    d = request.get_json()
+    pasta = _pasta(d.get("pasta"))
+    a, b = _final(pasta, d.get("preferido")).name, _final(pasta, d.get("outro")).name
+    gabarito.registrar(pasta, "ab_preferencia", None, preferido=a, outro=b)
+    return jsonify({"ok": True})
 
 
 @app.get("/api/enquadramento")
@@ -675,23 +826,56 @@ def api_abrir():
     return jsonify({"ok": True})
 
 
-@app.get("/api/musica")
-def api_musica():
-    """BPM e trecho sugerido (para mostrar antes de gerar)."""
-    from dronetools import ritmo
-
-    arq = Path(request.args.get("caminho", ""))
+def _arq_musica(valor: str | None) -> Path:
+    arq = Path(valor or "")
     if arq.suffix.lower() not in EXTENSOES_AUDIO:
         abort(400, "escolha um arquivo de áudio (mp3, m4a, wav, flac, aac, ogg)")
     if not arq.is_file():
         abort(404, "música não encontrada")
-    dur = float(request.args.get("duracao", 20))
+    return arq
+
+
+@app.get("/api/musica")
+def api_musica():
+    """BPM, estrutura (seções, compassos, acentos), forma de onda e o trecho que a montagem usaria para o
+    formato e a duração pedidos (ou a partir do `inicio` escolhido arrastando)."""
+    import numpy as np
+
+    from dronetools import montagem, ritmo
+
+    arq = _arq_musica(request.args.get("caminho"))
+    try:
+        dur = float(request.args.get("duracao", 20))
+        ini = request.args.get("inicio")
+        inicio = float(ini) if ini not in (None, "") else None
+    except ValueError:
+        abort(400, "duração ou início inválido")
+    fmt = montagem.FORMATOS.get(request.args.get("formato") or "reels", montagem.FORMATOS["reels"])
     try:
         m = ritmo.analisar(arq)
-        a, b = ritmo.escolher_trecho(m, dur, min(15, dur), min(600, m.duracao))
+        t = montagem.trecho_para(m, fmt, dur, inicio)
     except midia.ErroMidia as e:
         abort(422, str(e))
-    return jsonify({"bpm": round(m.bpm, 1), "duracao": round(m.duracao, 1), "inicio": round(a, 2), "fim": round(b, 2)})
+    forma = m.forma
+    if len(forma) > 1200:  # para a tela basta ~1 ponto por pixel
+        k = int(np.ceil(len(forma) / 1200))
+        forma = np.pad(forma, (0, (-len(forma)) % k)).reshape(-1, k).max(axis=1)
+    return jsonify({
+        "bpm": round(m.bpm, 1), "duracao": round(m.duracao, 2), "metro": m.metro,
+        "inicio": round(t.inicio, 3), "fim": round(t.fim, 3), "final": t.final, "descricao": t.descrever(),
+        "agito": montagem.agito_musica(m, t.inicio, t.fim),
+        "secoes": ritmo.secoes_de(m), "compassos": [round(float(x), 3) for x in m.compassos],
+        "frases": [round(float(x), 3) for x in ritmo.limites_frase(m)],
+        "acentos": [[round(float(x), 3), round(float(f), 2)] for x, f in zip(m.acentos, m.forca_acentos)],
+        "drop": ritmo.drop_em(m, t.inicio, t.fim),
+        "forma": [round(float(x), 3) for x in forma], "forma_dt": round(m.duracao / max(len(forma), 1), 5),
+    })
+
+
+@app.get("/api/musica/audio")
+def api_musica_audio():
+    """A música, para ouvir o trecho na interface (só arquivos de áudio)."""
+    return send_file(_arq_musica(request.args.get("caminho")), conditional=True, max_age=0)
 
 
 @app.errorhandler(400)

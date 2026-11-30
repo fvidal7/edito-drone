@@ -422,20 +422,22 @@ def series(dados: dict, p: Parametros, lim: dict | None = None, tel: dict | None
     if tel is not None and len(t):
         tl = telemetria.no_tempo(telemetria.derivar(tel), t)
     e_img = np.clip(np.log1p(velocidade) / np.log1p(40.0), 0, 1)
+    # sentido do movimento na tela (%/s; escala > 0 = avanço): a montagem evita inverter de um plano para outro
+    rx = _media_movel(dx, n1) / lado * 100.0 * fa
+    ry = _media_movel(dy, n1) / lado * 100.0 * fa
+    rz = _media_movel(escala, n1) * 100.0 * fa
+    rg = np.degrees(_media_movel(giro, n1)) * fa
     if tl is not None:
         manobra, rapido = _manobras_tel(tl)
         e_tel = _energia_tel(tl)
         energia = np.maximum(e_img, e_tel)
     else:
-        rx = _media_movel(dx, n1) / lado * 100.0 * fa
-        ry = _media_movel(dy, n1) / lado * 100.0 * fa
-        rz = _media_movel(escala, n1) * 100.0 * fa
-        rg = np.degrees(_media_movel(giro, n1)) * fa
         manobra, rapido = _manobras_img(rx, ry, rz, rg, velocidade)
         e_tel = None
         energia = e_img
     return dict(t=t, fa=fa, velocidade=velocidade, tremor=tremor, aceleracao=aceleracao, nit_rel=nit_rel,
-                flags=flags, lim=lim, tel=tl, manobra=manobra, rapido=rapido, energia=energia, energia_tel=e_tel)
+                flags=flags, lim=lim, tel=tl, manobra=manobra, rapido=rapido, energia=energia, energia_tel=e_tel,
+                fluxo_x=rx, fluxo_y=ry, zoom=rz)
 
 
 def limites_voo(series_voo: list[dict], p: Parametros) -> dict:
@@ -637,6 +639,10 @@ def _componentes(dados: dict, s: dict, a: int, b: int, pesos: dict) -> tuple[dic
         "manobra": nome_man + (" rápido" if rapido else ""), "energia": round(energia, 2),
         "fonte_movimento": "telemetria" if s["tel"] is not None else "imagem",
     }
+    if "fluxo_x" in s:  # sentido do movimento na tela (continuidade entre planos na montagem)
+        met.update({"fluxo_x": round(float(np.mean(s["fluxo_x"][sl])), 1),
+                    "fluxo_y": round(float(np.mean(s["fluxo_y"][sl])), 1),
+                    "zoom": round(float(np.mean(s["zoom"][sl])), 1)})
     tl = s["tel"]
     if tl is not None:
         met.update({

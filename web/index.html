@@ -131,9 +131,18 @@
       <label class="largo">Música
         <span class="linha"><input id="m-musica" placeholder="caminho do mp3/m4a/wav"><button id="bt-musica" class="sec">Escolher…</button></span>
         <small id="m-info" class="mudo"></small></label>
+      <div class="largo onda" id="m-onda">
+        <canvas id="m-canvas" title="arraste o trecho (ou clique) para escolher onde o vídeo começa; duplo clique volta ao automático"></canvas>
+        <div class="onda-ctl">
+          <button id="m-ouvir" class="sec mini" title="ouvir o trecho escolhido">▶ ouvir o trecho</button>
+          <button id="m-auto" class="sec mini" title="o trecho volta a ser escolhido sozinho (a parte mais forte)">automático</button>
+          <span id="m-trecho" class="mudo"></span>
+        </div>
+        <audio id="m-audio" preload="none"></audio>
+      </div>
       <label><span>Duração <output id="o-duracao">20</output> s</span>
         <input type="range" id="m-duracao" min="15" max="60" step="1" value="20"></label>
-      <label>Início na música (s)<input type="number" id="m-inicio_musica" placeholder="automático (refrão)"></label>
+      <label>Início na música (s)<input type="number" id="m-inicio_musica" step="0.01" placeholder="automático (refrão)"></label>
       <label>Título na tela<input id="m-titulo" placeholder="ex.: Saquarema · RJ"></label>
       <label>Subtítulo<input id="m-subtitulo" placeholder="ex.: pôr do sol na lagoa"></label>
       <label><span>Planos de <output id="o-plano_min">1.5</output> a <output id="o-plano_max">3.5</output> s</span>
@@ -148,6 +157,14 @@
           <option value="musica">casar com a música (agito ↔ movimento)</option>
           <option value="voo">ordem do voo (cronológica)</option>
         </select></label>
+      <label>Quadros por segundo
+        <select id="m-fps">
+          <option value="30">30 (29,97) — padrão</option>
+          <option value="25">25</option>
+          <option value="24">24 (23,976) — cinema</option>
+        </select></label>
+      <label class="check" title="cada quadro gravado vira um quadro na tela: 30 → 24 fps fica em câmera lenta de 0,8x (como nas suas anotações)"><input type="checkbox" id="m-conform"> Conform (30 → 24 = câmera lenta 0,8x)</label>
+      <label class="check" title="takes gravados a 50 fps ou mais entram em câmera lenta (60 → 30 = 0,5x)"><input type="checkbox" id="m-camera_lenta" checked> Câmera lenta nos takes de 60/100 fps</label>
     </div>
 
     <div class="barra">
@@ -189,9 +206,17 @@
   <section class="aba" id="aba-finais">
     <header>
       <h1>Vídeos prontos</h1>
-      <p>Tudo o que foi gerado em <code>_saida\final</code>.</p>
+      <p>Tudo o que foi gerado em <code>_saida\final</code>. Marque dois para comparar lado a lado ou às cegas;
+         <b>★ postado</b> faz os próximos vídeos deste voo preferirem outras cenas.</p>
     </header>
-    <div class="barra"><button id="bt-abrir-final" class="sec">Abrir pasta</button></div>
+    <div class="barra">
+      <button id="bt-comparar" class="sec" title="os dois marcados, lado a lado, tocando juntos">Comparar lado a lado</button>
+      <button id="bt-cego" class="sec" title="os dois marcados sem dizer qual é qual: escolha o melhor e veja depois">Teste cego</button>
+      <button id="bt-espaco" class="sec" title="apaga o que é refeito sozinho quando precisar (cache de planos, players da triagem, prévias)">Liberar espaço…</button>
+      <button id="bt-abrir-final" class="sec">Abrir pasta</button>
+      <span id="f-sel" class="mudo"></span>
+    </div>
+    <section id="comparacao" class="comparacao oculto"></section>
     <div id="lista-finais" class="finais"></div>
   </section>
 </main>

@@ -521,6 +521,14 @@ function montarFormato() {
   $("#m-normalizar").onchange = marcarDesatualizado;
   $("#m-ordem").value = guardado("m-ordem", "musica");
   $("#m-ordem").onchange = e => { guardar("m-ordem", e.target.value); marcarDesatualizado(); };
+  $("#m-fps").value = guardado("m-fps", "30");
+  $("#m-fps").onchange = e => { guardar("m-fps", e.target.value); marcarDesatualizado(); };
+  for (const k of ["conform", "camera_lenta"]) {
+    $("#m-" + k).checked = guardado("m-" + k, k === "camera_lenta");
+    $("#m-" + k).onchange = e => { guardar("m-" + k, e.target.checked); marcarDesatualizado(); };
+  }
+  $("#m-inicio_musica").addEventListener("change", analisarMusica);
+  montarOnda();
   $("#m-duracao").oninput = e => { $("#o-duracao").textContent = e.target.value; analisarMusica(); marcarDesatualizado(); };
   $("#m-plano_min").oninput = () => { ajustarPlanos("min"); marcarDesatualizado(); };
   $("#m-plano_max").oninput = () => { ajustarPlanos("max"); marcarDesatualizado(); };
@@ -549,23 +557,130 @@ $("#bt-musica").onclick = async () => {
   const r = await api("/api/escolher", { tipo: "musica", inicial: $("#m-musica").value });
   if (r.caminho) { $("#m-musica").value = r.caminho; guardar("m-musica", r.caminho); salvarProjeto({ musica: r.caminho }); analisarMusica(); marcarDesatualizado(); }
 };
-let analiseT;
+let analiseT, analiseN = 0;
 function analisarMusica() {
   clearTimeout(analiseT);
   const cam = $("#m-musica").value.trim();
-  if (!cam) { $("#m-info").textContent = ""; return; }
+  if (!cam) { $("#m-info").textContent = ""; E.musica = null; desenharOnda(); return; }
   analiseT = setTimeout(async () => {
-    $("#m-info").textContent = "analisando a música…";
+    const n = ++analiseN;
+    if (!E.musica || E.musica.caminho !== cam) $("#m-info").textContent = "analisando a música (só na primeira vez: estrutura, seções e acentos)…";
+    const ini = $("#m-inicio_musica").value;
     try {
-      const r = await api(`/api/musica?caminho=${enc(cam)}&duracao=${$("#m-duracao").value}`);
-      $("#m-info").textContent = `${r.bpm} BPM · trecho sugerido ${fmtT(r.inicio)}–${fmtT(r.fim)} (${(r.fim - r.inicio).toFixed(1)}s) da música de ${fmtT(r.duracao)}`;
-    } catch (e) { $("#m-info").textContent = e.message; }
-  }, 500);
+      const r = await api(`/api/musica?caminho=${enc(cam)}&duracao=${$("#m-duracao").value}&formato=${E.formato}`
+        + (ini !== "" ? `&inicio=${enc(ini)}` : ""));
+      if (n !== analiseN) return;  // chegou uma resposta mais nova
+      E.musica = { ...r, caminho: cam };
+      $("#m-info").textContent = `${r.bpm} BPM${r.metro !== 4 ? ` (${r.metro}/4)` : ""} · ${r.secoes.length} seções · agito ${(+r.agito).toFixed(2)} · música de ${fmtT(r.duracao)}`;
+      desenharOnda();
+    } catch (e) { if (n === analiseN) { $("#m-info").textContent = e.message; E.musica = null; desenharOnda(); } }
+  }, 350);
+}
+
+// forma de onda: seções (cor pelo nível de energia), frases, acentos e o trecho do vídeo (arrastável)
+const NIVEL_COR = { forte: "rgba(240,160,64,.20)", "média": "rgba(240,160,64,.10)", calma: "rgba(120,140,170,.10)" };
+const onda = { arrastando: false, x0: 0, ini0: 0, desloc: 0, tocando: false };
+function montarOnda() {
+  const cv = $("#m-canvas"), au = $("#m-audio");
+  new ResizeObserver(() => desenharOnda()).observe(cv);
+  const tempo = ev => { const r = cv.getBoundingClientRect(); return (ev.clientX - r.left) / r.width * (E.musica?.duracao || 1); };
+  cv.onpointerdown = ev => {
+    if (!E.musica || ev.button !== 0) return;
+    const t = tempo(ev), m = E.musica;
+    onda.arrastando = true; onda.x0 = t; onda.desloc = 0;
+    // clicou fora do trecho: o trecho pula para lá (começando ali)
+    onda.ini0 = (t >= m.inicio && t <= m.fim) ? m.inicio : t;
+    if (onda.ini0 !== m.inicio) onda.desloc = 0;
+    cv.setPointerCapture(ev.pointerId); cv.classList.add("arrastando");
+    desenharOnda();
+  };
+  cv.onpointermove = ev => {
+    if (!onda.arrastando) return;
+    onda.desloc = tempo(ev) - onda.x0;
+    desenharOnda();
+  };
+  cv.onpointerup = cv.onpointercancel = ev => {
+    if (!onda.arrastando) return;
+    onda.arrastando = false; cv.classList.remove("arrastando");
+    if (ev.type !== "pointerup" || !E.musica) { desenharOnda(); return; }
+    const alvo = encaixar(onda.ini0 + onda.desloc);
+    onda.desloc = 0;
+    if (Math.abs(alvo - E.musica.inicio) < 0.02) { desenharOnda(); return; }
+    escolherInicio(alvo);
+  };
+  cv.ondblclick = () => escolherInicio(null);
+  $("#m-auto").onclick = () => escolherInicio(null);
+  $("#m-ouvir").onclick = () => {
+    if (!E.musica) return;
+    if (!au.paused) { au.pause(); return; }
+    const src = `/api/musica/audio?caminho=${enc(E.musica.caminho)}`;
+    if (au.dataset.src !== src) { au.src = src; au.dataset.src = src; }
+    au.currentTime = E.musica.inicio; au.play().catch(e => aviso(e.message));
+  };
+  au.onplay = () => { $("#m-ouvir").textContent = "■ parar"; requestAnimationFrame(cursorOnda); };
+  au.onpause = au.onended = () => { $("#m-ouvir").textContent = "▶ ouvir o trecho"; desenharOnda(); };
+}
+function cursorOnda() {
+  const au = $("#m-audio");
+  if (au.paused) return;
+  if (E.musica && au.currentTime >= E.musica.fim) { au.pause(); return; }
+  desenharOnda(au.currentTime);
+  requestAnimationFrame(cursorOnda);
+}
+// início arrastado cai no começo de frase mais perto (ou no compasso, se a frase estiver longe)
+function encaixar(t) {
+  const m = E.musica, perto = (lista) => lista.reduce((a, b) => Math.abs(b - t) < Math.abs(a - t) ? b : a, lista[0]);
+  const f = perto(m.frases), c = perto(m.compassos);
+  const compasso = m.compassos.length > 1 ? m.compassos[1] - m.compassos[0] : 2;
+  return Math.abs(f - t) <= compasso * 1.01 ? f : c;
+}
+function escolherInicio(t) {
+  $("#m-inicio_musica").value = t == null ? "" : t.toFixed(2);
+  salvarProjeto({ inicio_musica: $("#m-inicio_musica").value });
+  analisarMusica(); marcarDesatualizado();
+}
+function desenharOnda(tocando) {
+  const box = $("#m-onda"), cv = $("#m-canvas"), m = E.musica;
+  box.classList.toggle("vazia", !m);
+  if (!m) { $("#m-trecho").textContent = ""; return; }
+  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  if (!W) return;
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const X = t => t / m.duracao * W, topo = 14, alt = H - topo - 4;
+  const css = getComputedStyle(document.documentElement);
+  // seções
+  g.font = "10.5px system-ui, sans-serif"; g.textBaseline = "top";
+  for (const sc of m.secoes) {
+    g.fillStyle = NIVEL_COR[sc.nivel] || NIVEL_COR["média"];
+    g.fillRect(X(sc.inicio), topo, X(sc.fim) - X(sc.inicio) - 1, alt);
+    g.fillStyle = css.getPropertyValue("--mudo") || "#999";
+    if (X(sc.fim) - X(sc.inicio) > 22) g.fillText(sc.rotulo, X(sc.inicio) + 3, 1);
+  }
+  // forma de onda
+  const meio = topo + alt / 2, dt = m.forma_dt;
+  g.fillStyle = "rgba(220,220,230,.55)";
+  m.forma.forEach((v, i) => { const x = X(i * dt), h = Math.max(1, v * alt * 0.92); g.fillRect(x, meio - h / 2, Math.max(1, X(dt) - 0.3), h); });
+  // trecho (deslocado enquanto arrasta)
+  const dur = m.fim - m.inicio;
+  const ini = onda.arrastando ? Math.max(0, Math.min(m.duracao - dur, onda.ini0 + onda.desloc)) : m.inicio;
+  const pri = (css.getPropertyValue("--pri") || "#f0a040").trim();
+  g.fillStyle = "rgba(240,160,64,.22)"; g.fillRect(X(ini), topo, X(ini + dur) - X(ini), alt);
+  g.strokeStyle = pri; g.lineWidth = 2; g.strokeRect(X(ini) + 1, topo + 1, X(ini + dur) - X(ini) - 2, alt - 2);
+  // frases dentro do trecho e acentos fortes
+  g.fillStyle = "rgba(255,255,255,.35)";
+  for (const f of m.frases) if (f > ini && f < ini + dur) g.fillRect(X(f), topo + alt - 8, 1, 8);
+  for (const [a, f] of m.acentos) if (f >= 0.5) { g.fillStyle = `rgba(123,92,255,${0.4 + 0.6 * f})`; g.fillRect(X(a) - 1, topo, 2, 5); }
+  if (m.drop != null && !onda.arrastando) { g.fillStyle = "#7b5cff"; g.fillRect(X(m.drop) - 1, topo, 3, alt); }
+  if (tocando != null) { g.fillStyle = "#fff"; g.fillRect(X(tocando), topo, 2, alt); }
+  const auto = $("#m-inicio_musica").value === "";
+  $("#m-trecho").textContent = `trecho ${fmtT(m.inicio)}–${fmtT(m.fim)} (${(m.fim - m.inicio).toFixed(1)} s${auto ? ", escolhido sozinho" : ""}) · ${m.descricao}`;
 }
 function opcoesPlano() {
   const o = { musica: $("#m-musica").value.trim(), duracao: $("#m-duracao").value,
     plano_min: $("#m-plano_min").value, plano_max: $("#m-plano_max").value, ordem: $("#m-ordem").value,
-    speed_ramp: $("#m-speed_ramp").checked, normalizar: $("#m-normalizar").checked };
+    speed_ramp: $("#m-speed_ramp").checked, normalizar: $("#m-normalizar").checked,
+    fps: $("#m-fps").value, conform: $("#m-conform").checked, camera_lenta: $("#m-camera_lenta").checked };
   const ini = $("#m-inicio_musica").value; if (ini !== "") o.inicio_musica = ini;
   return o;
 }
@@ -585,7 +700,10 @@ function desatualizado() {
   return p.musica !== o.musica || Math.abs((ped.duracao ?? p.duracao) - +o.duracao) > 0.01
     || Math.abs(p.plano_min - +o.plano_min) > 0.01 || Math.abs(p.plano_max - +o.plano_max) > 0.01
     || p.ordem_takes !== o.ordem || ((p.opcoes?.rampa ?? 1) > 1) !== o.speed_ramp
-    || (p.opcoes?.normalizar ?? true) !== o.normalizar || iniPed !== iniAgora;
+    || (p.opcoes?.normalizar ?? true) !== o.normalizar || iniPed !== iniAgora
+    // planos de antes da Fase D não guardavam estas opções: só compara o que o plano guardou
+    || (p.opcoes?.fps !== undefined && (p.opcoes.fps !== o.fps || p.opcoes.conform !== o.conform
+        || p.opcoes.camera_lenta !== o.camera_lenta));
 }
 function marcarDesatualizado() { if (E.sb?.plano) renderStoryboard(); }
 
@@ -634,6 +752,7 @@ function renderStoryboard() {
   const trav = p.planos.filter(x => x.travado).length;
   const velho = desatualizado();
   $("#sb-resumo").innerHTML = `${esc(p.musica.split("\\").pop())} · ${fmtS(p.duracao)} · ${p.planos.length} planos · versão ${p.versao_montagem}`
+    + (p.trecho?.descricao ? ` · <span title="onde o trecho da música começa e termina">${esc(p.trecho.descricao)}</span>` : "")
     + (trav ? ` · ${trav} travado${trav > 1 ? "s" : ""}` : "") + (p.editado ? " · editado à mão" : "")
     + (p.final ? ` · <span class="ok">gerado</span>` : "")
     + (velho ? ` · <span class="alerta" title="as opções acima mudaram depois de montar">opções mudaram — monte de novo para aplicar</span>` : "");
@@ -650,7 +769,9 @@ function renderStoryboard() {
     if (vert && pl.orientacao === "horizontal") { tam = "auto 100%"; pos = `${v.x == null ? 50 : Math.min(100, Math.max(0, (v.x - frac / 2) / (1 - frac) * 100))}% 50%`; }
     el.innerHTML = `
       <div class="sb-img" style="background-image:url('${v.img ? arq(v.img) : ""}');background-size:${tam};background-position:${pos}">
-        <span class="tag">${String(pl.n).padStart(2, "0")}${k === 0 ? " · gancho" : ""}</span>
+        <span class="tag">${String(pl.n).padStart(2, "0")}</span>
+        ${(pl.papel || (k === 0 ? "gancho" : "")) ? `<span class="papel ${pl.papel || "gancho"}" title="${(pl.papel || "gancho") === "drop" ? "entra no salto de energia da música" : "abre o vídeo: a cena de mais impacto"}">${pl.papel || "gancho"}</span>` : ""}
+        ${(pl.fator ?? 1) < 0.999 ? `<span class="lenta" title="câmera lenta">${(+pl.fator).toFixed(2).replace(".", ",")}x</span>` : ""}
         ${v.estrela ? '<span class="sb-estrela" title="★ obrigatória">★</span>' : ""}
         ${pl.travado ? '<span class="sb-cad" title="travado">🔒</span>' : ""}
       </div>
@@ -762,21 +883,119 @@ $("#bt-takes").onclick = () => {
 $("#bt-abrir-takes").onclick = () => abrir("_saida/takes");
 
 // ------------------------------------------------------------------ vídeos prontos
+E.marcados = [];  // nomes dos vídeos marcados para comparar (no máximo 2)
+const fpsTexto = fps => { const [a, b] = String(fps).split("/").map(Number); return (a / (b || 1)).toFixed(3).replace(/\.?0+$/, "").replace(".", ","); };
 function blocoFinal(f, grande = false) {
-  const vert = f.nome.includes("_reels");
-  return `<div class="final" ${grande ? `style="max-width:${vert ? 420 : 960}px"` : ""}>
+  const vert = f.formato ? f.formato === "reels" : f.nome.includes("_reels");
+  const meta = f.formato ? [f.formato, esc(f.musica), `versão ${f.versao}`, f.duracao ? fmtS(f.duracao) : "",
+    f.planos ? `${f.planos} planos` : "", f.fps && f.fps !== "30000/1001" ? `${fpsTexto(f.fps)} fps` : ""].filter(Boolean).join(" · ") : "";
+  const marcado = E.marcados.includes(f.nome);
+  return `<div class="final${marcado ? " marcado" : ""}${f.postado ? " postado" : ""}" data-nome="${esc(f.nome)}" ${grande ? `style="max-width:${vert ? 420 : 960}px"` : ""}>
     <video src="${arq(f.rel, f.mtime)}" ${f.capa ? `poster="${arq(f.capa, f.mtime)}"` : ""} controls preload="metadata"></video>
-    <div class="info"><span><b>${esc(f.nome)}</b><br><span class="mudo">${f.mb} MB</span></span>
-      <button class="sec mini" data-abrir="${esc(f.rel)}">mostrar na pasta</button></div></div>`;
+    <div class="info"><span><b>${esc(f.nome)}</b><br><span class="mudo">${f.mb} MB${f.renderizado_em ? " · " + new Date(f.renderizado_em).toLocaleString() : ""}</span></span></div>
+    ${meta || f.postado ? `<div class="meta">${meta}${f.postado ? ` · <span class="postado">★ postado em ${new Date(f.postado).toLocaleDateString()}</span>` : ""}
+      ${f.trecho ? `<br>${esc(f.trecho)}` : ""}</div>` : ""}
+    <div class="acoes">
+      ${grande ? "" : `<label><input type="checkbox" data-marcar ${marcado ? "checked" : ""}> comparar</label>`}
+      ${f.formato ? `<button class="sec mini${f.postado ? " ativo" : ""}" data-postado title="${f.postado ? "desmarcar" : "marcar como postado: os próximos vídeos deste voo preferem outras cenas"}">★ postado</button>` : ""}
+      <button class="sec mini" data-abrir="${esc(f.rel)}">mostrar na pasta</button>
+      ${grande ? "" : `<button class="perigo mini" data-apagar title="apaga o vídeo, a capa e os planos desta versão">apagar</button>`}
+    </div></div>`;
 }
-function ligarBotoesFinais(el) { $$("[data-abrir]", el).forEach(b => b.onclick = () => abrir(b.dataset.abrir)); }
+function ligarBotoesFinais(el) {
+  $$("[data-abrir]", el).forEach(b => b.onclick = () => abrir(b.dataset.abrir));
+  $$(".final", el).forEach(card => {
+    const nome = card.dataset.nome, f = (E.voo?.finais || []).find(x => x.nome === nome);
+    if (!f) return;
+    const pb = $("[data-postado]", card); if (pb) pb.onclick = () => marcarPostado(f);
+    const ap = $("[data-apagar]", card); if (ap) ap.onclick = () => apagarFinal(f);
+    const mc = $("[data-marcar]", card); if (mc) mc.onchange = () => marcarComparar(nome, mc.checked);
+  });
+}
 function renderFinais() {
   const box = $("#lista-finais");
   const fs = E.voo?.finais || [];
+  E.marcados = E.marcados.filter(n => fs.some(f => f.nome === n));
+  $("#f-sel").textContent = E.marcados.length ? `${E.marcados.length} de 2 marcados para comparar` : "";
+  $("#bt-comparar").disabled = $("#bt-cego").disabled = E.marcados.length !== 2;
   if (!fs.length) { vazio(box, "Nenhum vídeo gerado ainda. Vá em <b>Gerar vídeo</b>."); return; }
   box.innerHTML = fs.map(f => blocoFinal(f)).join("");
   ligarBotoesFinais(box);
 }
+function marcarComparar(nome, sim) {
+  E.marcados = E.marcados.filter(n => n !== nome);
+  if (sim) E.marcados.push(nome);
+  if (E.marcados.length > 2) E.marcados.shift();  // marca o 3º: sai o mais antigo
+  renderFinais();
+}
+async function marcarPostado(f) {
+  try {
+    const r = await api("/api/final/postado", { pasta: E.pasta, nome: f.nome, postado: !f.postado });
+    E.voo.finais = r.finais; renderFinais();
+    aviso(f.postado ? "Desmarcado." : "Marcado como postado: os próximos vídeos deste voo vão preferir outras cenas.", "info", 3500);
+  } catch (e) { aviso(e.message); }
+}
+async function apagarFinal(f) {
+  if (!confirm(`Apagar "${f.nome}"?\nSaem o vídeo, a capa e a pasta dessa versão (planos limpos, storyboard, montagem.json). Não dá para desfazer.`)) return;
+  try {
+    const r = await api("/api/final/apagar", { pasta: E.pasta, nome: f.nome });
+    E.voo.finais = r.finais; renderFinais();
+    aviso(`Apagado (${r.liberado_mb} MB liberados).`, "info", 3500);
+  } catch (e) { aviso(e.message); }
+}
+// comparar lado a lado (ou às cegas): os dois tocam juntos; o som vem de um lado só
+function comparar(cego) {
+  const fs = E.marcados.map(n => E.voo.finais.find(f => f.nome === n)).filter(Boolean);
+  if (fs.length !== 2) { aviso("Marque dois vídeos para comparar."); return; }
+  if (cego && Math.random() < 0.5) fs.reverse();
+  const box = $("#comparacao");
+  box.classList.remove("oculto");
+  box.innerHTML = `<div class="comp-topo"><b>${cego ? "Teste cego" : "Lado a lado"}</b>
+      <span class="mudo">${cego ? "qual dos dois você postaria? (a ordem foi sorteada)" : ""}</span><span class="espaco"></span>
+      <button class="sec mini" id="comp-play">▶ tocar os dois</button>
+      <label class="inline">som de <select id="comp-som"><option value="0">A</option><option value="1">B</option></select></label>
+      <button class="sec mini" id="comp-fechar">✕</button></div>
+    <div class="comp-lados">${fs.map((f, i) => `<div class="comp-lado" data-i="${i}">
+      <span class="rot">${"AB"[i]}</span>
+      <video src="${arq(f.rel, f.mtime)}" preload="auto" playsinline ${i ? "muted" : ""}></video>
+      <span class="nome">${cego ? "?" : esc(f.nome)}</span>
+      ${cego ? `<button class="pri mini" data-prefiro="${i}">Prefiro ${"AB"[i]}</button>` : ""}</div>`).join("")}</div>`;
+  const vs = $$("video", box);
+  $("#comp-fechar").onclick = () => { vs.forEach(v => v.pause()); box.classList.add("oculto"); box.innerHTML = ""; };
+  $("#comp-som").onchange = e => vs.forEach((v, i) => v.muted = i !== +e.target.value);
+  $("#comp-play").onclick = () => {
+    if (!vs[0].paused) { vs.forEach(v => v.pause()); $("#comp-play").textContent = "▶ tocar os dois"; return; }
+    vs.forEach(v => { v.currentTime = 0; v.play().catch(() => {}); });
+    $("#comp-play").textContent = "■ parar";
+  };
+  vs[0].ontimeupdate = () => { if (!vs[1].paused && Math.abs(vs[1].currentTime - vs[0].currentTime) > 0.2 && vs[1].currentTime < vs[1].duration) vs[1].currentTime = vs[0].currentTime; };
+  vs[0].onended = () => { $("#comp-play").textContent = "▶ tocar os dois"; };
+  $$("[data-prefiro]", box).forEach(b => b.onclick = async () => {
+    const i = +b.dataset.prefiro;
+    try { await api("/api/ab", { pasta: E.pasta, preferido: fs[i].nome, outro: fs[1 - i].nome }); }
+    catch (e) { aviso(e.message); return; }
+    $$(".comp-lado", box).forEach((el, k) => { $(".nome", el).textContent = fs[k].nome; el.classList.toggle("vencedor", k === i); });
+    $$("[data-prefiro]", box).forEach(x => x.remove());
+    aviso(`Você preferiu ${"AB"[i]}: ${fs[i].nome} (anotado no gabarito).`, "info", 6000);
+  });
+  box.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+$("#bt-comparar").onclick = () => comparar(false);
+$("#bt-cego").onclick = () => comparar(true);
+$("#bt-espaco").onclick = async () => {
+  if (!exigeVoo()) return;
+  try {
+    const r = await api(`/api/espaco?pasta=${enc(E.pasta)}`), it = r.itens;
+    const lib = it.cache_planos.liberavel_mb + it.proxy.liberavel_mb + it.previas.liberavel_mb;
+    if (!confirm(`Liberar ~${lib.toFixed(0)} MB?\n\n`
+      + `• planos renderizados em cache: ${it.cache_planos.mb} MB (${it.cache_planos.liberavel_mb} MB liberáveis; o resto também está em clipes/ das versões)\n`
+      + `• players da triagem (540p): ${it.proxy.mb} MB\n• prévias rápidas: ${it.previas.mb} MB\n\n`
+      + `Tudo isso é refeito sozinho quando precisar (o próximo render e o player demoram mais uma vez). Vídeos prontos não são tocados.`)) return;
+    const s = await api("/api/espaco/liberar", { pasta: E.pasta });
+    aviso(`${s.liberado_mb} MB liberados · ${s.espaco_livre_gb} GB livres no disco.`, "info", 5000);
+    carregarVoo();
+  } catch (e) { aviso(e.message); }
+};
 $("#bt-abrir-final").onclick = () => abrir("_saida/final");
 async function abrir(rel) {
   if (!exigeVoo()) return;

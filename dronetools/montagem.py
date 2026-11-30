@@ -42,7 +42,32 @@ from .projeto import carregar_triagem
 
 FPS_NUM, FPS_DEN = 30000, 1001
 FPS = FPS_NUM / FPS_DEN
+# quadros por segundo da saída: 30 (29,97, padrão), 25 ou 24 (23,976, o "cinema" do seu conform 30 → 24)
+FPS_SAIDA = {"30": (30000, 1001), "25": (25, 1), "24": (24000, 1001)}
 FONTES = Path("C:/Windows/Fonts")
+
+
+def fps_de(doc: dict | None) -> tuple[int, int]:
+    """(numerador, denominador) do fps de saída gravado no plano (planos antigos: 29,97)."""
+    txt = str((doc or {}).get("fps") or f"{FPS_NUM}/{FPS_DEN}")
+    try:
+        a, b = (int(x) for x in txt.split("/")) if "/" in txt else (int(float(txt)), 1)
+        if a > 0 and b > 0:
+            return a, b
+    except ValueError:
+        pass
+    return FPS_NUM, FPS_DEN
+
+
+def fator_velocidade(fps_fonte: float | None, fps_saida: float, conform: bool, camera_lenta: bool) -> float:
+    """Material do original por segundo na tela (1 = velocidade normal). Take de 50 fps ou mais em câmera
+    lenta: cada quadro gravado vira um quadro na tela (60 → 30 = 0,5x; 60 → 24 = 0,4x). Com `conform`, o
+    mesmo vale para qualquer take mais rápido que a saída (30 → 24 = 0,8x, como nas suas anotações)."""
+    if not fps_fonte or fps_fonte <= 0:
+        return 1.0
+    if (camera_lenta and fps_fonte >= 47) or (conform and fps_fonte > fps_saida * 1.05):
+        return round(min(1.0, fps_saida / fps_fonte), 4)
+    return 1.0
 
 
 @dataclass(frozen=True)
@@ -83,6 +108,8 @@ class Plano:
     gama: float = 1.0        # ajuste de exposição para igualar o brilho entre as cenas (1 = nada)
     batidas: int = 0         # duração em batidas da música (o storyboard edita isso)
     travado: bool = False    # "regerar" não mexe neste plano
+    fator: float = 1.0       # material do original por segundo na tela (<1 = câmera lenta / conform)
+    papel: str = ""          # "gancho" (abre o vídeo) ou "drop" (entra no salto de energia da música)
 
 
 def plano_de(d: dict) -> Plano:
@@ -106,45 +133,85 @@ def _fator_rampa(pico: float) -> float:
     return 1.0 if pico <= 1.0 else (pico - 1) / math.log(pico)
 
 
-BONUS_ESTRELA = 3.0  # cena com ★ entra sempre e, entre as obrigatórias, a de maior nota abre o vídeo
+def _fator(c: dict) -> float:
+    """Material por segundo na tela desta cena (câmera lenta / conform), marcado em `aplicar_fatores`."""
+    return float(c.get("_fator", 1.0))
+
+
+def _tela(c: dict) -> float:
+    """Quantos segundos de tela o material bom da cena rende (câmera lenta rende mais)."""
+    return float(c["duracao"]) / _fator(c)
+
+
+def aplicar_fatores(triagem: dict, fps_saida: float, conform: bool, camera_lenta: bool) -> None:
+    """Marca em cada cena (`_fator`, não gravado) quanto material ela gasta por segundo na tela."""
+    fps = {a.get("arquivo"): a.get("fps") for a in triagem.get("arquivos", [])}
+    for c in triagem["cenas"]:
+        c["_fator"] = fator_velocidade(fps.get(c["arquivo"]), fps_saida, conform, camera_lenta)
+
+
+BONUS_ESTRELA = 3.0  # cena com ★ entra sempre e, entre as obrigatórias, a de maior impacto abre o vídeo
+DIVERSIDADE = 0.25   # pontos a menos por manobra igual já escolhida (a partir da 2ª)
 
 
 def ranking(cenas: list[dict], dur_min: float, dir_triagem: Path, rng: np.random.Generator | None = None,
             variacao: float = 0.0, usos_anteriores: dict[str, int] | None = None,
-            agito: float | None = None, similaridade_max: float = 0.92) -> list[dict]:
+            agito: float | None = None, similaridade_max: float = 0.92,
+            penalidade: dict[str, float] | None = None) -> list[dict]:
     """Cenas em ordem de preferência: as com ★ primeiro, depois nota alta, evitando repetir arquivo e
     cenas parecidas. Numa versão alternativa (`variacao` > 0) a nota ganha ruído e perde pontos quem já
-    foi usado. Com `agito` (0-1, da música), ganha até +0,5 quem tem o movimento no tom da música."""
-    cand = [c for c in cenas if c["duracao"] >= dur_min + 0.1 and not c.get("nunca")]
+    foi usado. Com `agito` (0-1, da música), ganha até +0,5 quem tem o movimento no tom da música.
+    `penalidade` = pontos a tirar por cena (as já usadas em vídeos postados, por exemplo)."""
+    cand = [c for c in cenas if _tela(c) >= dur_min + 0.1 and not c.get("nunca")]
     if not cand:
         raise midia.ErroMidia(f"nenhuma cena selecionada tem {dur_min + 0.1:.1f}s ou mais")
     usos = usos_anteriores or {}
+    pen = penalidade or {}
     ruido = {c["id"]: (rng.normal(0, 0.8 * variacao) if rng is not None and variacao > 0 else 0.0) for c in cand}
     afinidade = {c["id"]: 0.0 for c in cand}
     if agito is not None:
         for c, r in zip(cand, _rank01([_intensidade(c) for c in cand])):
             afinidade[c["id"]] = 0.5 - abs(r - agito)
-    nota = {c["id"]: c["nota"] - 2.5 * usos.get(c["id"], 0) + ruido[c["id"]] + afinidade[c["id"]]
-            + (BONUS_ESTRELA if c.get("estrela") else 0.0) for c in cand}
+    nota = {c["id"]: c["nota"] - 2.5 * usos.get(c["id"], 0) - pen.get(c["id"], 0.0) + ruido[c["id"]]
+            + afinidade[c["id"]] + (BONUS_ESTRELA if c.get("estrela") else 0.0) for c in cand}
     cand.sort(key=lambda c: -nota[c["id"]])
     hists = {c["id"]: _hist(dir_triagem / c["miniatura"]) if c.get("miniatura") else None for c in cand}
+    memo: dict[tuple[str, str], bool] = {}
+
+    def par(a: dict, b: dict) -> bool:
+        k = (a["id"], b["id"])
+        if k not in memo:
+            ha, hb = hists[a["id"]], hists[b["id"]]
+            memo[k] = ha is not None and hb is not None \
+                and cv2.compareHist(ha, hb, cv2.HISTCMP_CORREL) > similaridade_max
+        return memo[k]
 
     def parecida(c, escolhidas):
-        h = hists[c["id"]]
-        return h is not None and any(
-            hists[e["id"]] is not None and cv2.compareHist(h, hists[e["id"]], cv2.HISTCMP_CORREL) > similaridade_max
-            for e in escolhidas)
+        return any(par(c, e) for e in escolhidas)
 
     ordem: list[dict] = [c for c in cand if c.get("estrela")]  # obrigatórias passam por cima das regras
-    for c in cand:  # 1ª passada: arquivos diferentes e visual diferente
-        if c not in ordem and all(e["arquivo"] != c["arquivo"] for e in ordem) and not parecida(c, ordem):
+    usadas = {id(c) for c in ordem}
+
+    def passada(regra) -> None:
+        """Escolhe, entre as que passam na regra, a de maior nota descontada a repetição de manobra
+        (variedade: a 3ª órbita precisa de nota bem maior que uma subida para entrar antes dela)."""
+        while True:
+            ok = [c for c in cand if id(c) not in usadas and regra(c)]
+            if not ok:
+                return
+            conta: dict[str, int] = {}
+            for e in ordem:
+                conta[manobra_base(e)] = conta.get(manobra_base(e), 0) + 1
+            c = max(ok, key=lambda c: nota[c["id"]] - DIVERSIDADE * max(0, conta.get(manobra_base(c), 0) - 1)
+                    * bool(manobra_base(c)))
             ordem.append(c)
-    for c in cand:  # 2ª: aceita parecidas de arquivos diferentes
-        if c not in ordem and all(e["arquivo"] != c["arquivo"] for e in ordem):
-            ordem.append(c)
-    for c in cand:  # 3ª: mesmo arquivo, mas visual diferente
-        if c not in ordem and not parecida(c, ordem):
-            ordem.append(c)
+            usadas.add(id(c))
+
+    # 1ª passada: arquivos diferentes e visual diferente; 2ª: aceita parecidas de arquivos diferentes;
+    # 3ª: mesmo arquivo, mas visual diferente
+    passada(lambda c: all(e["arquivo"] != c["arquivo"] for e in ordem) and not parecida(c, ordem))
+    passada(lambda c: all(e["arquivo"] != c["arquivo"] for e in ordem))
+    passada(lambda c: not parecida(c, ordem))
     for c in ordem:
         c["_nota_ef"] = nota[c["id"]]
     return ordem
@@ -183,7 +250,7 @@ def cena_do_plano(cenas: list[dict], pl: dict) -> dict | None:
 def _completar(rank: list[dict], k: int) -> list[dict]:
     """As k primeiras do ranking; faltando, reaproveita as mais longas em outro trecho."""
     escolhidas = rank[:k]
-    longas = sorted(rank, key=lambda c: -c["duracao"])
+    longas = sorted(rank, key=lambda c: -_tela(c))
     i = 0
     while len(escolhidas) < k:
         escolhidas.append(longas[i % len(longas)])
@@ -195,12 +262,89 @@ def _cronologica(c: dict) -> tuple:
     return midia.chave_natural(c["arquivo"]), c["inicio"]
 
 
+# --------------------------------------------------------------------------- gancho, manobra e continuidade
+
+def manobra_base(c: dict) -> str:
+    """Tipo de plano sem o " rápido" (avanço, órbita, revelação…); "" em triagens antigas."""
+    return (c.get("manobra") or c.get("metricas", {}).get("manobra") or "").replace(" rápido", "").strip()
+
+
+# abrir com revelação ou avanço prende mais que com pairando; o vídeo não deve abrir parado
+BONUS_ABERTURA = {"revelação": 0.15, "avanço": 0.10, "órbita": 0.06, "subida": 0.06, "recuo": 0.04,
+                  "lateral": 0.03, "top-down": 0.03, "pairando": -0.15}
+
+
+def impacto(c: dict) -> float:
+    """Força da cena para abrir o vídeo (gancho) ou entrar no drop: nota + movimento + ponto de interesse
+    + contraste, com bônus para manobras que "abrem" bem. A ★ continua mandando."""
+    comp = c.get("metricas", {}).get("componentes") or {}
+    nota = float(c.get("_nota_ef", c.get("nota", 0.0))) / 10
+    return (0.45 * nota + 0.20 * _intensidade(c) + 0.15 * float(comp.get("interesse", 0.5))
+            + 0.10 * float(comp.get("contraste", 0.5)) + BONUS_ABERTURA.get(manobra_base(c), 0.0)
+            + (1.0 if c.get("estrela") else 0.0))
+
+
+def _gancho(escolhidas: list[dict], sorteio: int = 0) -> int:
+    """Índice da cena que abre o vídeo: a de maior impacto (numa versão alternativa, uma das 3 maiores)."""
+    por_impacto = sorted(range(len(escolhidas)), key=lambda j: -impacto(escolhidas[j]))
+    return por_impacto[min(sorteio, len(por_impacto) - 1)]
+
+
 def _ordenar(escolhidas: list[dict], sorteio_gancho: int = 0) -> list[dict]:
-    """Gancho (melhor nota; numa versão alternativa, uma das 3 melhores) primeiro, resto em ordem do voo."""
-    por_nota = sorted(range(len(escolhidas)), key=lambda j: -escolhidas[j]["_nota_ef"])
-    j_gancho = por_nota[min(sorteio_gancho, len(por_nota) - 1)]
+    """Gancho (maior impacto; numa versão alternativa, um dos 3 maiores) primeiro, resto em ordem do voo."""
+    j_gancho = _gancho(escolhidas, sorteio_gancho)
     resto = sorted((c for j, c in enumerate(escolhidas) if j != j_gancho), key=_cronologica)
     return [escolhidas[j_gancho]] + resto
+
+
+def _escala(c: dict) -> str:
+    """Plano aberto (alto) ou fechado (baixo), pela altura da telemetria; "" quando não se sabe."""
+    h = c.get("metricas", {}).get("altura_m")
+    if h is None:
+        return ""
+    return "aberto" if h >= 60 else "fechado" if h < 20 else ""
+
+
+# pesos da continuidade (comparáveis ao custo do casamento com a música, que vai de 0 a ~1)
+CUSTO_INVERSAO = 0.25        # a imagem corria para um lado e passa a correr para o outro
+CUSTO_INVERSAO_ZOOM = 0.10   # avanço seguido de recuo (ou o contrário)
+CUSTO_MESMA_MANOBRA = 0.06   # duas órbitas seguidas…
+CUSTO_TRES_IGUAIS = 0.40     # …três seguidas
+CUSTO_MESMO_ARQUIVO = 0.15   # dois pedaços do mesmo take colados parecem um pulo
+CUSTO_MESMA_ESCALA = 0.03    # aberto-aberto / fechado-fechado (alternar é melhor)
+
+
+def custo_vizinhos(a: dict, b: dict) -> float:
+    """Custo de pôr a cena `b` logo depois da `a`: inversão brusca do sentido do movimento, mesma manobra,
+    mesmo take, mesma escala de plano."""
+    ma, mb = a.get("metricas", {}), b.get("metricas", {})
+    custo = 0.0
+    fa, fb = ma.get("fluxo_x"), mb.get("fluxo_x")
+    if fa is not None and fb is not None and fa * fb < 0 and min(abs(fa), abs(fb)) >= 2.0:
+        custo += CUSTO_INVERSAO
+    za, zb = ma.get("zoom"), mb.get("zoom")
+    if za is not None and zb is not None and za * zb < 0 and min(abs(za), abs(zb)) >= 1.0:
+        custo += CUSTO_INVERSAO_ZOOM
+    if manobra_base(a) and manobra_base(a) == manobra_base(b):
+        custo += CUSTO_MESMA_MANOBRA
+    if a["arquivo"] == b["arquivo"]:
+        custo += CUSTO_MESMO_ARQUIVO
+    if _escala(a) and _escala(a) == _escala(b):
+        custo += CUSTO_MESMA_ESCALA
+    return custo
+
+
+def custo_sequencia(seq: list[dict], adjacente: list[bool] | None = None) -> float:
+    """Custo de continuidade de uma sequência de cenas (`adjacente[k]`: a k e a k+1 são vizinhas no vídeo)."""
+    total = 0.0
+    for k in range(len(seq) - 1):
+        if adjacente is None or adjacente[k]:
+            total += custo_vizinhos(seq[k], seq[k + 1])
+    for k in range(len(seq) - 2):
+        if (adjacente is None or (adjacente[k] and adjacente[k + 1])) and manobra_base(seq[k]) \
+                and manobra_base(seq[k]) == manobra_base(seq[k + 1]) == manobra_base(seq[k + 2]):
+            total += CUSTO_TRES_IGUAIS
+    return total
 
 
 def _intensidade(c: dict) -> float:
@@ -214,10 +358,11 @@ def _intensidade(c: dict) -> float:
 
 
 def _lenta(c: dict, lento: float) -> bool:
-    """Cena candidata ao speed ramp: a imagem anda pouco e, se há telemetria, o drone também."""
+    """Cena candidata ao speed ramp pelo movimento real: a imagem anda pouco, a energia do movimento
+    (imagem + telemetria) é baixa e, se há telemetria, o drone também está devagar."""
     m = c["metricas"]
     return m.get("velocidade_pct_s", 0.0) < lento and m.get("velocidade_m_s", 0.0) < 4.0 \
-        and m.get("giro_graus_s", 0.0) < 8.0
+        and m.get("giro_graus_s", 0.0) < 8.0 and (m.get("energia") is None or m["energia"] < 0.35)
 
 
 def _rank01(x) -> np.ndarray:
@@ -227,14 +372,25 @@ def _rank01(x) -> np.ndarray:
     return (rankdata(x) - 1) / max(len(x) - 1, 1) if len(x) else x
 
 
-def agito_musica(m: ritmo.Musica) -> float:
-    """0 = música calma, 1 = agitada, pelo andamento (dobrado/cortado ao meio para caber em 70-140 BPM)."""
+def agito_musica(m: ritmo.Musica, a: float | None = None, b: float | None = None) -> float:
+    """0 = música calma, 1 = agitada. Pelo andamento (dobrado/cortado ao meio para caber em 70-140 BPM) e,
+    com o trecho [a, b] e a análise v2, também pela densidade de ataques e pela energia do trecho — uma
+    balada a 120 BPM não é tão agitada quanto um rock a 120 BPM."""
     bpm = m.bpm
     while bpm < 70:
         bpm *= 2
     while bpm > 140:
         bpm /= 2
-    return float(np.clip((bpm - 70) / 70, 0, 1))
+    pelo_bpm = float(np.clip((bpm - 70) / 70, 0, 1))
+    if a is None or b is None:
+        return pelo_bpm
+    dens = ritmo.densidade_ataques(m, a, b)
+    if dens is None:
+        return pelo_bpm
+    pela_densidade = float(np.clip((dens - 1.5) / 3.0, 0, 1))
+    ref = float(np.percentile(m.energia, 90)) if len(m.energia) else 1.0
+    pela_energia = float(np.clip((_energia_trecho(m, a, b) / max(ref, 1e-6) - 0.5) / 0.5, 0, 1))
+    return round(0.45 * pelo_bpm + 0.35 * pela_densidade + 0.20 * pela_energia, 3)
 
 
 def _energia_trecho(m: ritmo.Musica, a: float, b: float) -> float:
@@ -242,24 +398,59 @@ def _energia_trecho(m: ritmo.Musica, a: float, b: float) -> float:
     return float(m.energia[sel].mean()) if sel.any() else 0.0
 
 
+BONUS_DROP = 0.35   # quanto a cena de mais impacto "puxa" o plano que entra no drop
+
+
+def _refinar(custo: np.ndarray, atual: list[int], itens: list[dict], primeiro: dict | None,
+             adjacente: list[bool]) -> list[int]:
+    """Melhora a atribuição trocando pares de planos enquanto o custo total (casamento com a música +
+    continuidade entre vizinhos) cair. `atual[k]` = item no slot k; `adjacente[k]` = slot k e k+1 são
+    vizinhos no vídeo (com `primeiro`, o slot 0 também é vizinho dele)."""
+    n = len(atual)
+    adj = ([True] if primeiro is not None else []) + list(adjacente[:max(0, n - 1)])
+
+    def total(perm: list[int]) -> float:
+        seq = ([primeiro] if primeiro is not None else []) + [itens[j] for j in perm]
+        return float(sum(custo[k, j] for k, j in enumerate(perm))) + custo_sequencia(seq, adj)
+
+    melhor = total(atual)
+    for _ in range(25):
+        mudou = False
+        for i in range(n):
+            for j in range(i + 1, n):
+                atual[i], atual[j] = atual[j], atual[i]
+                t = total(atual)
+                if t < melhor - 1e-9:
+                    melhor, mudou = t, True
+                else:
+                    atual[i], atual[j] = atual[j], atual[i]
+        if not mudou:
+            break
+    return atual
+
+
 def _atribuir(escolhidas: list[dict], slots: list[tuple[float, float]], m: ritmo.Musica, gancho: bool,
               sorteio_gancho: int = 0, rng: np.random.Generator | None = None,
-              variacao: float = 0.0) -> list[dict]:
-    """Distribui as cenas pelos trechos da música (`slots`, mesma quantidade): com `gancho`, a melhor nota
-    vai para o primeiro; as demais casam intensidade com a música — trechos mais fortes ganham as cenas
-    com mais movimento, os calmos as tomadas lentas; entre cenas de intensidade parecida, mantém a
-    ordem do voo; evita pôr cena curta num plano longo."""
+              variacao: float = 0.0, adjacente: list[bool] | None = None,
+              drop: float | None = None) -> list[dict]:
+    """Distribui as cenas pelos trechos da música (`slots`, mesma quantidade): com `gancho`, a de maior
+    impacto vai para o primeiro; as demais casam intensidade com a música — trechos mais fortes ganham as
+    cenas com mais movimento, os calmos as tomadas lentas; entre cenas de intensidade parecida, mantém a
+    ordem do voo; evita pôr cena curta num plano longo. O plano que entra no `drop` puxa uma cena de
+    impacto. Depois, troca pares para evitar inverter o sentido do movimento entre vizinhos, repetir
+    três manobras iguais seguidas ou colar dois pedaços do mesmo take."""
     from scipy.optimize import linear_sum_assignment
 
     primeiro: list[dict] = []
     resto = list(escolhidas)
     slots_r = list(slots)
+    adj = list(adjacente) if adjacente is not None else [True] * max(0, len(slots) - 1)
     if gancho and escolhidas:
-        por_nota = sorted(range(len(escolhidas)), key=lambda j: -escolhidas[j]["_nota_ef"])
-        j_gancho = por_nota[min(sorteio_gancho, len(por_nota) - 1)]
+        j_gancho = _gancho(escolhidas, sorteio_gancho)
         primeiro = [escolhidas[j_gancho]]
         resto = [c for j, c in enumerate(escolhidas) if j != j_gancho]
         slots_r = slots_r[1:]
+        adj = adj[1:]
     resto.sort(key=_cronologica)
     if len(resto) < 2 or len(slots_r) != len(resto):
         return primeiro + resto
@@ -269,25 +460,34 @@ def _atribuir(escolhidas: list[dict], slots: list[tuple[float, float]], m: ritmo
     cron = np.linspace(0, 1, len(resto))   # posição da cena na ordem do voo
     pos = np.linspace(0, 1, len(slots_r))  # posição do plano no vídeo
     dur = np.array([b - a for a, b in slots_r])
-    material = np.array([c["duracao"] - 0.1 for c in resto])
+    material = np.array([_tela(c) - 0.1 for c in resto])
     custo = ((e[:, None] - v[None, :]) ** 2
              + 0.08 * np.abs(pos[:, None] - cron[None, :])
              + 5.0 * (material[None, :] < dur[:, None]))
+    if drop is not None:
+        k_drop = [k for k, (a, _) in enumerate(slots_r) if abs(a - drop) < 0.06]
+        if k_drop:
+            imp = _rank01([impacto(c) for c in resto])
+            custo[k_drop[0], :] -= BONUS_DROP * imp
     if rng is not None and variacao > 0:
         custo = custo + rng.normal(0, 0.04 * variacao, custo.shape)
     linhas, colunas = linear_sum_assignment(custo)
-    return primeiro + [resto[j] for _, j in sorted(zip(linhas, colunas))]
+    atual = [int(j) for _, j in sorted(zip(linhas, colunas))]
+    atual = _refinar(custo, atual, resto, primeiro[0] if primeiro else None, adj)
+    return primeiro + [resto[j] for j in atual]
 
 
 def _casar(escolhidas: list[dict], cortes: list[float], m: ritmo.Musica, sorteio_gancho: int = 0,
            rng: np.random.Generator | None = None, variacao: float = 0.0) -> list[dict]:
     """Gancho primeiro; os demais planos recebem as cenas casando intensidade com a música."""
-    return _atribuir(escolhidas, list(zip(cortes[:-1], cortes[1:])), m, True, sorteio_gancho, rng, variacao)
+    return _atribuir(escolhidas, list(zip(cortes[:-1], cortes[1:])), m, True, sorteio_gancho, rng, variacao,
+                     drop=ritmo.drop_em(m, cortes[0], cortes[-1]))
 
 
 def planejar(cenas: list[dict], m: ritmo.Musica, m_ini: float, m_fim: float, dur_min: float, dur_max: float,
              dir_triagem: Path, rng: np.random.Generator | None = None, variacao: float = 0.0,
-             usos_anteriores: dict[str, int] | None = None, casar: bool = True) -> tuple[list[dict], list[float]]:
+             usos_anteriores: dict[str, int] | None = None, casar: bool = True,
+             penalidade: dict[str, float] | None = None) -> tuple[list[dict], list[float]]:
     """Escolhe as cenas e os cortes juntos: cada plano dura entre dur_min e dur_max, cai na batida
     e não passa do material bom que a sua cena tem. Com `casar`, a música também influencia quais
     cenas entram (música agitada favorece cenas com mais movimento) e em que ordem."""
@@ -295,11 +495,12 @@ def planejar(cenas: list[dict], m: ritmo.Musica, m_ini: float, m_fim: float, dur
     menor = math.ceil(dur_min / m.periodo - 0.05) * m.periodo
     if menor > dur_max + 0.05:
         menor = dur_min
-    agito = agito_musica(m) if casar else None
+    agito = agito_musica(m, m_ini, m_fim) if casar else None
     try:
-        rank = ranking(cenas, menor, dir_triagem, rng, variacao, usos_anteriores, agito=agito)
+        rank = ranking(cenas, menor, dir_triagem, rng, variacao, usos_anteriores, agito=agito, penalidade=penalidade)
     except midia.ErroMidia:
-        rank = ranking(cenas, dur_min, dir_triagem, rng, variacao, usos_anteriores, agito=agito)
+        rank = ranking(cenas, dur_min, dir_triagem, rng, variacao, usos_anteriores, agito=agito,
+                       penalidade=penalidade)
     sorteio_gancho = int(rng.integers(0, 3)) if rng is not None and variacao > 0 else 0
     semente = int(rng.integers(1 << 30)) if rng is not None and variacao > 0 else None
 
@@ -316,7 +517,7 @@ def planejar(cenas: list[dict], m: ritmo.Musica, m_ini: float, m_fim: float, dur
     cortes = grade(None)
     for _ in range(10):  # cenas dependem dos cortes (energia de cada plano) e cortes das cenas (material)
         ordem = ordenar(_completar(rank, len(cortes) - 1), cortes)
-        novos = grade([c["duracao"] - 0.1 for c in ordem])
+        novos = grade([_tela(c) - 0.1 for c in ordem])
         if novos == cortes:
             break
         cortes = novos
@@ -326,31 +527,57 @@ def planejar(cenas: list[dict], m: ritmo.Musica, m_ini: float, m_fim: float, dur
 
 
 def posicionar(ordem: list[dict], duracoes: list[float], rampa: float, lento: float,
-               rng: np.random.Generator | None = None) -> list[tuple[dict, float, float]]:
+               rng: np.random.Generator | None = None, papeis: list[str] | None = None
+               ) -> list[tuple[dict, float, float]]:
     """(cena, início no arquivo, pico da rampa) para cada plano."""
     usados: dict[str, list[float]] = {}
     saida = []
-    for c, d in zip(ordem, duracoes):
+    for k, (c, d) in enumerate(zip(ordem, duracoes)):
         pico = _pico(c, d, rampa, lento)
-        L = d * _fator_rampa(pico)
+        L = d * _fator(c) * _fator_rampa(pico)
         ja = usados.setdefault(c["id"], [])
-        ini = _melhor_inicio(c, L, ja, rng)
+        ini = _melhor_inicio(c, L, ja, rng, papeis[k] if papeis else "")
         ja.append(ini)
         saida.append((c, round(ini, 3), pico))
     return saida
 
 
 def _pico(c: dict, d: float, rampa: float, lento: float) -> float:
-    """Pico da rampa de velocidade deste plano: só em cena lenta com material para a rampa."""
-    if rampa > 1 and _lenta(c, lento) and c["duracao"] >= d * _fator_rampa(rampa) + 0.1:
+    """Pico da rampa de velocidade deste plano: só em cena lenta, em velocidade normal (câmera lenta não
+    acelera) e com material para a rampa."""
+    if rampa > 1 and _fator(c) >= 1.0 and _lenta(c, lento) and c["duracao"] >= d * _fator_rampa(rampa) + 0.1:
         return rampa
     return 1.0
 
 
-def _melhor_inicio(c: dict, L: float, ja: list[float], rng: np.random.Generator | None) -> float:
-    """Início do pedaço de L s dentro da cena: o de maior qualidade média pela curva da triagem
-    (estável, movimento constante, nítido), evitando repetir um pedaço já usado. Numa versão
-    alternativa, sorteia entre os pedaços quase tão bons quanto o melhor."""
+# onde fica o melhor pedaço de cada manobra (além da qualidade pela curva): a revelação termina no fim do
+# movimento do gimbal (o que é revelado aparece no fim), a órbita pega o meio, o avanço a parte constante
+PREFERENCIA_PEDACO = {"revelação": ("fim", 0.06), "subida": ("fim", 0.05), "recuo": ("fim", 0.04),
+                      "inclina": ("fim", 0.03), "órbita": ("meio", 0.04), "giro": ("meio", 0.03),
+                      "lateral": ("meio", 0.02), "avanço": ("meio", 0.02), "descida": ("meio", 0.02)}
+
+
+def _preferencia(c: dict, inicios: np.ndarray, papel: str) -> np.ndarray:
+    """Bônus por posição do pedaço dentro da cena (0 = começo da cena, 1 = colado no fim). O gancho começa
+    no início da manobra: os primeiros segundos do vídeo já mostram o movimento acontecendo."""
+    if len(inicios) < 2:
+        return np.zeros(len(inicios))
+    pos = (inicios - inicios[0]) / max(inicios[-1] - inicios[0], 1e-6)
+    if papel == "gancho":
+        return 0.06 * (1 - pos)
+    onde, peso = PREFERENCIA_PEDACO.get(manobra_base(c), ("", 0.0))
+    if onde == "fim":
+        return peso * pos
+    if onde == "meio":
+        return peso * (1 - np.abs(2 * pos - 1))
+    return np.zeros(len(inicios))
+
+
+def _melhor_inicio(c: dict, L: float, ja: list[float], rng: np.random.Generator | None, papel: str = "") -> float:
+    """Início do pedaço de L s (do original) dentro da cena: o de maior qualidade média pela curva da
+    triagem (estável, movimento constante, nítido), com a preferência da manobra (revelação no fim, órbita
+    no meio; gancho no começo), evitando repetir um pedaço já usado. Numa versão alternativa, sorteia
+    entre os pedaços quase tão bons quanto o melhor."""
     a, b = c["inicio"], max(c["inicio"], c["fim"] - L)
     inicios = np.arange(a, b + 1e-6, 0.1) if b > a else np.array([a])
     curva = np.asarray(c.get("curva") or [], np.float64)
@@ -367,6 +594,7 @@ def _melhor_inicio(c: dict, L: float, ja: list[float], rng: np.random.Generator 
     else:  # triagem antiga, sem curva: prefere o meio da cena
         meio = (a + b) / 2
         nota = 1 - np.abs(inicios - meio) / max(b - a, 1e-6) * 0.2
+    nota = nota + _preferencia(c, inicios, papel)
     if ja:  # pedaço já usado: penaliza a sobreposição
         sobrep = np.array([max(max(0.0, min(x, u) + L - max(x, u)) / L for u in ja) for x in inicios])
         nota = nota - 1.0 * sobrep
@@ -382,7 +610,9 @@ def indice_batida(m: ritmo.Musica, t: float) -> int:
     return int(np.argmin(np.abs(m.batidas - t)))
 
 
-def _velocidade(pico: float) -> str:
+def _velocidade(pico: float, fator: float = 1.0) -> str:
+    if fator < 0.999:
+        return f"câmera lenta {fator:.2g}x"
     return "1x" if pico <= 1 else f"rampa 1x→{pico:g}x→1x"
 
 
@@ -429,13 +659,49 @@ def _cenas_formato(doc_triagem: dict, fmt: Formato) -> list[dict]:
             and (not fmt.so_horizontais or c["orientacao"] == "horizontal")]
 
 
+def montagens_do_voo(pasta: Path) -> dict[Path, dict]:
+    """montagem.json de todos os vídeos já gerados do voo (todos os formatos)."""
+    out: dict[Path, dict] = {}
+    for fmt in FORMATOS.values():
+        out.update(_anteriores(_dir_formato(pasta, fmt)))
+    return out
+
+
+PENALIDADE_POSTADA = 0.8  # por vez que a cena apareceu num vídeo marcado como postado (de leve: ainda pode entrar)
+
+
+def penalidade_postadas(cenas: list[dict], pasta: Path, excluir: Path | None = None) -> dict[str, float]:
+    """Pontos a tirar das cenas já usadas em vídeos postados deste voo (qualquer formato e música): um vídeo
+    novo do mesmo voo puxa outras cenas, sem proibir as boas."""
+    postadas = [j for d, j in montagens_do_voo(pasta).items() if j.get("postado") and d != excluir]
+    return {k: PENALIDADE_POSTADA * n for k, n in usos_anteriores(cenas, postadas).items()}
+
+
+def trecho_para(m: ritmo.Musica, fmt: Formato, duracao: float, inicio: float | None = None) -> ritmo.Trecho:
+    """O trecho da música que a montagem usa para este formato e duração (a interface mostra o mesmo)."""
+    dur_alvo = min(fmt.dur_max, max(fmt.dur_min, duracao))
+    if dur_alvo > m.duracao - 1:
+        dur_alvo = m.duracao - 1
+    return ritmo.trecho(m, dur_alvo, min(fmt.dur_min, dur_alvo), min(fmt.dur_max, m.duracao), inicio=inicio)
+
+
+def _papeis(cortes: list[float], m: ritmo.Musica) -> list[str]:
+    """Papel de cada plano: o 1º é o gancho; o que começa no drop da música é o "drop"."""
+    drop = ritmo.drop_em(m, cortes[0], cortes[-1])
+    return ["gancho" if k == 0 else "drop" if drop is not None and abs(a - drop) < 0.06 else ""
+            for k, a in enumerate(cortes[:-1])]
+
+
 def montar_plano(pasta: Path, formato: str, musica: Path, duracao: float, inicio_musica: float | None = None,
                  rampa: float = 1.0, lento: float = 1.0, plano_min: float | None = None,
                  plano_max: float | None = None, modo: str = "fixo", versao: int | str = 1,
-                 ordem_takes: str = "musica", normalizar: bool = True, rascunho: dict | None = None) -> dict:
+                 ordem_takes: str = "musica", normalizar: bool = True, rascunho: dict | None = None,
+                 fps: str = "30", conform: bool = False, camera_lenta: bool = True) -> dict:
     """Planeja a montagem (sem renderizar nada) e devolve o plano. `versao`: 1 = a montagem padrão
-    (sempre a mesma para as mesmas opções); 2, 3… = alternativas sorteadas que evitam as cenas das
-    outras versões; "nova" = próximo número livre (contando o `rascunho` atual)."""
+    (sempre a mesma para as mesmas opções e os mesmos vídeos postados); 2, 3… = alternativas sorteadas que
+    evitam as cenas das outras versões; "nova" = próximo número livre (contando o `rascunho` atual).
+    `fps`: "30", "25" ou "24" na saída; `conform`: cada quadro do original vira um quadro na tela (30 → 24 =
+    0,8x); `camera_lenta`: takes de 50 fps ou mais entram em câmera lenta."""
     fmt = FORMATOS[formato]
     p_min = plano_min if plano_min is not None else fmt.plano_min
     p_max = plano_max if plano_max is not None else fmt.plano_max
@@ -447,18 +713,20 @@ def montar_plano(pasta: Path, formato: str, musica: Path, duracao: float, inicio
         raise midia.ErroMidia(f"música não encontrada: {musica}")
     if ordem_takes not in ("musica", "voo"):
         raise midia.ErroMidia("ordem dos takes: 'musica' ou 'voo'")
+    if str(fps) not in FPS_SAIDA:
+        raise midia.ErroMidia(f"fps de saída: {', '.join(FPS_SAIDA)}")
+    num, den = FPS_SAIDA[str(fps)]
+    fps_v = num / den
     doc = carregar_triagem(pasta)
+    aplicar_fatores(doc, fps_v, conform, camera_lenta)
     cenas = _cenas_formato(doc, fmt)
     if not cenas:
         raise midia.ErroMidia("nenhuma cena selecionada" + (" horizontal" if fmt.so_horizontais else "")
                               + " no triagem.json")
 
     m = ritmo.analisar(musica)
-    dur_alvo = min(fmt.dur_max, max(fmt.dur_min, duracao))
-    if dur_alvo > m.duracao - 1:
-        dur_alvo = m.duracao - 1
-    m_ini, m_fim = ritmo.escolher_trecho(m, dur_alvo, min(fmt.dur_min, dur_alvo), min(fmt.dur_max, m.duracao),
-                                         inicio=inicio_musica)
+    tr = trecho_para(m, fmt, duracao, inicio_musica)
+    m_ini, m_fim = tr.inicio, tr.fim
 
     if versao == "nova":
         n_versao = proxima_versao(pasta, fmt, musica, rascunho)
@@ -475,32 +743,41 @@ def montar_plano(pasta: Path, formato: str, musica: Path, duracao: float, inicio
         # se a triagem rodou de novo depois)
         anteriores = _anteriores(_dir_formato(pasta, fmt))
         usos = usos_anteriores(doc["cenas"], [j for d, j in anteriores.items() if d != dir_trab])
+    penal = penalidade_postadas(doc["cenas"], pasta, dir_trab)
 
     dir_triagem = pasta / midia.PASTA_SAIDA / "triagem"
     casar = ordem_takes == "musica"
-    ordem, cortes = planejar(cenas, m, m_ini, m_fim, p_min, p_max, dir_triagem, rng, variacao, usos, casar)
+    ordem, cortes = planejar(cenas, m, m_ini, m_fim, p_min, p_max, dir_triagem, rng, variacao, usos, casar, penal)
 
-    pos = [round((c - m_ini) * FPS) for c in cortes]  # arredonda posições, não durações: sem desvio
+    pos = [round((c - m_ini) * fps_v) for c in cortes]  # arredonda posições, não durações: sem desvio
     quadros = [b - a for a, b in zip(pos[:-1], pos[1:])]
-    duracoes = [q / FPS for q in quadros]
-    escolha = posicionar(ordem, duracoes, rampa, lento, rng)
+    duracoes = [q / fps_v for q in quadros]
+    papeis = _papeis(cortes, m)
+    escolha = posicionar(ordem, duracoes, rampa, lento, rng, papeis)
     idx = [indice_batida(m, c) for c in cortes]
     gamas = gamas_normalizacao(doc["cenas"]) if normalizar else {}
     planos = []
     for k, ((c, ini, pico), q, d, mc, ps, ka, kb) in enumerate(
             zip(escolha, quadros, duracoes, cortes, pos, idx[:-1], idx[1:]), 1):
+        f = _fator(c)
         planos.append(Plano(
             n=k, cena=c["id"], arquivo=c["arquivo"], orientacao=c["orientacao"], nota=c["nota"],
-            inicio_fonte=ini, dur_fonte=round(d * _fator_rampa(pico), 3), dur_saida=round(d, 3), quadros=q,
-            inicio_saida=round(ps / FPS, 3), musica_inicio=round(mc, 3), velocidade=_velocidade(pico),
-            rampa=pico, gama=round(gamas.get(c["id"], 1.0), 4), batidas=max(1, kb - ka)))
+            inicio_fonte=ini, dur_fonte=round(d * f * _fator_rampa(pico), 3), dur_saida=round(d, 3), quadros=q,
+            inicio_saida=round(ps / fps_v, 3), musica_inicio=round(mc, 3), velocidade=_velocidade(pico, f),
+            rampa=pico, gama=round(gamas.get(c["id"], 1.0), 4), batidas=max(1, kb - ka), fator=f,
+            papel=papeis[k - 1]))
     return {
         "versao": projeto.SCHEMA_MONTAGEM, "formato": fmt.nome, "pasta": str(pasta), "musica": str(musica),
         "bpm": round(m.bpm, 2), "musica_inicio": round(m_ini, 3), "musica_fim": round(m_fim, 3),
         "duracao": round(m_fim - m_ini, 3), "plano_min": p_min, "plano_max": p_max,
-        "versao_montagem": n_versao, "ordem_takes": ordem_takes, "fps": f"{FPS_NUM}/{FPS_DEN}",
-        "normalizar": normalizar, "opcoes": {"rampa": rampa, "lento": lento, "modo": modo, "normalizar": normalizar},
-        "usos_evitados": len(usos), "agito": round(agito_musica(m), 2) if casar else None,
+        "versao_montagem": n_versao, "ordem_takes": ordem_takes, "fps": f"{num}/{den}",
+        "normalizar": normalizar,
+        "opcoes": {"rampa": rampa, "lento": lento, "modo": modo, "normalizar": normalizar, "fps": str(fps),
+                   "conform": bool(conform), "camera_lenta": bool(camera_lenta)},
+        "usos_evitados": len(usos), "postadas_evitadas": len(penal),
+        "agito": agito_musica(m, m_ini, m_fim) if casar else None,
+        "trecho": {"final": tr.final, "descricao": tr.descrever(), "drop": ritmo.drop_em(m, m_ini, m_fim)},
+        "fade_audio": round(ritmo.fade_audio(m, tr.final, m_fim - m_ini), 3),
         "pedido": {"duracao": duracao, "inicio_musica": inicio_musica},
         "editado": False, "planejado_em": datetime.now().isoformat(timespec="seconds"),
         "planos": [asdict(p) for p in planos],
@@ -510,12 +787,19 @@ def montar_plano(pasta: Path, formato: str, musica: Path, duracao: float, inicio
 def resumo_plano(doc: dict) -> str:
     durs = [p["dur_saida"] for p in doc["planos"]]
     tr = sum(1 for p in doc["planos"] if p.get("travado"))
+    lentas = sum(1 for p in doc["planos"] if float(p.get("fator", 1.0)) < 0.999)
+    num, den = fps_de(doc)
+    trecho = (doc.get("trecho") or {}).get("descricao")
     return (f"  {doc['bpm']:.1f} BPM · trecho {doc['musica_inicio']:.2f}–{doc['musica_fim']:.2f}s "
-            f"({doc['duracao']:.1f}s) · {len(durs)} planos de {min(durs):.2f} a {max(durs):.2f}s "
-            f"(pedido {doc['plano_min']:g}–{doc['plano_max']:g}s) · versão {doc['versao_montagem']}"
+            f"({doc['duracao']:.1f}s{'; ' + trecho if trecho else ''}) · {len(durs)} planos de {min(durs):.2f} a "
+            f"{max(durs):.2f}s (pedido {doc['plano_min']:g}–{doc['plano_max']:g}s) · versão {doc['versao_montagem']}"
             + (f" (evitando {doc['usos_evitados']} cenas já usadas)" if doc.get("usos_evitados") else "")
+            + (f" · {doc['postadas_evitadas']} cenas de vídeos postados pesam menos" if doc.get("postadas_evitadas")
+               else "")
             + (f" · cenas casadas com a música (agito {doc['agito']:.2f})" if doc.get("agito") is not None
                else " · ordem do voo")
+            + (f" · {num / den:.3f} fps" if (num, den) != (FPS_NUM, FPS_DEN) else "")
+            + (f" · {lentas} em câmera lenta" if lentas else "")
             + (f" · {tr} planos travados" if tr else "") + (" · editado à mão" if doc.get("editado") else ""))
 
 
@@ -542,6 +826,10 @@ def contexto(pasta: Path, doc: dict) -> Contexto:
     musica = Path(doc["musica"])
     if not musica.is_file():
         raise midia.ErroMidia(f"música do plano não encontrada: {musica}")
+    num, den = fps_de(doc)
+    op = doc.get("opcoes", {})
+    # planos de antes da Fase D não tinham câmera lenta: continuam sem
+    aplicar_fatores(tri, num / den, bool(op.get("conform", False)), bool(op.get("camera_lenta", False)))
     return Contexto(pasta, fmt, tri, _cenas_formato(tri, fmt), ritmo.analisar(musica))
 
 
@@ -553,7 +841,8 @@ def _cena_atual(ctx: Contexto, p: dict) -> dict | None:
 
 
 def _material(c: dict) -> float:
-    return float(c["fim"]) - float(c["inicio"])
+    """Segundos de tela que a cena rende (material bom do original ÷ fator da câmera lenta)."""
+    return (float(c["fim"]) - float(c["inicio"])) / _fator(c)
 
 
 def _encaixar(ctx: Contexto, doc: dict, p: dict, c: dict | None, refazer_inicio: bool) -> None:
@@ -561,46 +850,60 @@ def _encaixar(ctx: Contexto, doc: dict, p: dict, c: dict | None, refazer_inicio:
     pedaço ainda cabe na cena; senão (ou com `refazer_inicio`) escolhe o melhor pedaço pela curva."""
     d = float(p["dur_saida"])
     if c is None:  # cena sumiu da triagem: mantém o trecho, só não deixa passar do fim do arquivo
-        p["dur_fonte"] = round(d * _fator_rampa(p.get("rampa", 1.0)), 3)
+        p["dur_fonte"] = round(d * float(p.get("fator", 1.0)) * _fator_rampa(p.get("rampa", 1.0)), 3)
         dur_arq = projeto.duracao_arquivo(ctx.triagem, p["arquivo"])
         if dur_arq:
             p["inicio_fonte"] = round(max(0.0, min(p["inicio_fonte"], dur_arq - p["dur_fonte"] - 0.05)), 3)
         return
     op = doc.get("opcoes", {})
+    f = _fator(c)
     pico = float(p.get("rampa", 1.0))
     if refazer_inicio:
         pico = _pico(c, d, float(op.get("rampa", 1.0)), float(op.get("lento", 1.0)))
-    elif pico > 1 and _material(c) < d * _fator_rampa(pico) + 0.1:
-        pico = 1.0  # não cabe mais a rampa
-    L = d * _fator_rampa(pico)
+    elif pico > 1 and (f < 1.0 or c["fim"] - c["inicio"] < d * _fator_rampa(pico) + 0.1):
+        pico = 1.0  # não cabe mais a rampa (ou a cena agora é câmera lenta)
+    L = d * f * _fator_rampa(pico)
     ini = float(p["inicio_fonte"])
     cabe = c["inicio"] - 0.05 <= ini and ini + L <= c["fim"] + 0.1
     if refazer_inicio or not cabe:
         ja = [float(q["inicio_fonte"]) for q in doc["planos"] if q is not p and q["cena"] == c["id"]]
-        ini = _melhor_inicio(c, L, ja, None)
+        ini = _melhor_inicio(c, L, ja, None, p.get("papel", ""))
     dur_arq = projeto.duracao_arquivo(ctx.triagem, c["arquivo"])
     if dur_arq:
         ini = max(0.0, min(ini, dur_arq - L - 0.05))
     p.update(cena=c["id"], arquivo=c["arquivo"], orientacao=c["orientacao"], nota=c["nota"],
-             inicio_fonte=round(ini, 3), dur_fonte=round(L, 3), rampa=pico, velocidade=_velocidade(pico))
+             inicio_fonte=round(ini, 3), dur_fonte=round(L, 3), rampa=pico, velocidade=_velocidade(pico, f),
+             fator=f)
 
 
 def recalcular(ctx: Contexto, doc: dict) -> dict:
     """Refaz a linha do tempo a partir das batidas de cada plano (cortes sempre na batida, posições
-    arredondadas em quadros sem deriva) e encaixa o trecho de cada plano na sua cena."""
+    arredondadas em quadros sem deriva), o tipo de final da música (fade só sem final natural) e o papel
+    de cada plano, e encaixa o trecho de cada plano na sua cena."""
+    num, den = fps_de(doc)
+    fps_v = num / den
     bt = ctx.m.batidas
     k = indice_batida(ctx.m, doc["musica_inicio"])
     t0 = float(bt[k])
+    cortes = [t0]
     for i, p in enumerate(doc["planos"], 1):
         k2 = k + int(p["batidas"])
         if k2 >= len(bt):
             raise midia.ErroMidia("a música acaba antes: tire batidas de algum plano")
-        qa, qb = round((float(bt[k]) - t0) * FPS), round((float(bt[k2]) - t0) * FPS)
-        p.update(n=i, quadros=qb - qa, dur_saida=round((qb - qa) / FPS, 3), inicio_saida=round(qa / FPS, 3),
+        qa, qb = round((float(bt[k]) - t0) * fps_v), round((float(bt[k2]) - t0) * fps_v)
+        p.update(n=i, quadros=qb - qa, dur_saida=round((qb - qa) / fps_v, 3), inicio_saida=round(qa / fps_v, 3),
                  musica_inicio=round(float(bt[k]), 3))
         k = k2
+        cortes.append(float(bt[k]))
     doc["musica_inicio"], doc["musica_fim"] = round(t0, 3), round(float(bt[k]), 3)
     doc["duracao"] = round(doc["musica_fim"] - doc["musica_inicio"], 3)
+    if ctx.m.tem_estrutura or "fade_audio" in doc:  # planos de antes da Fase D ficam como eram
+        tr = ritmo.trecho_de(ctx.m, doc["musica_inicio"], doc["musica_fim"])
+        doc["trecho"] = {"final": tr.final, "descricao": tr.descrever(),
+                         "drop": ritmo.drop_em(ctx.m, doc["musica_inicio"], doc["musica_fim"])}
+        doc["fade_audio"] = round(ritmo.fade_audio(ctx.m, tr.final, doc["duracao"]), 3)
+        for p, papel in zip(doc["planos"], _papeis(cortes, ctx.m)):
+            p["papel"] = papel
     for p in doc["planos"]:
         _encaixar(ctx, doc, p, _cena_atual(ctx, p), refazer_inicio=False)
     return doc
@@ -694,39 +997,47 @@ def regerar(ctx: Contexto, doc: dict, rascunho_atual: dict | None = None) -> dic
     travados = [p for p in doc["planos"] if p.get("travado")]
     if not travados:
         pedido = doc.get("pedido") or {"duracao": doc["duracao"], "inicio_musica": doc["musica_inicio"]}
+        num, den = fps_de(doc)
+        fps = next((k for k, v in FPS_SAIDA.items() if v == (num, den)), "30")
         return montar_plano(ctx.pasta, doc["formato"], musica, pedido["duracao"], pedido.get("inicio_musica"),
                             float(op.get("rampa", 1.0)), float(op.get("lento", 1.0)), doc["plano_min"],
                             doc["plano_max"], op.get("modo", "fixo"), "nova", doc.get("ordem_takes", "musica"),
-                            bool(op.get("normalizar", True)), rascunho_atual or doc)
+                            bool(op.get("normalizar", True)), rascunho_atual or doc, fps,
+                            bool(op.get("conform", False)), bool(op.get("camera_lenta", "fps" in op)))
     novo = json.loads(json.dumps(doc))
     n_versao = proxima_versao(ctx.pasta, ctx.fmt, musica, rascunho_atual or doc)
     slug, dir_trab, _ = _nomes(ctx.pasta, ctx.fmt, musica, n_versao)
     rng = np.random.default_rng([n_versao, zlib.crc32(slug.encode()), 1])
     anteriores = _anteriores(_dir_formato(ctx.pasta, ctx.fmt))
     usos = usos_anteriores(ctx.triagem["cenas"], [j for d, j in anteriores.items() if d != dir_trab])
+    penal = penalidade_postadas(ctx.triagem["cenas"], ctx.pasta, dir_trab)
     ids_travados = {p["cena"] for p in travados}
-    livres = [p for p in novo["planos"] if not p.get("travado")]
+    idx_livres = [k for k, p in enumerate(novo["planos"]) if not p.get("travado")]
+    livres = [novo["planos"][k] for k in idx_livres]
+    adjacente = [b == a + 1 for a, b in zip(idx_livres, idx_livres[1:])]
     cand = [c for c in ctx.cenas if c["id"] not in ids_travados] or ctx.cenas
     menor = min(p["dur_saida"] for p in livres)
-    agito = agito_musica(ctx.m) if doc.get("ordem_takes", "musica") == "musica" else None
+    agito = agito_musica(ctx.m, doc["musica_inicio"], doc["musica_fim"]) \
+        if doc.get("ordem_takes", "musica") == "musica" else None
     dir_triagem = ctx.pasta / midia.PASTA_SAIDA / "triagem"
     try:
-        rank = ranking(cand, menor, dir_triagem, rng, 1.0, usos, agito=agito)
+        rank = ranking(cand, menor, dir_triagem, rng, 1.0, usos, agito=agito, penalidade=penal)
     except midia.ErroMidia:
-        rank = ranking(ctx.cenas, 0.0, dir_triagem, rng, 1.0, usos, agito=agito)
+        rank = ranking(ctx.cenas, 0.0, dir_triagem, rng, 1.0, usos, agito=agito, penalidade=penal)
     escolhidas = _completar(rank, len(livres))
     slots = [(p["musica_inicio"], p["musica_inicio"] + p["dur_saida"]) for p in livres]
     abre = not novo["planos"][0].get("travado")
-    ordem = _atribuir(escolhidas, slots, ctx.m, abre, int(rng.integers(0, 3)), rng, 1.0)
+    drop = ritmo.drop_em(ctx.m, doc["musica_inicio"], doc["musica_fim"])
+    ordem = _atribuir(escolhidas, slots, ctx.m, abre, int(rng.integers(0, 3)), rng, 1.0, adjacente, drop)
     gamas = gamas_normalizacao(ctx.triagem["cenas"]) if op.get("normalizar", True) else {}
     for p in livres:
         p["cena"] = ""  # o encaixe não deve evitar o pedaço da cena que saiu
     for p, c in zip(livres, ordem):
         _encaixar(ctx, novo, p, c, refazer_inicio=True)
         p["gama"] = round(gamas.get(c["id"], 1.0), 4)
-    novo.update(versao_montagem=n_versao, editado=True, usos_evitados=len(usos),
+    novo.update(versao_montagem=n_versao, editado=True, usos_evitados=len(usos), postadas_evitadas=len(penal),
                 planejado_em=datetime.now().isoformat(timespec="seconds"))
-    for k in ("final", "renderizado_em"):
+    for k in ("final", "renderizado_em", "postado"):
         novo.pop(k, None)
     return novo
 
@@ -794,11 +1105,17 @@ def _drawtext(t: Titulo, fmt: Formato, offset: float, dur: float) -> list[str]:
     return filtros
 
 
+def _timescale(fps: tuple[int, int]) -> int:
+    """Escala de tempo do MP4 de cada plano (igual em todos, para juntar sem recodificar)."""
+    num, den = fps
+    return num if den == 1001 else num * 1000
+
+
 def renderizar_plano(pasta: Path, p: Plano, fmt: Formato, plano_vert: dict | None, trat: cor.Tratamento | None,
                      destino: Path, extras: list[str], enc_args: tuple[str, list[str], str],
-                     lado_maior: int | None = None) -> None:
+                     lado_maior: int | None = None, fps: tuple[int, int] = (FPS_NUM, FPS_DEN)) -> None:
     """Um plano já no formato final. `extras` = filtros aplicados depois da cor (título, fade);
-    `lado_maior` = decodificar reduzido (prévia)."""
+    `lado_maior` = decodificar reduzido (prévia); `fps` = quadros por segundo da saída."""
     enc, args, pix = enc_args
     info = midia.probe(pasta / p.arquivo)
     metodo = midia.decodificador_para(info)
@@ -808,8 +1125,13 @@ def renderizar_plano(pasta: Path, p: Plano, fmt: Formato, plano_vert: dict | Non
     else:
         pre, vf = _filtro_16x9(info, fmt, metodo)
         vf += ",format=yuv420p"
-    vf += f",setpts='{_expr_rampa(p.rampa, p.dur_fonte)}'" if p.rampa > 1 else ",setpts=PTS-STARTPTS"
-    vf += f",fps={FPS_NUM}/{FPS_DEN}"
+    if p.rampa > 1:
+        vf += f",setpts='{_expr_rampa(p.rampa, p.dur_fonte)}'"
+    elif p.fator < 0.999:  # câmera lenta / conform: cada segundo do original ocupa 1/fator na tela
+        vf += f",setpts=(PTS-STARTPTS)/{p.fator:.6f}"
+    else:
+        vf += ",setpts=PTS-STARTPTS"
+    vf += f",fps={fps[0]}/{fps[1]}"
     # cor sai em yuv 10 bits planar (drawtext/fade trabalham nele); converte para o encoder no fim
     inter = "yuv420p10le" if pix in ("p010le", "yuv420p10le") else "yuv420p"
     if trat:
@@ -824,7 +1146,7 @@ def renderizar_plano(pasta: Path, p: Plano, fmt: Formato, plano_vert: dict | Non
     vf += f",format={pix}"
     cmd = ["ffmpeg", "-v", "error", "-y", "-nostdin", *pre, "-ss", f"{p.inicio_fonte:.3f}",
            "-t", f"{p.dur_fonte + 0.4:.3f}", "-i", str(info.caminho), "-vf", vf, "-frames:v", str(p.quadros),
-           "-an", *args, "-video_track_timescale", "30000", "-f", "mp4", str(destino)]
+           "-an", *args, "-video_track_timescale", str(_timescale(fps)), "-f", "mp4", str(destino)]
     r = subprocess.run(cmd, capture_output=True)
     if r.returncode != 0:
         destino.unlink(missing_ok=True)  # não deixa arquivo pela metade
@@ -833,9 +1155,11 @@ def renderizar_plano(pasta: Path, p: Plano, fmt: Formato, plano_vert: dict | Non
 
 # --------------------------------------------------------------------------- áudio e junção
 
-def audio_final(musica: Path, m_ini: float, dur: float, destino: Path, lufs: float = -14.0) -> dict:
-    """Trecho da música com fades e loudness normalizado em 2 passadas (padrão Instagram/YouTube)."""
-    fade = min(1.2, dur / 5)
+def audio_final(musica: Path, m_ini: float, dur: float, destino: Path, lufs: float = -14.0,
+                fade: float | None = None) -> dict:
+    """Trecho da música com fades e loudness normalizado em 2 passadas (padrão Instagram/YouTube). `fade`
+    = fade de saída (s): curto quando o trecho termina no fim de uma frase; padrão (sem estrutura) 1,2 s."""
+    fade = min(1.2, dur / 5) if fade is None else max(0.02, min(float(fade), dur / 2))
     base = f"afade=t=in:d=0.03,afade=t=out:st={dur - fade:.3f}:d={fade:.3f}"
     alvo = f"I={lufs}:TP=-1.5:LRA=11"
     r = subprocess.run(["ffmpeg", "-v", "info", "-nostdin", "-ss", f"{m_ini:.3f}", "-t", f"{dur:.3f}", "-i", str(musica),
@@ -898,7 +1222,8 @@ def storyboard(planos: list[Plano], video: Path, fmt: Formato, destino: Path, ti
                             "-vf", f"scale={TW}:{TH}", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], capture_output=True)
         if len(r.stdout) == TW * TH * 3:
             folha.paste(Image.frombytes("RGB", (TW, TH), r.stdout), (x, y))
-        d.text((x, y + TH + 4), f"{p.n:02d} · {p.cena}" + ("  (gancho)" if k == 0 else ""), font=f_id, fill=BRANCO)
+        papel = p.papel or ("gancho" if k == 0 else "")
+        d.text((x, y + TH + 4), f"{p.n:02d} · {p.cena}" + (f"  ({papel})" if papel else ""), font=f_id, fill=BRANCO)
         d.text((x, y + TH + 24), f"{_nome_curto(p.arquivo)} {p.inicio_fonte:.1f}s · {p.dur_saida:.2f}s",
                font=f_txt, fill=CINZA)
         d.text((x, y + TH + 42), f"{p.velocidade} · nota {p.nota:.1f}", font=f_txt, fill=CINZA)
@@ -921,7 +1246,8 @@ def _dir_cache(pasta: Path) -> Path:
 
 
 def assinatura(pasta: Path, p: Plano, fmt: Formato, pv: dict | None, trat: cor.Tratamento | None,
-               enc_args: tuple[str, list[str], str], extras: dict | None, lado_maior: int | None) -> str:
+               enc_args: tuple[str, list[str], str], extras: dict | None, lado_maior: int | None,
+               fps: tuple[int, int] = (FPS_NUM, FPS_DEN)) -> str:
     """Tudo o que muda os quadros de um plano renderizado. Mesma assinatura = mesmo arquivo."""
     st = (pasta / p.arquivo).stat()
     lut = None
@@ -931,6 +1257,7 @@ def assinatura(pasta: Path, p: Plano, fmt: Formato, pv: dict | None, trat: cor.T
     d = {
         "v": VERSAO_RENDER, "arq": p.arquivo, "tam": st.st_size, "mt": int(st.st_mtime),
         "ini": round(p.inicio_fonte, 3), "dur": round(p.dur_fonte, 3), "q": p.quadros, "rampa": p.rampa,
+        **({"fator": round(p.fator, 4), "fps": list(fps)} if p.fator < 0.999 or fps != (FPS_NUM, FPS_DEN) else {}),
         "gama": round(p.gama, 4), "fmt": [fmt.largura, fmt.altura], "lado": lado_maior,
         "pv": {k: pv.get(k) for k in ("modo", "x", "pontos")} if pv else None,
         "cor": [trat.look, trat.intensidade, lut] if trat else None,
@@ -1104,6 +1431,7 @@ def _renderizar_tudo(pasta, doc, fmt, planos, trat, titulo, subtitulo, fade_fina
     """Planos (pelo cache, `paralelo` por vez), áudio e junção dentro de `dir_trab` (temporária); no
     vídeo final também storyboard e montagem.json. Devolve os arquivos do cache usados."""
     dir_cache = _dir_cache(pasta)
+    fps = fps_de(doc)
     tit = Titulo(None, None)
     if titulo:
         (dir_trab / "titulo.txt").write_text(titulo, encoding="utf-8")
@@ -1130,12 +1458,12 @@ def _renderizar_tudo(pasta, doc, fmt, planos, trat, titulo, subtitulo, fade_fina
         if fade_final > 0 and p is planos[-1]:
             extras.append(f"fade=t=out:st={max(0.0, p.dur_saida - fade_final):.3f}:d={fade_final:.3f}")
             desc = {**(desc or {}), "fade": fade_final}
-        k_limpo = assinatura(pasta, p, fmt, pv, trat, enc_args, None, lado)
+        k_limpo = assinatura(pasta, p, fmt, pv, trat, enc_args, None, lado, fps)
         if not previa or not extras:
             tarefas.setdefault(k_limpo, (p, pv, []))
         limpos.append(k_limpo)
         if extras:
-            k = assinatura(pasta, p, fmt, pv, trat, enc_args, desc, lado)
+            k = assinatura(pasta, p, fmt, pv, trat, enc_args, desc, lado, fps)
             tarefas.setdefault(k, (p, pv, extras))
             finais.append(k)
         else:
@@ -1147,7 +1475,7 @@ def _renderizar_tudo(pasta, doc, fmt, planos, trat, titulo, subtitulo, fade_fina
         p, pv, extras = tarefas[chave]
         tp = time.time()
         arq, veio = _no_cache(dir_cache, chave, ".mp4",
-                              lambda dst: renderizar_plano(pasta, p, fmt, pv, trat, dst, extras, enc_args, lado))
+                              lambda dst: renderizar_plano(pasta, p, fmt, pv, trat, dst, extras, enc_args, lado, fps))
         return chave, arq, veio, time.time() - tp
 
     total, feitos, reaproveitados = len(tarefas), 0, 0
@@ -1175,12 +1503,14 @@ def _renderizar_tudo(pasta, doc, fmt, planos, trat, titulo, subtitulo, fade_fina
     m_ini, dur = float(doc["musica_inicio"]), float(doc["duracao"])
     musica = Path(doc["musica"])
     st = musica.stat()
+    fade_a = doc.get("fade_audio")  # planos de antes da Fase D: o fade de sempre (e a mesma chave de cache)
     k_audio = hashlib.sha1(json.dumps([str(musica), st.st_size, int(st.st_mtime), round(m_ini, 3),
-                                       round(dur, 3), -14.0]).encode("utf-8")).hexdigest()[:24]
+                                       round(dur, 3), -14.0] + ([round(float(fade_a), 3)] if fade_a is not None
+                                                                else [])).encode("utf-8")).hexdigest()[:24]
     info_audio: dict = {}
 
     def gerar_audio(dst):
-        info_audio.update(audio_final(musica, m_ini, dur, dst))
+        info_audio.update(audio_final(musica, m_ini, dur, dst, fade=fade_a))
     audio, _ = _no_cache(dir_cache, k_audio, ".m4a", gerar_audio)
     progresso.evento(0.92, "audio")
     juntar(dir_trab, [arquivos[k] for k in finais], audio, dur, video)
@@ -1213,7 +1543,7 @@ def executar(pasta: Path, formato: str, musica: Path, duracao: float, inicio_mus
              plano_min: float | None = None, plano_max: float | None = None,
              modo: str = "fixo", titulo: str | None = None, subtitulo: str | None = None,
              fade_final: float = 0.6, versao: int | str = 1, ordem_takes: str = "musica",
-             normalizar: bool = True) -> Path:
+             normalizar: bool = True, fps: str = "30", conform: bool = False, camera_lenta: bool = True) -> Path:
     """Planeja e renderiza de uma vez (o plano também vira o rascunho do storyboard deste formato).
     `versao`: 1 = a montagem padrão (sempre a mesma para as mesmas opções); 2, 3… = alternativas
     sorteadas que evitam as cenas das outras versões; "nova" = próximo número livre. `normalizar`
@@ -1222,7 +1552,8 @@ def executar(pasta: Path, formato: str, musica: Path, duracao: float, inicio_mus
     midia.exigir_ffmpeg()
     print(f"analisando {musica.name}...", flush=True)
     doc = montar_plano(pasta, formato, musica, duracao, inicio_musica, rampa, lento, plano_min, plano_max, modo,
-                       versao, ordem_takes, normalizar, projeto.carregar_rascunho(pasta, formato))
+                       versao, ordem_takes, normalizar, projeto.carregar_rascunho(pasta, formato), fps, conform,
+                       camera_lenta)
     print(resumo_plano(doc), flush=True)
     projeto.salvar_rascunho(pasta, formato, doc)
     video = renderizar_montagem(pasta, doc, trat, titulo, subtitulo, fade_final)

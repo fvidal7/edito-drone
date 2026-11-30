@@ -156,7 +156,8 @@ def _montar(args, formato: str) -> int:
     p_min, p_max = (args.plano, args.plano) if args.plano else (args.plano_min, args.plano_max)
     montagem.executar(pasta, formato, Path(args.musica), args.duracao, args.inicio_musica, _tratamento(args, pasta),
                       args.rampa if args.speed_ramp else 1.0, args.lento, p_min, p_max, getattr(args, "modo", "fixo"),
-                      args.titulo, args.subtitulo, fade, _versao(args.versao), args.ordem, not args.sem_normalizar)
+                      args.titulo, args.subtitulo, fade, _versao(args.versao), args.ordem, not args.sem_normalizar,
+                      args.fps, args.conform, not args.sem_camera_lenta)
     return 0
 
 
@@ -180,7 +181,8 @@ def cmd_plano(args) -> int:
         duracao = args.duracao or (20.0 if formato == "reels" else 60.0)
         doc = montagem.montar_plano(pasta, formato, Path(args.musica), duracao, args.inicio_musica,
                                     args.rampa if args.speed_ramp else 1.0, args.lento, p_min, p_max, args.modo,
-                                    _versao(args.versao), args.ordem, not args.sem_normalizar, atual)
+                                    _versao(args.versao), args.ordem, not args.sem_normalizar, atual, args.fps,
+                                    args.conform, not args.sem_camera_lenta)
     projeto.salvar_rascunho(pasta, formato, doc)
     print(montagem.resumo_plano(doc))
     for p in doc["planos"]:
@@ -231,8 +233,18 @@ def _args_montagem(p: argparse.ArgumentParser, duracao: float, plano_min: float,
     p.add_argument("--rampa", type=float, default=2.0, help="velocidade de pico da rampa")
     p.add_argument("--lento", type=float, default=1.0, help="take é 'lento' abaixo desse movimento (%% do quadro/s)")
     p.add_argument("--sem-fade", action="store_true", help="sem escurecer no final")
+    _args_velocidade(p)
     _args_cor(p)
     _arg_normalizar(p)
+
+
+def _args_velocidade(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--fps", choices=("30", "25", "24"), default="30",
+                   help="quadros por segundo da saída (30 = 29,97; 24 = 23,976)")
+    p.add_argument("--conform", action="store_true",
+                   help="cada quadro gravado vira um quadro na tela: 30 → 24 fps = câmera lenta de 0,8x")
+    p.add_argument("--sem-camera-lenta", action="store_true",
+                   help="takes de 50 fps ou mais em velocidade normal (por padrão entram em câmera lenta)")
 
 
 def cmd_looks(_args) -> int:
@@ -342,6 +354,7 @@ def main(argv: list[str] | None = None) -> int:
     pl.add_argument("--rampa", type=float, default=2.0)
     pl.add_argument("--lento", type=float, default=1.0)
     pl.add_argument("--modo", choices=("fixo", "seguir", "centro"), default="fixo")
+    _args_velocidade(pl)
     pl.add_argument("--regerar", action="store_true",
                     help="outra versão do storyboard salvo: mantém os planos travados, sorteia o resto")
     _arg_normalizar(pl)

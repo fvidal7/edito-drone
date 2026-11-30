@@ -263,3 +263,33 @@ dialog::backdrop { background: rgba(0,0,0,.65); }
 .tr-cena .img .nota { position: absolute; top: 4px; right: 4px; background: rgba(0,0,0,.75); border-radius: 5px; padding: 0 6px; font-weight: 700; }
 .tr-cena .img .tag { position: absolute; top: 4px; left: 4px; color: #f5c542; }
 .tr-cena.usada, .tr-cena.fora { opacity: .6; }
+
+/* forma de onda da música */
+.onda { display: flex; flex-direction: column; gap: 6px; grid-column: 1 / -1; }
+.onda canvas { width: 100%; height: 84px; background: var(--painel); border: 1px solid var(--borda); border-radius: 8px;
+  cursor: pointer; touch-action: none; display: block; }
+.onda canvas.arrastando { cursor: grabbing; }
+.onda-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12.5px; }
+.onda.vazia { display: none; }
+
+/* vídeos prontos */
+.final.marcado { border-color: var(--pri); }
+.final.postado { box-shadow: inset 0 0 0 2px #f5c542; }
+.final .meta { padding: 0 12px 4px; font-size: 12px; color: var(--mudo); }
+.final .meta .postado { color: #f5c542; font-weight: 600; }
+.final .acoes { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 12px 12px; align-items: center; }
+.final .acoes label { display: flex; align-items: center; gap: 6px; font-size: 12.5px; margin-right: auto; cursor: pointer; }
+.final .acoes button.ativo { border-color: #f5c542; color: #f5c542; }
+.comparacao { background: var(--painel); border: 1px solid var(--borda); border-radius: var(--raio); padding: 12px 14px; margin: 0 0 16px; }
+.comp-topo { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; }
+.comp-topo .espaco { flex: 1; }
+.comp-lados { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.comp-lado { display: flex; flex-direction: column; gap: 6px; align-items: center; }
+.comp-lado video { width: 100%; max-height: 70vh; background: #000; border-radius: 8px; }
+.comp-lado .rot { font-weight: 700; font-size: 15px; }
+.comp-lado .nome { font-size: 12px; color: var(--mudo); word-break: break-all; text-align: center; }
+.comp-lado.vencedor video { outline: 3px solid var(--verde); }
+@media (max-width: 800px) { .comp-lados { grid-template-columns: 1fr; } }
+.sb-img .papel { position: absolute; bottom: 4px; left: 5px; background: var(--pri); color: var(--pri-txt); border-radius: 5px; padding: 0 6px; font-size: 11px; font-weight: 600; }
+.sb-img .papel.drop { background: #7b5cff; color: #fff; }
+.sb-img .lenta { position: absolute; top: 24px; left: 5px; background: rgba(0,0,0,.72); border-radius: 5px; padding: 0 6px; font-size: 11px; }

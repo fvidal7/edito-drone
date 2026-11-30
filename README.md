@@ -38,7 +38,22 @@ muda a duração em batidas da música; **⇄** troca a cena (sugestões com mat
 **🔓/🔒** trava o plano. "Outra versão" sorteia de novo só os planos não travados (com nenhum travado, é uma
 versão nova inteira) sem apagar os vídeos já gerados. "Prévia rápida" renderiza em 540p com a música em
 ~15–25 s; "Gerar vídeo" renderiza o storyboard em qualidade final. Se você mudar música, duração ou planos
-depois de montar, o storyboard avisa; sem edições suas, ele é montado de novo sozinho ao gerar.
+depois de montar, o storyboard avisa; sem edições suas, ele é montado de novo sozinho ao gerar. O plano que
+abre o vídeo leva a etiqueta **gancho**, o que entra no salto de energia da música leva **drop**, e os planos
+em câmera lenta mostram a velocidade (0,8x, 0,5x…).
+
+**Música.** Abaixo da música aparece a forma de onda com as seções (letras iguais = partes que se repetem, como
+o refrão; a cor indica a energia), as marcas de frase e os acentos, e o trecho que vai para o vídeo. Arraste o
+trecho (ou clique em outro ponto) para mudar onde ele começa — ele encaixa no início de frase mais perto e o
+fim é recalculado para fechar uma frase; duplo clique ou **automático** volta à escolha sozinha. **▶ ouvir o
+trecho** toca só ele.
+
+**Vídeos prontos.** Cada vídeo mostra formato, música, versão, duração, planos e onde o trecho começa e
+termina. Marque dois para **Comparar lado a lado** (tocam juntos; o som vem do lado escolhido) ou para o
+**Teste cego** (a ordem é sorteada e os nomes só aparecem depois do seu voto, que fica no gabarito). **★ postado**
+marca o vídeo que você publicou: os próximos vídeos do voo (qualquer formato e música) preferem outras cenas.
+**apagar** tira o vídeo, a capa e a pasta da versão (vídeo postado fica protegido). **Liberar espaço…** apaga o
+que é refeito sozinho: cache de planos, players da triagem e prévias.
 
 ## Fluxo pela linha de comando
 
@@ -58,7 +73,8 @@ $mus = "C:\...\musica.mp3"
 # vídeos finais (planeja e renderiza de uma vez)
 .venv\Scripts\python drone.py reels   $voo --musica $mus --look natural --titulo "Saquarema · RJ"
 
-# ou em duas etapas: só planejar (storyboard em _saida\planoseels.json, editável) e depois renderizar
+# ou em duas etapas: só planejar (storyboard em _saida\planos
+eels.json, editável) e depois renderizar
 .venv\Scripts\python drone.py plano   $voo --formato reels --musica $mus
 .venv\Scripts\python drone.py plano   $voo --formato reels --regerar      # outra versão, mantém os travados
 .venv\Scripts\python drone.py reels   $voo --do-storyboard --previa --look natural   # prévia 540p
@@ -141,9 +157,9 @@ variável `EDITO_VOOS` (pastas separadas por `;`).
 | reels | 1080x1920 H.264 High, 29,97 fps, ~16 Mbit/s | AAC 256k, -14 LUFS |
 | youtube | 3840x2160 (ou `--resolucao 1080`) H.265 Main10, ~45 Mbit/s | AAC 256k, -14 LUFS |
 
-Cortes na batida da música (BPM via librosa), trecho mais forte da música escolhido automaticamente
-(ou `--inicio-musica`), gancho com a melhor cena, `--speed-ramp` para rampa 1x→2x→1x em takes lentos,
-título opcional com fade, fade de saída (`--sem-fade` desliga). O brilho das cenas é aproximado da mediana do
+Cortes na batida da música (BPM via librosa), trecho escolhido pela estrutura da música (ou `--inicio-musica`),
+gancho com a cena de mais impacto, `--speed-ramp` para rampa 1x→2x→1x em takes lentos, título opcional com
+fade, escurecer no final (`--sem-fade` desliga). O brilho das cenas é aproximado da mediana do
 voo para não haver saltos de exposição entre planos (`--sem-normalizar` desliga; vale também para `takes`).
 Um render que falha ou é cancelado não apaga a versão anterior: tudo é feito numa pasta temporária.
 Cada plano renderizado fica em cache pela sua assinatura (arquivo, trecho, recorte, cor, formato, título):
@@ -161,3 +177,28 @@ Escolha das cenas: ranking pela nota da triagem, uma cena por arquivo e sem cena
 a de maior nota abre o vídeo (gancho). Com `--ordem musica` (padrão) a música também conta: música agitada
 favorece cenas com mais movimento (até +0,5 na nota) e os trechos fortes da música recebem as cenas que mais
 andam, os calmos as tomadas lentas. `--ordem voo` mantém a ordem cronológica.
+
+### Montagem musical
+
+- **Estrutura da música:** o compasso é verificado (3 ou 4 tempos e onde cai o tempo 1, pelos ataques e pelas
+  trocas de acorde); músicas acima de 160 BPM são lidas no meio-tempo. A música é dividida em seções (intro,
+  verso, refrão…) pela mudança de timbre, harmonia e volume, e cada seção em frases de 4 compassos.
+- **Trecho:** começa no início de uma seção — de preferência no drop (entrada com salto de energia), para o
+  gancho cair nele — e termina no fim de uma frase ou seção, perto da duração pedida (por isso um Reels de 20 s
+  pode sair com 21,5 s). Fade de áudio só sem final natural: no fim de frase é um corte limpo de ~0,3 s; o fade
+  longo (1,2 s) só aparece se você mudar batidas no storyboard e o vídeo acabar no meio de uma frase.
+- **Cortes:** preferem o tempo 1, o início das frases e os acentos (viradas, pancadas); o drop sempre recebe
+  um corte. O "agito" da música vem do andamento, da densidade de ataques e da energia do trecho.
+- **Gancho por impacto:** nota + movimento + ponto de interesse + contraste, com bônus para revelação e
+  avanço (o vídeo não abre com o drone pairando); o pedaço do gancho começa no início da manobra.
+- **Continuidade e variedade:** evita inverter o sentido do movimento entre planos vizinhos, avanço seguido de
+  recuo, dois pedaços do mesmo take colados e três manobras iguais seguidas; a escolha das cenas também
+  desconta a repetição de manobra (a 3ª órbita precisa de nota bem maior para entrar).
+- **Melhor pedaço por manobra:** revelação, subida e recuo terminam no fim do movimento (o que é revelado
+  aparece); órbita e giro pegam o meio; o resto segue a curva de qualidade da triagem.
+- **Velocidade:** `--fps 30|25|24` (24 = 23,976); `--conform` faz cada quadro gravado virar um quadro na tela
+  (30 → 24 = câmera lenta de 0,8x, como nas suas anotações); takes de 50 fps ou mais entram em câmera lenta
+  (`--sem-camera-lenta` desliga). O speed ramp só acelera cena lenta de verdade (imagem e telemetria).
+
+A continuidade usa o sentido do movimento na tela, gravado pela triagem: rode a triagem de novo nos voos já
+triados (leva segundos, pelo cache, e mantém as suas escolhas) para ativá-la.

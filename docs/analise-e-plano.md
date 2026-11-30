@@ -444,6 +444,37 @@ suas ★.
 
 #### Fase D — Montagem mais musical · 12–17 dias
 
+> **Status (30/11/2026): implementada**, validada nas cópias dos dois voos (re-triadas pelo cache em 4–7 s,
+> IDs mantidos; os voos reais não foram tocados) com 3 músicas, e com 68 testes automáticos (22 novos).
+> - **MU2:** análise da música v2 (cache novo): compasso verificado (3/4 × 4/4 e fase do tempo 1 por ataque +
+>   troca de acorde), meio-tempo acima de 160 BPM (Santeria: 185 → 92 BPM), seções pela novidade de Foote na
+>   matriz de semelhança dos compassos + saltos de volume, alinhadas à grade de frases; seções parecidas com a
+>   mesma letra. Trecho começa em início de seção (drop vale mais) e termina em fim de frase/seção; fade de
+>   áudio de ~0,3 s no fim de frase, nenhum quando a música acaba, 1,2 s só se o fim cair no meio da frase.
+> - **MU3:** acentos = batida com ataque ≥ 1,8× a mediana de ±2 compassos (no máximo 1 por compasso: 7 a 26
+>   por música) + entradas de seção com ≥ 3 dB (o drop). Cortes preferem acento e início de frase; a grade é
+>   dividida no drop, que sempre recebe um corte e puxa uma cena de impacto. Agito = BPM + densidade de
+>   ataques + energia do trecho.
+> - **MO4 · MO5 · MO6 · MO7:** sentido do movimento na tela gravado pela triagem (`fluxo_x`, `zoom`, sem
+>   mudar a versão da análise); depois do casamento húngaro, troca de pares minimiza inversões, mesmo take
+>   colado e três manobras iguais; o ranking desconta manobra repetida. Gancho por impacto (nota, movimento,
+>   interesse, contraste, bônus revelação/avanço) começando no início da manobra; pedaço por manobra
+>   (revelação no fim, órbita no meio).
+> - **MO8:** saída 30/25/24 fps, conform (30 → 24 = 0,8x, quadro a quadro, sem duplicar) e câmera lenta
+>   automática em takes ≥ 50 fps; speed ramp também exige energia baixa.
+> - **UI5 · MO12:** vídeos prontos com metadados, comparar lado a lado, teste cego (voto no gabarito), ★
+>   postado (cenas de vídeos postados perdem 0,8 por uso em qualquer vídeo novo do voo), apagar versão (postado
+>   protegido) e liberar espaço.
+> - **MU4:** forma de onda com seções, frases, acentos e drop; trecho arrastável (encaixa no início de frase)
+>   e botão para ouvir só o trecho.
+>
+> *Resultado nos voos de referência* (9 combinações voo × música × formato, plano antigo × novo): o fim do
+> trecho caía no meio da frase em 4 de 9 casos, agora em nenhum; 3 manobras iguais seguidas caíram de 0–7 para
+> 0 (inclusive no Trilhão, quase todo "avanço"); no YouTube, 5–6 cortes por vídeo caem em início de frase
+> (antes 0–4). Planejar leva ~0,1 s. Render final do Reels 30–40 s; a versão 24 fps com conform saiu com 516
+> quadros distintos em 21,5 s. *Falta o "pronto quando" de verdade:* o teste cego A/B é seu — a aba Vídeos
+> prontos já registra cada voto no gabarito.
+
 | Item | Entrega | Esforço |
 |---|---|---|
 | MU2 | Estrutura: seções, frases, início e fim musicais | M |
