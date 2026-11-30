@@ -114,6 +114,48 @@ class PlanoEditavel(unittest.TestCase):
             self.assertNotIn("c001", sug)          # nem a própria cena
             self.assertEqual(sug[-1], "c005")      # já usada no vídeo vai para o fim
 
+    def test_sugerida_prefere_selecionada_fora_do_video_e_nao_repete(self):
+        with tempfile.TemporaryDirectory() as d:
+            cenas = _cenas_voo(8)
+            cenas[6]["selecionada"] = False  # c007 fora da seleção
+            cenas[7]["nunca"], cenas[7]["selecionada"] = True, False  # c008 ⛔
+            ctx = _ctx(d, cenas)
+            doc = _doc(ctx, ["c001", "c002", "c003"])
+            c, motivo = montagem.sugerida(ctx, doc, 2)
+            self.assertIn(c["id"], {"c004", "c005", "c006"})  # selecionada e ainda fora do vídeo
+            self.assertIn("nota", motivo)
+            lista = montagem.sugestoes(ctx, doc, 2)
+            self.assertTrue(lista[0]["sugerida"])
+            self.assertEqual(lista[0]["id"], c["id"])
+            # cliques seguidos passam pelas outras cenas sem voltar à que saiu
+            vistas = ["c002"]
+            for _ in range(3):
+                saiu, entrou, _m = montagem.sugerir_e_trocar(ctx, doc, 2)
+                self.assertEqual(saiu, vistas[-1])
+                self.assertNotIn(entrou["id"], vistas)
+                vistas.append(entrou["id"])
+            self.assertEqual(set(vistas[1:]), {"c004", "c005", "c006"})
+            # esgotadas as selecionadas fora do vídeo, entra a fora da seleção (nunca a ⛔)
+            _, entrou, motivo = montagem.sugerir_e_trocar(ctx, doc, 2)
+            self.assertEqual(entrou["id"], "c007")
+            self.assertIn("fora da seleção", motivo)
+
+    def test_tirar_cena_troca_e_destrava_os_planos(self):
+        with tempfile.TemporaryDirectory() as d:
+            cenas = _cenas_voo(6)
+            ctx = _ctx(d, cenas)
+            doc = _doc(ctx, ["c001", "c002", "c003"])
+            montagem.travar(doc, 2, True)
+            ctx.por_id["c002"]["nunca"] = True
+            ctx.cenas = [c for c in ctx.cenas if not c["nunca"]]
+            trocas = montagem.tirar_cena(ctx, doc, "c002")
+            self.assertEqual(len(trocas), 1)
+            n, nova = trocas[0]
+            self.assertEqual(n, 2)
+            self.assertNotIn(nova, (None, "c001", "c002", "c003"))
+            self.assertEqual(doc["planos"][1]["cena"], nova)
+            self.assertFalse(doc["planos"][1]["travado"])
+
     def test_regerar_mantem_travados(self):
         with tempfile.TemporaryDirectory() as d:
             ctx = _ctx(d, _cenas_voo(10))

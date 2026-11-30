@@ -962,9 +962,12 @@ def trocar(ctx: Contexto, doc: dict, n: int, id_cena: str) -> dict:
         raise midia.ErroMidia(f"o {ctx.fmt.nome} só usa cenas horizontais")
     if _material(c) < p["dur_saida"] - 0.05:
         raise midia.ErroMidia(f"a cena {id_cena} tem {_material(c):.1f} s; o plano pede {p['dur_saida']:.1f} s")
+    saiu = p["cena"]
     _encaixar(ctx, doc, p, c, refazer_inicio=True)
     gamas = gamas_normalizacao(ctx.triagem["cenas"]) if doc.get("opcoes", {}).get("normalizar", True) else {}
     p["gama"] = round(gamas.get(c["id"], 1.0), 4)
+    if saiu and saiu != c["id"]:  # a sugestão deste plano não volta para a cena que acabou de sair
+        p["evitar"] = [i for i in p.get("evitar", []) if i not in (saiu, c["id"])][-(MAX_EVITAR - 1):] + [saiu]
     doc["editado"] = True
     return doc
 
@@ -974,17 +977,118 @@ def travar(doc: dict, n: int, travado: bool) -> dict:
     return doc
 
 
-def sugestoes(ctx: Contexto, doc: dict, n: int, limite: int = 24) -> list[dict]:
-    """Cenas para trocar no plano `n`: as selecionadas que ainda não estão no vídeo e têm material para
-    a duração dele, pela nota (as com ★ primeiro); depois as já usadas e as descartadas (não ⛔)."""
-    p = _plano_n(doc, n)
-    usadas = {q["cena"] for q in doc["planos"]}
-    cand = [c for c in ctx.triagem["cenas"] if not c.get("nunca") and c["id"] != p["cena"]
+MAX_EVITAR = 12  # cenas que já passaram por um plano e a sugestão não repete (até esgotar as outras)
+
+
+def _candidatas(ctx: Contexto, p: dict) -> list[dict]:
+    """Cenas que cabem no plano `p`: não ⛔, do formato, com material para a duração dele, não a atual."""
+    return [c for c in ctx.triagem["cenas"] if not c.get("nunca") and c["id"] != p["cena"]
             and (not ctx.fmt.so_horizontais or c["orientacao"] == "horizontal")
             and _material(c) >= p["dur_saida"] - 0.05]
-    cand.sort(key=lambda c: (not c["selecionada"], c["id"] in usadas, not c.get("estrela"), -c["nota"]))
+
+
+def sugerida(ctx: Contexto, doc: dict, n: int, cand: list[dict] | None = None) -> tuple[dict | None, str]:
+    """A melhor cena para pôr no plano `n` no lugar da atual, e o porquê em poucas palavras.
+    Prefere as selecionadas que ainda não estão no vídeo e não passaram por este plano; entre elas, a que
+    casa a intensidade do movimento com a energia do trecho da música (o gancho e o drop pedem impacto),
+    não quebra a continuidade com os vizinhos e tem nota alta (★ primeiro)."""
+    p = _plano_n(doc, n)
+    cand = _candidatas(ctx, p) if cand is None else cand
+    if not cand:
+        return None, ""
+    usadas = {q["cena"] for q in doc["planos"] if q is not p}
+    evitar = set(p.get("evitar", []))
+    atual = _cena_atual(ctx, p)
+    # do melhor grupo para o pior: a primeira faixa com alguma cena ganha
+    faixas = [lambda c: c["selecionada"] and c["id"] not in usadas and c["id"] not in evitar,
+              lambda c: c["id"] not in usadas and c["id"] not in evitar,
+              lambda c: c["selecionada"] and c["id"] not in evitar,
+              lambda c: c["id"] not in evitar,
+              lambda c: True]
+    grupo = next(g for g in ([c for c in cand if f(c)] for f in faixas) if g)
+
+    def pos_em(valores: np.ndarray, x: float) -> float:  # posição de x entre os valores (0 a 1)
+        return float(np.searchsorted(np.sort(valores), x, side="right") / max(len(valores), 1))
+    base = ctx.cenas or cand
+    intens = np.array([_intensidade(c) for c in base])
+    imps = np.array([impacto(c) for c in base])
+    notas = np.array([float(c["nota"]) for c in base])
+    energias = np.array([_energia_trecho(ctx.m, q["musica_inicio"], q["musica_inicio"] + q["dur_saida"])
+                         for q in doc["planos"]])
+    e = float(_rank01(energias)[n - 1]) if len(energias) > 1 else 0.5
+    papel = p.get("papel") or ("gancho" if n == 1 else "")
+    ant = _cena_atual(ctx, doc["planos"][n - 2]) if n > 1 else None
+    prox = _cena_atual(ctx, doc["planos"][n]) if n < len(doc["planos"]) else None
+
+    def custo(c: dict) -> float:
+        v, imp, nota = pos_em(intens, _intensidade(c)), pos_em(imps, impacto(c)), pos_em(notas, float(c["nota"]))
+        k = 0.6 * (1 - imp) if papel == "gancho" else (e - v) ** 2 - (BONUS_DROP * imp if papel == "drop" else 0)
+        k += (custo_vizinhos(ant, c) if ant else 0) + (custo_vizinhos(c, prox) if prox else 0)
+        k += 0.10 if atual is not None and c["arquivo"] == atual["arquivo"] else 0
+        return k - 0.30 * nota - (0.30 if c.get("estrela") else 0)
+    melhor = min(grupo, key=custo)
+
+    motivo = []
+    if melhor.get("estrela"):
+        motivo.append("★ obrigatória")
+    if papel == "gancho":
+        motivo.append("forte para abrir o vídeo")
+    elif papel == "drop":
+        motivo.append("de impacto para o drop")
+    else:
+        v = pos_em(intens, _intensidade(melhor))
+        if abs(e - v) <= 0.25:
+            motivo.append("movimento agitado para um trecho forte" if e >= 0.6 else
+                          "movimento calmo para um trecho calmo" if e <= 0.4 else "movimento na medida do trecho")
+    if melhor["id"] in usadas:
+        motivo.append("já está no vídeo")
+    elif not melhor["selecionada"]:
+        motivo.append("fora da seleção")
+    motivo.append(f"nota {float(melhor['nota']):.1f}".replace(".", ","))
+    return melhor, " · ".join(motivo)
+
+
+def sugerir_e_trocar(ctx: Contexto, doc: dict, n: int) -> tuple[str, dict, str]:
+    """Troca o plano `n` pela cena sugerida (cliques seguidos vão passando por outras cenas).
+    Devolve (cena que saiu, cena que entrou, motivo)."""
+    p = _plano_n(doc, n)
+    saiu = p["cena"]
+    c, motivo = sugerida(ctx, doc, n)
+    if c is None:
+        raise midia.ErroMidia(f"nenhuma outra cena tem material para os {p['dur_saida']:.1f} s do plano {n}")
+    trocar(ctx, doc, n, c["id"])
+    return saiu, c, motivo
+
+
+def tirar_cena(ctx: Contexto, doc: dict, id_cena: str) -> list[tuple[int, str | None]]:
+    """A cena `id_cena` acabou de ser marcada ⛔ (o `ctx` já tem a triagem nova): cada plano que a usava
+    recebe a cena sugerida e é destravado. Devolve [(plano, cena nova ou None se nada coube)]."""
+    trocas = []
+    for p in doc["planos"]:
+        if p["cena"] != id_cena:
+            continue
+        c, _ = sugerida(ctx, doc, p["n"])
+        if c is not None:
+            trocar(ctx, doc, p["n"], c["id"])
+            p["travado"] = False
+        trocas.append((p["n"], c["id"] if c else None))
+    return trocas
+
+
+def sugestoes(ctx: Contexto, doc: dict, n: int, limite: int = 24) -> list[dict]:
+    """Cenas para trocar no plano `n`: a sugerida primeiro; depois as selecionadas que ainda não estão no
+    vídeo e têm material para a duração dele, pela nota (as com ★ primeiro); depois as já usadas e as
+    descartadas (não ⛔)."""
+    p = _plano_n(doc, n)
+    usadas = {q["cena"] for q in doc["planos"]}
+    cand = _candidatas(ctx, p)
+    sug, motivo = sugerida(ctx, doc, n, cand)
+    cand.sort(key=lambda c: (c is not sug, not c["selecionada"], c["id"] in usadas, not c.get("estrela"),
+                             -c["nota"]))
     return [{k: c.get(k) for k in ("id", "arquivo", "inicio", "fim", "duracao", "nota", "manobra", "miniatura",
-                                   "selecionada", "estrela", "orientacao")} | {"usada": c["id"] in usadas}
+                                   "selecionada", "estrela", "orientacao")}
+            | {"usada": c["id"] in usadas, "saiu": c["id"] in p.get("evitar", []),
+               "sugerida": c is sug, "motivo": motivo if c is sug else ""}
             for c in cand[:limite]]
 
 
@@ -1032,6 +1136,7 @@ def regerar(ctx: Contexto, doc: dict, rascunho_atual: dict | None = None) -> dic
     gamas = gamas_normalizacao(ctx.triagem["cenas"]) if op.get("normalizar", True) else {}
     for p in livres:
         p["cena"] = ""  # o encaixe não deve evitar o pedaço da cena que saiu
+        p.pop("evitar", None)
     for p, c in zip(livres, ordem):
         _encaixar(ctx, novo, p, c, refazer_inicio=True)
         p["gama"] = round(gamas.get(c["id"], 1.0), 4)

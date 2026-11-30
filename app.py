@@ -479,7 +479,7 @@ def _plano_para_tela(pasta: Path, doc: dict | None) -> dict:
             x = round(vertical.posicao(pv, meio), 3) if pv else None
         visual.append({"img": _rel(pasta, img) if img else None, "x": x,
                        "manobra": (c or {}).get("manobra", ""), "estrela": bool((c or {}).get("estrela")),
-                       "sumiu": c is None, "curto": midia.nome_curto(p["arquivo"])})
+                       "nunca": bool((c or {}).get("nunca")), "sumiu": c is None, "curto": midia.nome_curto(p["arquivo"])})
     previa = projeto.arq_rascunho(pasta, doc["formato"]).with_name(f"{doc['formato']}_previa.mp4")
     return {"plano": doc, "visual": visual, "resumo": montagem.resumo_plano(doc).strip(),
             "previa": {"rel": _rel(pasta, previa), "mtime": previa.stat().st_mtime} if previa.exists() else None}
@@ -532,19 +532,40 @@ def api_plano_montar():
 
 @app.post("/api/plano/editar")
 def api_plano_editar():
-    """Edições do storyboard: mover, trocar, batidas, travar, regerar (só os não travados)."""
+    """Edições do storyboard: mover, trocar, sugerir (troca pela cena sugerida), nunca (marca a cena do
+    plano ⛔ na triagem e troca os planos que a usavam), batidas, travar, regerar (só os não travados)."""
     from dronetools import montagem
 
     d = request.get_json()
     pasta = _pasta(d.get("pasta"))
     formato = _formato(d.get("formato"))
     acao = d.get("acao")
-    if acao not in ("travar", "mover", "batidas", "trocar", "regerar"):
+    if acao not in ("travar", "mover", "batidas", "trocar", "sugerir", "nunca", "regerar"):
         abort(400, "ação inválida")
+    if acao == "nunca" and JOB.rodando and JOB.comando == "triagem":
+        abort(409, "aguarde a triagem terminar")
+    extra: dict = {}
+    eventos_cena: list = []
     with _trava_plano:
         doc = projeto.carregar_rascunho(pasta, formato) or abort(404, "monte o storyboard primeiro")
         try:
-            if acao == "travar":
+            if acao == "nunca":
+                id_cena = montagem._plano_n(doc, int(d["n"]))["cena"]
+                with _trava_triagem:
+                    arq = projeto.arq_triagem(pasta)
+                    tri = _ler_json(arq) or abort(404, "rode a triagem primeiro")
+                    projeto.migrar_triagem(tri)
+                    try:
+                        cena, eventos_cena = projeto.editar_cena(tri, id_cena, {"nunca": True})
+                    except KeyError:
+                        abort(422, f"a cena {id_cena} não está mais na triagem")
+                    _gravar_json(arq, tri)
+                trocas = montagem.tirar_cena(montagem.contexto(pasta, doc), doc, id_cena)
+                doc["editado"] = True
+                d["cena"] = id_cena
+                extra = {"triagem": {"cena": cena, "resumo": tri["resumo"]},
+                         "trocas": [{"n": n, "cena": c} for n, c in trocas]}
+            elif acao == "travar":
                 montagem.travar(doc, int(d["n"]), bool(d.get("travado")))
             else:
                 ctx = montagem.contexto(pasta, doc)
@@ -554,6 +575,10 @@ def api_plano_editar():
                     montagem.mudar_batidas(ctx, doc, int(d["n"]), int(d["batidas"]))
                 elif acao == "trocar":
                     montagem.trocar(ctx, doc, int(d["n"]), str(d["cena"]))
+                elif acao == "sugerir":
+                    saiu, c, motivo = montagem.sugerir_e_trocar(ctx, doc, int(d["n"]))
+                    d["cena"] = c["id"]
+                    extra = {"sugerida": {"n": int(d["n"]), "saiu": saiu, "entrou": c["id"], "motivo": motivo}}
                 else:
                     doc = montagem.regerar(ctx, doc)
         except (KeyError, TypeError, ValueError):
@@ -561,10 +586,12 @@ def api_plano_editar():
         except midia.ErroMidia as e:
             abort(422, str(e))
         projeto.salvar_rascunho(pasta, formato, doc)
+    for evento, ex in eventos_cena:
+        gabarito.registrar(pasta, evento, cena, **ex, origem="storyboard")
     gabarito.registrar(pasta, f"storyboard_{acao}", None, formato=formato, versao=doc["versao_montagem"],
                        **{("id_cena" if k == "cena" else k): d[k] for k in ("n", "para", "batidas", "cena", "travado")
                           if k in d})
-    return jsonify(_plano_para_tela(pasta, doc))
+    return jsonify(_plano_para_tela(pasta, doc) | extra)
 
 
 @app.get("/api/plano/sugestoes")

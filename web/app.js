@@ -719,9 +719,11 @@ async function editarPlano(corpo, msg) {
   if (ocupado.v) return;
   ocupado.v = true; $("#storyboard").classList.add("ocupado");
   try {
-    E.sb = await api("/api/plano/editar", { pasta: E.pasta, formato: E.formato, ...corpo });
+    const r = await api("/api/plano/editar", { pasta: E.pasta, formato: E.formato, ...corpo });
+    E.sb = r;
     renderStoryboard();
-    if (msg) aviso(msg, "info", 3000);
+    if (msg) aviso(typeof msg === "function" ? msg(r) : msg, "info", typeof msg === "function" ? 6000 : 3000);
+    return r;
   } catch (e) { aviso(e.message); }
   finally { ocupado.v = false; $("#storyboard").classList.remove("ocupado"); }
 }
@@ -750,11 +752,13 @@ function renderStoryboard() {
     return;
   }
   const trav = p.planos.filter(x => x.travado).length;
+  const proibidos = (E.sb.visual || []).filter(v => v.nunca).length;
   const velho = desatualizado();
   $("#sb-resumo").innerHTML = `${esc(p.musica.split("\\").pop())} · ${fmtS(p.duracao)} · ${p.planos.length} planos · versão ${p.versao_montagem}`
     + (p.trecho?.descricao ? ` · <span title="onde o trecho da música começa e termina">${esc(p.trecho.descricao)}</span>` : "")
     + (trav ? ` · ${trav} travado${trav > 1 ? "s" : ""}` : "") + (p.editado ? " · editado à mão" : "")
     + (p.final ? ` · <span class="ok">gerado</span>` : "")
+    + (proibidos ? ` · <span class="alerta" title="cenas marcadas ⛔ na triagem depois de montar: clique ⛔ ou ↻ no plano">${proibidos} plano${proibidos > 1 ? "s" : ""} com cena ⛔</span>` : "")
     + (velho ? ` · <span class="alerta" title="as opções acima mudaram depois de montar">opções mudaram — monte de novo para aplicar</span>` : "");
   const vert = p.formato === "reels";
   const frac = (9 / 16) / (16 / 9);  // largura do recorte 9:16 num quadro 16:9
@@ -763,7 +767,7 @@ function renderStoryboard() {
   p.planos.forEach((pl, k) => {
     const v = E.sb.visual?.[k] || {};
     const el = document.createElement("div");
-    el.className = "sb-plano" + (pl.travado ? " travado" : "") + (v.sumiu ? " sumiu" : "");
+    el.className = "sb-plano" + (pl.travado ? " travado" : "") + (v.sumiu ? " sumiu" : "") + (v.nunca ? " nunca" : "");
     el.dataset.n = pl.n;
     let pos = "50%", tam = "cover";
     if (vert && pl.orientacao === "horizontal") { tam = "auto 100%"; pos = `${v.x == null ? 50 : Math.min(100, Math.max(0, (v.x - frac / 2) / (1 - frac) * 100))}% 50%`; }
@@ -774,20 +778,26 @@ function renderStoryboard() {
         ${(pl.fator ?? 1) < 0.999 ? `<span class="lenta" title="câmera lenta">${(+pl.fator).toFixed(2).replace(".", ",")}x</span>` : ""}
         ${v.estrela ? '<span class="sb-estrela" title="★ obrigatória">★</span>' : ""}
         ${pl.travado ? '<span class="sb-cad" title="travado">🔒</span>' : ""}
+        ${v.nunca ? '<span class="sb-nunca" title="cena marcada ⛔ nunca usar: troque este plano">⛔</span>' : ""}
       </div>
       <div class="sb-info"><b>${pl.cena}</b> <span class="mudo">${esc(v.curto || curto(pl.arquivo))}${v.manobra ? " · " + esc(v.manobra) : ""}</span>
-        <div class="mudo">${fmtS(pl.dur_saida)} · nota ${(+pl.nota).toFixed(1)}${pl.rampa > 1 ? " · rampa" : ""}${v.sumiu ? " · cena saiu da triagem" : ""}</div></div>
+        <div class="mudo">${fmtS(pl.dur_saida)} · nota ${(+pl.nota).toFixed(1)}${pl.rampa > 1 ? " · rampa" : ""}${v.sumiu ? " · cena saiu da triagem" : ""}${v.nunca ? " · marcada ⛔" : ""}</div></div>
       <div class="sb-ctl">
         <button class="ic menos" title="uma batida a menos">−</button>
         <span class="bat" title="duração em batidas da música">${pl.batidas}</span>
         <button class="ic mais" title="uma batida a mais">+</button>
         <button class="ic trava" title="${pl.travado ? "destravar" : "travar: Outra versão não mexe neste plano"}">${pl.travado ? "🔒" : "🔓"}</button>
-        <button class="ic troca" title="trocar a cena deste plano">⇄</button>
+        <button class="ic troca" title="escolher outra cena para este plano">⇄</button>
+        <button class="ic sugere" title="trocar pela cena sugerida (clique de novo para outra)">↻</button>
+        <button class="ic proibe" title="não usar esta cena: marca ⛔ na triagem (fica fora de todas as gerações) e troca este plano pela sugerida">⛔</button>
       </div>`;
     $(".menos", el).onclick = () => pl.batidas > 1 && editarPlano({ acao: "batidas", n: pl.n, batidas: pl.batidas - 1 });
     $(".mais", el).onclick = () => editarPlano({ acao: "batidas", n: pl.n, batidas: pl.batidas + 1 });
     $(".trava", el).onclick = () => editarPlano({ acao: "travar", n: pl.n, travado: !pl.travado });
     $(".troca", el).onclick = () => abrirTroca(pl);
+    $(".sugere", el).onclick = () => editarPlano({ acao: "sugerir", n: pl.n }, r =>
+      `Plano ${String(pl.n).padStart(2, "0")}: ${r.sugerida.saiu} → ${r.sugerida.entrou} (${r.sugerida.motivo}). ↻ de novo para outra.`);
+    $(".proibe", el).onclick = () => proibirDoPlano(pl);
     arrastavel(el, $(".sb-img", el), pl.n);
     box.appendChild(el);
   });
@@ -818,6 +828,22 @@ function arrastavel(el, alca, n) {
     if (para && para !== n) editarPlano({ acao: "mover", n, para });
   };
 }
+// mantém a aba Triagem igual ao que o servidor gravou depois de marcar ⛔ pelo storyboard
+function sincronizarCena(cena, resumo) {
+  const c = E.voo?.triagem?.cenas?.find(x => x.id === cena.id);
+  if (!c) return;
+  Object.assign(c, cena);
+  E.voo.triagem.resumo = resumo;
+  $(`#grade-triagem .cena[data-id="${c.id}"]`)?.atualizar?.();
+  resumoTriagem(resumo); aplicarFiltro(); infoVoo();
+}
+async function proibirDoPlano(pl) {
+  const r = await editarPlano({ acao: "nunca", n: pl.n }, r => {
+    const t = r.trocas.map(x => `plano ${String(x.n).padStart(2, "0")} → ${x.cena || "nenhuma cena coube, troque à mão"}`);
+    return `${pl.cena} marcada ⛔: não entra mais em nenhuma geração (libere na Triagem). ${t.join(", ")}.`;
+  });
+  if (r?.triagem) sincronizarCena(r.triagem.cena, r.triagem.resumo);
+}
 async function abrirTroca(pl) {
   $("#tr-titulo").textContent = `Trocar a cena do plano ${String(pl.n).padStart(2, "0")} (${fmtS(pl.dur_saida)})`;
   const box = $("#tr-lista");
@@ -828,12 +854,22 @@ async function abrirTroca(pl) {
     box.innerHTML = r.cenas.length ? "" : '<div class="vazio">Nenhuma outra cena tem material para esta duração.</div>';
     for (const c of r.cenas) {
       const b = document.createElement("button");
-      b.className = "tr-cena" + (c.selecionada ? "" : " fora") + (c.usada ? " usada" : "");
+      b.className = "tr-cena" + (c.selecionada ? "" : " fora") + (c.usada ? " usada" : "") + (c.sugerida ? " sugerida" : "");
       b.innerHTML = `<div class="img" style="background-image:url('${c.miniatura ? arq("_saida/triagem/" + c.miniatura) : ""}')">
-          <span class="nota">${c.nota.toFixed(1)}</span>${c.estrela ? '<span class="tag">★</span>' : ""}</div>
+          <span class="nota">${c.nota.toFixed(1)}</span>${c.estrela ? '<span class="tag">★</span>' : ""}
+          ${c.sugerida ? '<span class="sug">sugerida</span>' : ""}
+          <span class="ic proibe" role="button" title="não usar esta cena: marca ⛔ na triagem (fica fora de todas as gerações)">⛔</span></div>
         <div><b>${c.id}</b> <span class="mudo">${curto(c.arquivo)} · ${c.duracao.toFixed(1)}s</span></div>
-        <div class="mudo">${esc(c.manobra || "")}${c.usada ? " · já no vídeo" : ""}${c.selecionada ? "" : " · fora da seleção"}</div>`;
+        <div class="mudo">${esc(c.manobra || "")}${c.usada ? " · já no vídeo" : ""}${c.selecionada ? "" : " · fora da seleção"}${c.saiu ? " · já passou por este plano" : ""}</div>
+        ${c.sugerida ? `<div class="motivo">${esc(c.motivo)}</div>` : ""}`;
       b.onclick = () => { $("#trocar").close(); editarPlano({ acao: "trocar", n: pl.n, cena: c.id }); };
+      $(".proibe", b).onclick = async ev => {
+        ev.stopPropagation();
+        const cena = E.voo?.triagem?.cenas?.find(x => x.id === c.id);
+        const ok = cena ? await editarCena(cena, { nunca: true })
+          : await api("/api/triagem/cena", { pasta: E.pasta, id: c.id, nunca: true }).then(() => true, e => { aviso(e.message); return false; });
+        if (ok) { b.remove(); aviso(`${c.id} marcada ⛔: não entra mais em nenhuma geração (libere na Triagem).`, "info", 4000); }
+      };
       box.appendChild(b);
     }
   } catch (e) { box.innerHTML = `<div class="vazio">${esc(e.message)}</div>`; }
