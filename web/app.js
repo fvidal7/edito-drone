@@ -14,7 +14,8 @@ const E = {
   ordem: guardado("t-ordem", "voo"),
   formato: guardado("formato", "reels"),
   cor: guardado("cor", { look: "natural", intensidade: 1, lut: "", lut_intensidade: 0.7 }),
-  sb: null,        // storyboard (rascunho do plano) do formato atual
+  sb: null,        // storyboard (rascunho do plano) do formato atual (do recorte, se houver um escolhido)
+  recorte: "",     // recorte escolhido ("" = triagem geral): vale para Triagem, Gerar vídeo e Takes
   aposJob: null,
 };
 
@@ -87,6 +88,8 @@ async function carregarVoo() {
   catch (e) { aviso(e.message); E.voo = null; return; }
   infoVoo();
   aplicarProjeto(E.voo.projeto || {});
+  E.recorte = guardado("recorte:" + E.pasta, "");
+  renderRecortes();
   renderTriagem(); renderCorRes(); renderFinais();
   carregarStoryboard();
   if ($("#aba-vertical").classList.contains("ativa")) carregarVertical();
@@ -186,20 +189,22 @@ function cartaoCena(c) {
         <button class="ic estrela" title="★ obrigatória nos vídeos">${c.estrela ? "★" : "☆"}</button>
         <button class="ic play" title="abrir o player: ver o trecho e ajustar início/fim">▶</button>
       </span>
+      <span class="rec-tag" title="está no recorte escolhido">✂ recorte</span>
       <span class="scrub"></span>
     </div>
     <div class="info"><b>${c.id}</b>${c.manual ? ' <span class="manual" title="escolhida ou ajustada à mão">✎</span>' : ""}
       <span class="mudo">${curto(c.arquivo)} · ${c.inicio.toFixed(1)}–${c.fim.toFixed(1)}s (${c.duracao.toFixed(1)}s)</span>
       <div class="estado"></div></div>`;
   const atualizar = () => {
-    d.className = "cena " + estadoCena(c) + (c.estrela ? " estrela" : "");
+    d.className = "cena " + estadoCena(c) + (c.estrela ? " estrela" : "") + (noRecorte(c) ? " no-recorte" : "");
     d.dataset.estado = c.selecionada ? "sel" : "desc";
     $(".estado", d).textContent = textoEstado(c);
     $(".ic.estrela", d).textContent = c.estrela ? "★" : "☆";
   };
   d.atualizar = atualizar;
   atualizar();
-  d.onclick = () => editarCena(c, { selecionada: !c.selecionada });
+  // com um recorte escolhido, o clique põe/tira a cena do recorte (Shift: o arquivo inteiro); sem, inclui/tira
+  d.onclick = ev => recorteAtual() ? alternarRecorte(c, ev.shiftKey) : editarCena(c, { selecionada: !c.selecionada });
   $(".ic.estrela", d).onclick = ev => { ev.stopPropagation(); editarCena(c, { estrela: !c.estrela }); };
   $(".ic.play", d).onclick = ev => { ev.stopPropagation(); abrirEditor(c); };
   // scrub: passar o mouse percorre o trecho pelas miniaturas em cache
@@ -222,6 +227,7 @@ async function editarCena(c, mudancas) {
     E.voo.triagem.resumo = r.resumo;
     if (r.cenas) {  // trecho mudou: pode ter surgido a cena "cortado à mão" ou sumido uma vizinha
       E.voo.triagem.cenas = r.cenas.map(x => x.id === c.id ? Object.assign(c, x) : x);
+      await atualizarRecortes();
       renderTriagem();
     } else {
       $(`#grade-triagem .cena[data-id="${c.id}"]`)?.atualizar();
@@ -254,7 +260,8 @@ function aplicarFiltro() {
   const porId = Object.fromEntries((E.voo?.triagem?.cenas || []).map(c => [c.id, c]));
   $$("#grade-triagem .cena").forEach(d => {
     const c = porId[d.dataset.id];
-    const ok = E.filtro === "todas" || (E.filtro === "estrela" ? c?.estrela : d.dataset.estado === E.filtro);
+    const ok = E.filtro === "todas" || (E.filtro === "estrela" ? c?.estrela
+      : E.filtro === "recorte" ? c && noRecorte(c) : d.dataset.estado === E.filtro);
     d.classList.toggle("oculto", !ok);
   });
 }
@@ -263,6 +270,93 @@ $$("#filtro-triagem button").forEach(b => b.onclick = () => {
   $$("#filtro-triagem button").forEach(x => x.classList.toggle("ativo", x === b));
   aplicarFiltro();
 });
+// ------------------------------------------------------------------ recortes (cenas de um vídeo à parte)
+const recorteAtual = () => (E.voo?.recortes || []).find(r => r.recorte === E.recorte) || null;
+const noRecorte = c => !!recorteAtual()?.ids.includes(c.id);
+function renderRecortes() {
+  const lista = E.voo?.recortes || [];
+  if (E.recorte && !lista.some(r => r.recorte === E.recorte)) E.recorte = "";
+  for (const sel of $$(".sel-recorte")) {
+    sel.innerHTML = "";
+    sel.add(new Option(sel.id === "t-recorte" ? "triagem (usar / não usar)" : "selecionadas na triagem (vídeo geral)", ""));
+    for (const r of lista) sel.add(new Option(`✂ ${r.nome} (${r.cenas} cena${r.cenas === 1 ? "" : "s"})`, r.recorte));
+    if (sel.id === "t-recorte" && E.voo?.triagem) sel.add(new Option("+ novo recorte…", "__novo"));
+    sel.value = E.recorte;
+  }
+  const r = recorteAtual();
+  document.body.classList.toggle("com-recorte", !!r);
+  $("#bt-recorte-apagar").hidden = $("#f-recorte").hidden = !r;
+  if (!r && E.filtro === "recorte") {
+    E.filtro = "todas";
+    $$("#filtro-triagem button").forEach(x => x.classList.toggle("ativo", x.dataset.f === "todas"));
+  }
+  const faixa = $("#faixa-recorte");
+  faixa.hidden = !r;
+  if (r) faixa.innerHTML = `Escolhendo cenas para o recorte <b>✂ ${esc(r.nome)}</b>: clique numa cena para pôr ou tirar
+    (<b>Shift</b>+clique = todas as cenas do mesmo arquivo). O usar/não usar da triagem não muda.
+    · <span>${r.cenas} cena${r.cenas === 1 ? "" : "s"} · ${fmtS(r.duracao_s)} de material</span>`
+    + (r.nunca ? ` · <span class="alerta">${r.nunca} marcada${r.nunca > 1 ? "s" : ""} ⛔ fica${r.nunca > 1 ? "m" : ""} de fora</span>` : "");
+  infoRecorte();
+  if (ED.cena) atualizarEditor();
+}
+// quanto material o recorte tem para o vídeo pedido (pouco material = cenas repetidas em outros trechos)
+function infoRecorte() {
+  const r = recorteAtual(), el = $("#m-recorte-info");
+  if (!r) { el.innerHTML = ""; return; }
+  const horiz = E.formato !== "reels";
+  const n = horiz ? r.horizontais : r.cenas, mat = horiz ? r.duracao_horizontais_s : r.duracao_s;
+  const dur = +$("#m-duracao").value;
+  el.innerHTML = `<b>✂ ${esc(r.nome)}</b>: ${n} cena${n === 1 ? "" : "s"}${horiz ? " horizontais" : ""} · ${fmtS(mat)} de material`
+    + (!n ? ` · <span class="alerta">nenhuma cena pode entrar neste formato</span>`
+      : mat < dur ? ` · <span class="alerta">pouco para ${dur} s: as cenas vão se repetir em outros trechos — diminua a duração ou ponha mais cenas</span>` : "");
+}
+async function escolherRecorte(v) {
+  if (v === "__novo") {
+    renderRecortes();  // volta o seletor para o que estava enquanto pergunta o nome
+    const nome = prompt("Nome do recorte (ex.: motoqueiro azul):");
+    if (!nome || !nome.trim()) return;
+    try {
+      const r = await api("/api/recortes", { pasta: E.pasta, acao: "criar", nome });
+      E.voo.recortes = r.recortes; v = r.criado;
+      aviso("Recorte criado: clique nas cenas que entram nele (Shift+clique pega o arquivo inteiro).", "info", 6000);
+    } catch (e) { aviso(e.message); return; }
+  }
+  E.recorte = v || ""; guardar("recorte:" + E.pasta, E.recorte);
+  renderRecortes();
+  $$("#grade-triagem .cena").forEach(d => d.atualizar?.());
+  aplicarFiltro();
+  carregarStoryboard();
+}
+$$(".sel-recorte").forEach(sel => sel.onchange = () => escolherRecorte(sel.value));
+async function atualizarRecortes() {
+  if (!E.pasta) return;
+  try { E.voo.recortes = (await api(`/api/recortes?pasta=${enc(E.pasta)}`)).recortes; renderRecortes(); }
+  catch (e) { aviso(e.message); }
+}
+async function alternarRecorte(c, arquivoInteiro = false) {
+  const r = recorteAtual(); if (!r) return;
+  const incluir = !noRecorte(c);
+  // arquivo inteiro: sem as ⛔ e sem os pedaços que você mesmo cortou de uma cena
+  const ids = arquivoInteiro ? E.voo.triagem.cenas.filter(x => x.arquivo === c.arquivo
+    && (!incluir || (!x.nunca && x.motivo !== "cortado à mão"))).map(x => x.id) : [c.id];
+  try {
+    const res = await api("/api/recortes", { pasta: E.pasta, acao: "cenas", recorte: r.recorte, ids, incluir });
+    E.voo.recortes = res.recortes;
+    renderRecortes();
+    $$("#grade-triagem .cena").forEach(d => d.atualizar?.());
+    aplicarFiltro();
+    if (incluir && c.nunca && !arquivoInteiro) aviso(`${c.id} está marcada ⛔ na triagem: fica no recorte, mas não entra no vídeo até você liberar.`, "erro", 6000);
+  } catch (e) { aviso(e.message); }
+}
+$("#bt-recorte-apagar").onclick = async () => {
+  const r = recorteAtual(); if (!r) return;
+  if (!confirm(`Apagar o recorte "${r.nome}"?\nSai a lista de cenas dele e o storyboard. A triagem e os vídeos prontos não mudam.`)) return;
+  try {
+    const res = await api("/api/recortes", { pasta: E.pasta, acao: "apagar", recorte: r.recorte });
+    E.voo.recortes = res.recortes;
+    escolherRecorte("");
+  } catch (e) { aviso(e.message); }
+};
 $("#t-ordem").onchange = e => { E.ordem = e.target.value; guardar("t-ordem", E.ordem); renderTriagem(); };
 $("#bt-triagem").onclick = () => {
   if (!exigeVoo()) return;
@@ -305,6 +399,13 @@ function atualizarEditor() {
   $("#ed-sel").textContent = c.selecionada ? "Tirar do vídeo" : "Incluir no vídeo";
   $("#ed-estrela").classList.toggle("ativo", !!c.estrela);
   $("#ed-nunca").classList.toggle("ativo", !!c.nunca);
+  const rec = recorteAtual(), dentro = noRecorte(c);
+  $("#ed-recorte").hidden = !rec;
+  if (rec) {
+    $("#ed-recorte").textContent = dentro ? `✂ Tirar do recorte` : `✂ Pôr no recorte`;
+    $("#ed-recorte").title = `recorte "${rec.nome}": não muda o usar/não usar`;
+    $("#ed-recorte").classList.toggle("ativo", dentro);
+  }
   const comp = c.metricas?.componentes || {};
   $("#ed-info").textContent = `${textoEstado(c)} · ` + Object.entries(comp).map(([k, v]) => `${k} ${(+v).toFixed(2)}`).join(" · ");
   // linha do tempo do take: as outras cenas do mesmo arquivo em cinza, esta em destaque
@@ -352,6 +453,7 @@ $("#ed-salvar").onclick = async () => {
 $("#ed-sel").onclick = () => editarCena(ED.cena, { selecionada: !ED.cena.selecionada });
 $("#ed-estrela").onclick = () => editarCena(ED.cena, { estrela: !ED.cena.estrela });
 $("#ed-nunca").onclick = () => editarCena(ED.cena, { nunca: !ED.cena.nunca });
+$("#ed-recorte").onclick = () => alternarRecorte(ED.cena);
 function vizinha(passo) {
   const lista = cenasOrdenadas().filter(c => !$(`#grade-triagem .cena[data-id="${c.id}"]`)?.classList.contains("oculto"));
   const k = lista.indexOf(lista.find(c => c.id === ED.cena.id));
@@ -529,7 +631,7 @@ function montarFormato() {
   }
   $("#m-inicio_musica").addEventListener("change", analisarMusica);
   montarOnda();
-  $("#m-duracao").oninput = e => { $("#o-duracao").textContent = e.target.value; analisarMusica(); marcarDesatualizado(); };
+  $("#m-duracao").oninput = e => { $("#o-duracao").textContent = e.target.value; analisarMusica(); infoRecorte(); marcarDesatualizado(); };
   $("#m-plano_min").oninput = () => { ajustarPlanos("min"); marcarDesatualizado(); };
   $("#m-plano_max").oninput = () => { ajustarPlanos("max"); marcarDesatualizado(); };
   $("#m-musica").addEventListener("change", analisarMusica);
@@ -545,6 +647,7 @@ function aplicarFormato(reset) {
   if (reset) { $("#m-plano_min").value = c.pmin; $("#m-plano_max").value = c.pmax; }
   ajustarPlanos();
   analisarMusica();
+  infoRecorte();
   if (reset) carregarStoryboard();
 }
 function ajustarPlanos(mexeu) {
@@ -686,7 +789,7 @@ function opcoesPlano() {
 }
 function opcoesRender() {
   const o = { ...opcoesCor(), titulo: $("#m-titulo").value.trim(), subtitulo: $("#m-subtitulo").value.trim(),
-    sem_fade: $("#m-sem_fade").checked, do_storyboard: true };
+    sem_fade: $("#m-sem_fade").checked, do_storyboard: true, recorte: E.recorte };
   if (E.formato !== "reels") o.resolucao = E.formato === "youtube1080" ? "1080" : "4k";
   return o;
 }
@@ -710,8 +813,12 @@ function marcarDesatualizado() { if (E.sb?.plano) renderStoryboard(); }
 // ------------------------------------------------------------------ storyboard
 async function carregarStoryboard() {
   if (!E.pasta || !E.voo?.triagem) { E.sb = null; renderStoryboard(); return; }
-  try { E.sb = await api(`/api/plano?pasta=${enc(E.pasta)}&formato=${E.formato}`); }
-  catch (e) { E.sb = null; aviso(e.message); }
+  const chave = [E.pasta, E.formato, E.recorte].join("|");
+  let sb = null;
+  try { sb = await api(`/api/plano?pasta=${enc(E.pasta)}&formato=${E.formato}&recorte=${enc(E.recorte)}`); }
+  catch (e) { aviso(e.message); }
+  if (chave !== [E.pasta, E.formato, E.recorte].join("|")) return;  // trocou de formato/recorte enquanto carregava
+  E.sb = sb;
   renderStoryboard();
 }
 const ocupado = { v: false };
@@ -719,7 +826,7 @@ async function editarPlano(corpo, msg) {
   if (ocupado.v) return;
   ocupado.v = true; $("#storyboard").classList.add("ocupado");
   try {
-    const r = await api("/api/plano/editar", { pasta: E.pasta, formato: E.formato, ...corpo });
+    const r = await api("/api/plano/editar", { pasta: E.pasta, formato: E.formato, recorte: E.recorte, ...corpo });
     E.sb = r;
     renderStoryboard();
     if (msg) aviso(typeof msg === "function" ? msg(r) : msg, "info", typeof msg === "function" ? 6000 : 3000);
@@ -735,7 +842,7 @@ async function montarStoryboard(nova = false) {
   ocupado.v = true; $("#storyboard").classList.add("ocupado");
   $("#sb-resumo").textContent = "montando o storyboard…";
   try {
-    E.sb = await api("/api/plano/montar", { pasta: E.pasta, formato: E.formato, opcoes: o, nova });
+    E.sb = await api("/api/plano/montar", { pasta: E.pasta, formato: E.formato, recorte: E.recorte, opcoes: o, nova });
     renderStoryboard();
     return true;
   } catch (e) { aviso(e.message); renderStoryboard(); return false; }
@@ -746,7 +853,8 @@ function renderStoryboard() {
   $("#bt-regerar").disabled = $("#bt-previa").disabled = !p;
   if (!p) {
     $("#sb-resumo").textContent = "";
-    vazio(box, E.voo?.triagem ? "Clique em <b>Montar storyboard</b> para ver o plano antes de renderizar (leva segundos)."
+    vazio(box, E.voo?.triagem ? (recorteAtual() ? `Storyboard do recorte <b>✂ ${esc(recorteAtual().nome)}</b>: ` : "")
+      + "Clique em <b>Montar storyboard</b> para ver o plano antes de renderizar (leva segundos)."
       : "Rode a triagem primeiro.");
     $("#sb-previa").innerHTML = "";
     return;
@@ -754,7 +862,8 @@ function renderStoryboard() {
   const trav = p.planos.filter(x => x.travado).length;
   const proibidos = (E.sb.visual || []).filter(v => v.nunca).length;
   const velho = desatualizado();
-  $("#sb-resumo").innerHTML = `${esc(p.musica.split("\\").pop())} · ${fmtS(p.duracao)} · ${p.planos.length} planos · versão ${p.versao_montagem}`
+  $("#sb-resumo").innerHTML = (p.recorte ? `<span class="rec">✂ ${esc(p.recorte_nome || p.recorte)}</span> · ` : "")
+    + `${esc(p.musica.split("\\").pop())} · ${fmtS(p.duracao)} · ${p.planos.length} planos · versão ${p.versao_montagem}`
     + (p.trecho?.descricao ? ` · <span title="onde o trecho da música começa e termina">${esc(p.trecho.descricao)}</span>` : "")
     + (trav ? ` · ${trav} travado${trav > 1 ? "s" : ""}` : "") + (p.editado ? " · editado à mão" : "")
     + (p.final ? ` · <span class="ok">gerado</span>` : "")
@@ -850,7 +959,7 @@ async function abrirTroca(pl) {
   box.innerHTML = '<div class="mudo">carregando…</div>';
   $("#trocar").showModal();
   try {
-    const r = await api(`/api/plano/sugestoes?pasta=${enc(E.pasta)}&formato=${E.formato}&n=${pl.n}`);
+    const r = await api(`/api/plano/sugestoes?pasta=${enc(E.pasta)}&formato=${E.formato}&recorte=${enc(E.recorte)}&n=${pl.n}`);
     box.innerHTML = r.cenas.length ? "" : '<div class="vazio">Nenhuma outra cena tem material para esta duração.</div>';
     for (const c of r.cenas) {
       const b = document.createElement("button");
@@ -860,7 +969,7 @@ async function abrirTroca(pl) {
           ${c.sugerida ? '<span class="sug">sugerida</span>' : ""}
           <span class="ic proibe" role="button" title="não usar esta cena: marca ⛔ na triagem (fica fora de todas as gerações)">⛔</span></div>
         <div><b>${c.id}</b> <span class="mudo">${curto(c.arquivo)} · ${c.duracao.toFixed(1)}s</span></div>
-        <div class="mudo">${esc(c.manobra || "")}${c.usada ? " · já no vídeo" : ""}${c.selecionada ? "" : " · fora da seleção"}${c.saiu ? " · já passou por este plano" : ""}</div>
+        <div class="mudo">${esc(c.manobra || "")}${c.usada ? " · já no vídeo" : ""}${c.selecionada ? "" : (E.sb?.plano?.recorte ? " · fora do recorte" : " · fora da seleção")}${c.saiu ? " · já passou por este plano" : ""}</div>
         ${c.sugerida ? `<div class="motivo">${esc(c.motivo)}</div>` : ""}`;
       b.onclick = () => { $("#trocar").close(); editarPlano({ acao: "trocar", n: pl.n, cena: c.id }); };
       $(".proibe", b).onclick = async ev => {
@@ -914,7 +1023,7 @@ $("#bt-gerar").onclick = async () => {
 $("#bt-takes").onclick = () => {
   if (!exigeTriagem()) return;
   rodar("takes", { ...opcoesCor(), formato: $("#k-formato").value, uhd: $("#k-uhd").checked,
-    normalizar: $("#k-normalizar").checked });
+    normalizar: $("#k-normalizar").checked, recorte: E.recorte });
 };
 $("#bt-abrir-takes").onclick = () => abrir("_saida/takes");
 
@@ -923,7 +1032,7 @@ E.marcados = [];  // nomes dos vídeos marcados para comparar (no máximo 2)
 const fpsTexto = fps => { const [a, b] = String(fps).split("/").map(Number); return (a / (b || 1)).toFixed(3).replace(/\.?0+$/, "").replace(".", ","); };
 function blocoFinal(f, grande = false) {
   const vert = f.formato ? f.formato === "reels" : f.nome.includes("_reels");
-  const meta = f.formato ? [f.formato, esc(f.musica), `versão ${f.versao}`, f.duracao ? fmtS(f.duracao) : "",
+  const meta = f.formato ? [f.recorte ? `<span class="rec">✂ ${esc(f.recorte)}</span>` : "", f.formato, esc(f.musica), `versão ${f.versao}`, f.duracao ? fmtS(f.duracao) : "",
     f.planos ? `${f.planos} planos` : "", f.fps && f.fps !== "30000/1001" ? `${fpsTexto(f.fps)} fps` : ""].filter(Boolean).join(" · ") : "";
   const marcado = E.marcados.includes(f.nome);
   return `<div class="final${marcado ? " marcado" : ""}${f.postado ? " postado" : ""}" data-nome="${esc(f.nome)}" ${grande ? `style="max-width:${vert ? 420 : 960}px"` : ""}>

@@ -5,16 +5,21 @@ migração automática, e as edições que a interface faz na triagem.
   planos/<formato>.json     rascunho da montagem (storyboard): o plano que o render lê
   <formato>/<musica>/montagem.json   o plano que gerou cada vídeo pronto
   projeto.json              ajustes do voo na interface (título, música, cor)
+  recortes/<recorte>/       um recorte (só algumas cenas, ex.: um motoqueiro): recorte.json, planos/<formato>.json
+                            e as versões geradas em <formato>/<musica>/ (ver recortes.py)
 """
 from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 
 from . import midia
 
 SCHEMA_MONTAGEM = 2   # 2: planos com batidas e trava (storyboard)
+PASTA_RECORTES = "recortes"
+SLUG_RECORTE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 
 
 # --------------------------------------------------------------------------- JSON
@@ -181,8 +186,16 @@ def editar_cena(doc: dict, id_: str, mudancas: dict) -> tuple[dict, list[tuple[s
 
 # --------------------------------------------------------------------------- montagem (plano)
 
-def arq_rascunho(pasta: Path, formato: str) -> Path:
-    return pasta / midia.PASTA_SAIDA / "planos" / f"{formato}.json"
+def dir_recorte(pasta: Path, recorte: str) -> Path:
+    """Pasta de um recorte em _saida/recortes. O nome vem da interface: só a-z, 0-9 e hífen."""
+    if not SLUG_RECORTE.fullmatch(recorte or ""):
+        raise midia.ErroMidia(f"nome de recorte inválido: {recorte!r}")
+    return pasta / midia.PASTA_SAIDA / PASTA_RECORTES / recorte
+
+
+def arq_rascunho(pasta: Path, formato: str, recorte: str | None = None) -> Path:
+    base = dir_recorte(pasta, recorte) if recorte else pasta / midia.PASTA_SAIDA
+    return base / "planos" / f"{formato}.json"
 
 
 def migrar_montagem(doc: dict) -> dict:
@@ -199,13 +212,15 @@ def migrar_montagem(doc: dict) -> dict:
     return doc
 
 
-def carregar_rascunho(pasta: Path, formato: str) -> dict | None:
+def carregar_rascunho(pasta: Path, formato: str, recorte: str | None = None) -> dict | None:
+    """Storyboard do formato: o geral do voo ou o de um recorte."""
     try:
-        doc = ler_json(arq_rascunho(pasta, formato))
+        doc = ler_json(arq_rascunho(pasta, formato, recorte))
     except ValueError:
         return None
     return migrar_montagem(doc) if doc else None
 
 
 def salvar_rascunho(pasta: Path, formato: str, doc: dict) -> None:
-    gravar_json(arq_rascunho(pasta, formato), doc)
+    """Grava no storyboard do recorte do plano (doc["recorte"]) ou no geral do voo."""
+    gravar_json(arq_rascunho(pasta, formato, doc.get("recorte")), doc)

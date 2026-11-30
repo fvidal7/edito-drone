@@ -251,6 +251,8 @@ def _montar_args(comando: str, o: dict) -> list[str]:
             a.append("--sem-camera-lenta")
     if comando in ("reels", "youtube", "takes") and o.get("normalizar") is False:
         a.append("--sem-normalizar")
+    if comando in ("reels", "youtube", "takes") and o.get("recorte"):
+        a.extend(["--recorte", _recorte(o["recorte"])])
     if comando == "reels" and not o.get("do_storyboard") and not o.get("previa"):
         txt("modo", "--modo")
     if comando == "youtube":
@@ -332,6 +334,7 @@ def api_voo():
         "pasta": str(pasta), "nome": pasta.name,
         "videos": len(midia.listar_videos(pasta)),
         "triagem": tri, "finais": finais, "cor": comparacoes, "projeto": _ler_projeto(pasta),
+        "recortes": _recortes(pasta, tri),
         "miniaturas": _miniaturas(pasta, tri),
         "espaco_livre_gb": round(midia.espaco_livre(pasta) / 1e9, 1),
     })
@@ -372,7 +375,7 @@ def _finais(pasta: Path) -> list[dict]:
                         versao=j.get("versao_montagem"), duracao=j.get("duracao"), planos=len(j.get("planos", [])),
                         bpm=j.get("bpm"), postado=j.get("postado"), renderizado_em=j.get("renderizado_em"),
                         fps=j.get("fps"), trecho=(j.get("trecho") or {}).get("descricao"), cor=j.get("cor"),
-                        titulo=j.get("titulo"))
+                        titulo=j.get("titulo"), recorte=j.get("recorte_nome") or j.get("recorte"))
         out.append(item)
     return out
 
@@ -453,6 +456,64 @@ def api_proxy():
     return jsonify({"rel": _rel(pasta, arq), "mtime": arq.stat().st_mtime})
 
 
+# --------------------------------------------------------------------------- recortes
+
+def _recorte(valor: str | None) -> str | None:
+    """Nome curto de um recorte vindo da tela (None = triagem geral)."""
+    if not valor:
+        return None
+    if not projeto.SLUG_RECORTE.fullmatch(str(valor)):
+        abort(400, "recorte inválido")
+    return str(valor)
+
+
+def _recortes(pasta: Path, tri: dict | None) -> list[dict]:
+    from dronetools import recortes
+
+    cenas = (tri or {}).get("cenas", [])
+    return [recortes.resumo(r, cenas) for r in recortes.listar(pasta)]
+
+
+@app.get("/api/recortes")
+def api_recortes_lista():
+    pasta = _pasta(request.args.get("pasta"))
+    tri = _ler_json(projeto.arq_triagem(pasta))
+    return jsonify({"recortes": _recortes(pasta, tri)})
+
+
+@app.post("/api/recortes")
+def api_recortes():
+    """Recortes do voo: criar, apagar, pôr/tirar cenas. Não mexe na triagem (usar/não usar, ★, ⛔) nem no
+    gabarito: tirar uma cena boa do recorte não quer dizer que ela é ruim."""
+    from dronetools import recortes
+
+    d = request.get_json()
+    pasta = _pasta(d.get("pasta"))
+    acao = d.get("acao")
+    if acao not in ("criar", "apagar", "cenas"):
+        abort(400, "ação inválida")
+    with _trava_triagem:
+        tri = _ler_json(projeto.arq_triagem(pasta)) or abort(404, "rode a triagem primeiro")
+        projeto.migrar_triagem(tri)
+        criado = None
+        try:
+            if acao == "criar":
+                criado = recortes.criar(pasta, str(d.get("nome") or ""))["recorte"]
+            elif acao == "apagar":
+                if JOB.rodando:
+                    abort(409, "aguarde a tarefa atual terminar")
+                recortes.apagar(pasta, _recorte(d.get("recorte")) or abort(400, "recorte não informado"))
+            else:
+                ids = d.get("ids")
+                if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+                    abort(400, "ids inválidos")
+                rec = recortes.carregar(pasta, _recorte(d.get("recorte")) or abort(400, "recorte não informado"))
+                recortes.salvar(pasta, recortes.alterar(rec, tri["cenas"], ids, bool(d.get("incluir"))))
+        except midia.ErroMidia as e:
+            abort(422, str(e))
+    return jsonify({"recortes": _recortes(pasta, tri), "criado": criado})
+
+
 # --------------------------------------------------------------------------- storyboard (plano editável)
 
 _trava_plano = threading.Lock()
@@ -495,7 +556,7 @@ def _plano_para_tela(pasta: Path, doc: dict | None) -> dict:
         visual.append({"img": _rel(pasta, img) if img else None, "x": x,
                        "manobra": (c or {}).get("manobra", ""), "estrela": bool((c or {}).get("estrela")),
                        "nunca": bool((c or {}).get("nunca")), "sumiu": c is None, "curto": midia.nome_curto(p["arquivo"])})
-    previa = projeto.arq_rascunho(pasta, doc["formato"]).with_name(f"{doc['formato']}_previa.mp4")
+    previa = projeto.arq_rascunho(pasta, doc["formato"], doc.get("recorte")).with_name(f"{doc['formato']}_previa.mp4")
     return {"plano": doc, "visual": visual, "resumo": montagem.resumo_plano(doc).strip(),
             "previa": {"rel": _rel(pasta, previa), "mtime": previa.stat().st_mtime} if previa.exists() else None}
 
@@ -504,7 +565,8 @@ def _plano_para_tela(pasta: Path, doc: dict | None) -> dict:
 def api_plano():
     pasta = _pasta(request.args.get("pasta"))
     formato = _formato(request.args.get("formato"))
-    return jsonify(_plano_para_tela(pasta, projeto.carregar_rascunho(pasta, formato)))
+    recorte = _recorte(request.args.get("recorte"))
+    return jsonify(_plano_para_tela(pasta, projeto.carregar_rascunho(pasta, formato, recorte)))
 
 
 @app.post("/api/plano/montar")
@@ -515,6 +577,7 @@ def api_plano_montar():
     d = request.get_json()
     pasta = _pasta(d.get("pasta"))
     formato = _formato(d.get("formato"))
+    recorte = _recorte(d.get("recorte"))
     o = d.get("opcoes") or {}
     musica = Path(o.get("musica") or "")
     if musica.suffix.lower() not in EXTENSOES_AUDIO:
@@ -524,7 +587,7 @@ def api_plano_montar():
         v = o.get(k)
         return float(v) if v not in (None, "") else padrao
     with _trava_plano:
-        atual = projeto.carregar_rascunho(pasta, formato)
+        atual = projeto.carregar_rascunho(pasta, formato, recorte)
         versao = "nova" if d.get("nova") else int((atual or {}).get("versao_montagem", 1))
         try:
             doc = montagem.montar_plano(
@@ -534,14 +597,14 @@ def api_plano_montar():
                 o.get("ordem") if o.get("ordem") in ("musica", "voo") else "musica",
                 o.get("normalizar") is not False, atual,
                 str(o.get("fps")) if str(o.get("fps")) in montagem.FPS_SAIDA else "30",
-                bool(o.get("conform")), o.get("camera_lenta") is not False)
+                bool(o.get("conform")), o.get("camera_lenta") is not False, recorte)
         except (TypeError, ValueError):
             abort(400, "opções inválidas")
         except midia.ErroMidia as e:
             abort(422, str(e))
         projeto.salvar_rascunho(pasta, formato, doc)
     gabarito.registrar(pasta, "storyboard_montar", None, formato=formato, versao=doc["versao_montagem"],
-                       planos=[p["cena"] for p in doc["planos"]])
+                       planos=[p["cena"] for p in doc["planos"]], **({"recorte": recorte} if recorte else {}))
     return jsonify(_plano_para_tela(pasta, doc))
 
 
@@ -554,6 +617,7 @@ def api_plano_editar():
     d = request.get_json()
     pasta = _pasta(d.get("pasta"))
     formato = _formato(d.get("formato"))
+    recorte = _recorte(d.get("recorte"))
     acao = d.get("acao")
     if acao not in ("travar", "mover", "batidas", "trocar", "sugerir", "nunca", "regerar"):
         abort(400, "ação inválida")
@@ -562,7 +626,7 @@ def api_plano_editar():
     extra: dict = {}
     eventos_cena: list = []
     with _trava_plano:
-        doc = projeto.carregar_rascunho(pasta, formato) or abort(404, "monte o storyboard primeiro")
+        doc = projeto.carregar_rascunho(pasta, formato, recorte) or abort(404, "monte o storyboard primeiro")
         try:
             if acao == "nunca":
                 id_cena = montagem._plano_n(doc, int(d["n"]))["cena"]
@@ -605,7 +669,7 @@ def api_plano_editar():
         gabarito.registrar(pasta, evento, cena, **ex, origem="storyboard")
     gabarito.registrar(pasta, f"storyboard_{acao}", None, formato=formato, versao=doc["versao_montagem"],
                        **{("id_cena" if k == "cena" else k): d[k] for k in ("n", "para", "batidas", "cena", "travado")
-                          if k in d})
+                          if k in d}, **({"recorte": recorte} if recorte else {}))
     return jsonify(_plano_para_tela(pasta, doc) | extra)
 
 
@@ -615,7 +679,8 @@ def api_plano_sugestoes():
 
     pasta = _pasta(request.args.get("pasta"))
     formato = _formato(request.args.get("formato"))
-    doc = projeto.carregar_rascunho(pasta, formato) or abort(404, "monte o storyboard primeiro")
+    recorte = _recorte(request.args.get("recorte"))
+    doc = projeto.carregar_rascunho(pasta, formato, recorte) or abort(404, "monte o storyboard primeiro")
     try:
         ctx = montagem.contexto(pasta, doc)
         lista = montagem.sugestoes(ctx, doc, int(request.args.get("n", 1)))
@@ -686,7 +751,7 @@ def api_final_apagar():
 def _pastas_espaco(pasta: Path) -> dict[str, Path]:
     saida = pasta / midia.PASTA_SAIDA
     return {"cache_planos": saida / "cache_planos", "proxy": saida / "triagem" / "proxy",
-            "previas": saida / "planos"}
+            "previas": saida}  # as *_previa.mp4 do voo (planos/) e dos recortes (recortes/<recorte>/planos/)
 
 
 def _tamanho(d: Path, so_previas: bool = False) -> tuple[int, int]:
@@ -728,7 +793,7 @@ def api_espaco_liberar():
         if alvo is None or not alvo.is_dir():
             continue
         if k == "previas":
-            for x in alvo.glob("*_previa.mp4"):
+            for x in alvo.rglob("*_previa.mp4"):
                 x.unlink(missing_ok=True)
         else:
             shutil.rmtree(alvo, ignore_errors=True)

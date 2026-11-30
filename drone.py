@@ -12,6 +12,8 @@
     python drone.py plano <pasta> --formato reels --musica x.mp3 [--versao nova | --regerar]   # só planeja
     python drone.py reels <pasta> --do-storyboard [--previa] --look natural   # renderiza o storyboard
     python drone.py takes <pasta> --look natural [--formato original|vertical|horizontal] [--uhd]
+    python drone.py recortes <pasta>       # lista os recortes do voo (criados na aba Triagem)
+    ... reels/youtube/plano/takes aceitam --recorte <nome>: só as cenas daquele recorte (ex.: um motoqueiro)
 
 Saídas em <pasta>/_saida/; os vídeos prontos vão para Documents/Drone/videos prontos IA
 (DRONE_PASTA_FINAIS troca). Os vídeos originais nunca são alterados.
@@ -150,7 +152,7 @@ def _montar(args, formato: str) -> int:
     fade = 0.0 if args.sem_fade else 0.6
     if args.do_storyboard or args.previa:
         montagem.executar_rascunho(pasta, formato, _tratamento(args, pasta), args.titulo, args.subtitulo, fade,
-                                   previa=args.previa)
+                                   previa=args.previa, recorte=args.recorte)
         return 0
     if not args.musica:
         raise midia.ErroMidia("escolha a música (--musica) ou use --do-storyboard")
@@ -158,7 +160,7 @@ def _montar(args, formato: str) -> int:
     montagem.executar(pasta, formato, Path(args.musica), args.duracao, args.inicio_musica, _tratamento(args, pasta),
                       args.rampa if args.speed_ramp else 1.0, args.lento, p_min, p_max, getattr(args, "modo", "fixo"),
                       args.titulo, args.subtitulo, fade, _versao(args.versao), args.ordem, not args.sem_normalizar,
-                      args.fps, args.conform, not args.sem_camera_lenta)
+                      args.fps, args.conform, not args.sem_camera_lenta, args.recorte)
     return 0
 
 
@@ -168,7 +170,7 @@ def cmd_plano(args) -> int:
 
     pasta = Path(args.pasta).resolve()
     formato = {"youtube4k": "youtube"}.get(args.formato, args.formato)
-    atual = projeto.carregar_rascunho(pasta, formato)
+    atual = projeto.carregar_rascunho(pasta, formato, args.recorte)
     if args.regerar:
         if not atual:
             raise midia.ErroMidia("não há storyboard para regerar: monte um antes")
@@ -183,14 +185,14 @@ def cmd_plano(args) -> int:
         doc = montagem.montar_plano(pasta, formato, Path(args.musica), duracao, args.inicio_musica,
                                     args.rampa if args.speed_ramp else 1.0, args.lento, p_min, p_max, args.modo,
                                     _versao(args.versao), args.ordem, not args.sem_normalizar, atual, args.fps,
-                                    args.conform, not args.sem_camera_lenta)
+                                    args.conform, not args.sem_camera_lenta, args.recorte)
     projeto.salvar_rascunho(pasta, formato, doc)
     print(montagem.resumo_plano(doc))
     for p in doc["planos"]:
         print(f"  {p['n']:02d} {p['cena']} {midia.nome_curto(p['arquivo']):>6} @{p['inicio_fonte']:6.2f}s  "
               f"{p['batidas']:>2} batidas ({p['dur_saida']:.2f}s)  {p['velocidade']}"
               + ("  [travado]" if p.get("travado") else ""))
-    print(f"storyboard: {projeto.arq_rascunho(pasta, formato)}")
+    print(f"storyboard: {projeto.arq_rascunho(pasta, formato, args.recorte)}")
     return 0
 
 
@@ -207,8 +209,38 @@ def cmd_takes(args) -> int:
 
     pasta = Path(args.pasta)
     ids = [x.strip() for x in args.cenas.split(",")] if args.cenas else None
-    takes.executar(pasta, args.formato, ids, _tratamento(args, pasta), args.uhd, not args.sem_normalizar)
+    takes.executar(pasta, args.formato, ids, _tratamento(args, pasta), args.uhd, not args.sem_normalizar,
+                   args.recorte)
     return 0
+
+
+def cmd_recortes(args) -> int:
+    from dronetools import projeto, recortes
+
+    pasta = Path(args.pasta).resolve()
+    lista = recortes.listar(pasta)
+    if not lista:
+        print("nenhum recorte neste voo (crie na aba Triagem da interface)")
+        return 0
+    cenas = projeto.carregar_triagem(pasta)["cenas"]
+    for r in lista:
+        x = recortes.resumo(r, cenas)
+        print(f"  {x['recorte']:<24} {x['nome']}: {x['cenas']} cenas, {x['duracao_s']:.0f} s de material"
+              + (f" ({x['nunca']} ⛔ ficam de fora)" if x["nunca"] else "") + f"  [{', '.join(x['ids'])}]")
+    return 0
+
+
+def _arg_recorte(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--recorte", type=_nome_recorte,
+                   help="só as cenas deste recorte (veja: drone.py recortes <pasta>), selecionadas ou não; ⛔ fica fora")
+
+
+def _nome_recorte(txt: str) -> str:
+    from dronetools import projeto
+
+    if not projeto.SLUG_RECORTE.fullmatch(txt):
+        raise argparse.ArgumentTypeError("use o nome curto do recorte (a-z, 0-9 e hífen; veja drone.py recortes)")
+    return txt
 
 
 def _args_montagem(p: argparse.ArgumentParser, duracao: float, plano_min: float, plano_max: float) -> None:
@@ -237,6 +269,7 @@ def _args_montagem(p: argparse.ArgumentParser, duracao: float, plano_min: float,
     _args_velocidade(p)
     _args_cor(p)
     _arg_normalizar(p)
+    _arg_recorte(p)
 
 
 def _args_velocidade(p: argparse.ArgumentParser) -> None:
@@ -359,6 +392,7 @@ def main(argv: list[str] | None = None) -> int:
     pl.add_argument("--regerar", action="store_true",
                     help="outra versão do storyboard salvo: mantém os planos travados, sorteia o resto")
     _arg_normalizar(pl)
+    _arg_recorte(pl)
     pl.set_defaults(func=cmd_plano)
 
     k = sub.add_parser("takes", help="takes soltos tratados (cor + enquadramento), um arquivo por cena")
@@ -369,7 +403,12 @@ def main(argv: list[str] | None = None) -> int:
     k.add_argument("--uhd", action="store_true", help="horizontais em 4K H.265 10 bits (padrão: 1080p H.264)")
     _args_cor(k)
     _arg_normalizar(k)
+    _arg_recorte(k)
     k.set_defaults(func=cmd_takes)
+
+    rc = sub.add_parser("recortes", help="lista os recortes do voo (cenas escolhidas para um vídeo específico)")
+    rc.add_argument("pasta", help="pasta do voo (já triada)")
+    rc.set_defaults(func=cmd_recortes)
 
     args = ap.parse_args(argv)
     try:

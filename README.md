@@ -32,6 +32,17 @@ nem nas sugestões do storyboard. Ordene por ordem do voo, nota ou manobra; filt
 manual: rodar a triagem de novo mantém. O pedaço que você corta de uma cena vira uma cena "fora: cortado à
 mão", para não voltar como aprovado.
 
+**Recortes (vídeo de um assunto só).** Para um vídeo só com algumas cenas do voo — por exemplo, só os takes de
+um motoqueiro no Trilhão — escolha "Escolhendo para: + novo recorte…" na Triagem e dê um nome. Com o recorte
+escolhido, o clique põe/tira a cena **do recorte** (borda azul; **Shift**+clique pega todas as cenas do mesmo
+arquivo; o player também tem "✂ Pôr no recorte"), sem mexer no usar/não usar, nas ★ nem no gabarito. Em Gerar
+vídeo e Takes soltos, "Cenas: ✂ <recorte>" monta e renderiza só com as cenas dele — inclusive as que a
+triagem descartou (um take "rápido" pode ser o melhor da moto); as ⛔ continuam de fora. O recorte tem
+storyboard, prévia, versões (v2, v3…) e "postados" próprios, e o vídeo pronto leva o nome dele
+(`<voo>_<recorte>_<musica>_reels.mp4`). A tela avisa quando o material do recorte é pouco para a duração
+pedida (as cenas se repetem em outros trechos). Se a triagem rodar de novo, o recorte reencontra as cenas
+pelo trecho do arquivo.
+
 **Storyboard (Gerar vídeo).** "Montar storyboard" planeja em segundos, sem renderizar, e mostra os planos
 na ordem (com o recorte 9:16 de cada um no Reels). Arraste um plano pela imagem para mudar a ordem; **−/+**
 muda a duração em batidas da música; **⇄** troca a cena (sugestões com material para a duração, pela nota);
@@ -81,6 +92,10 @@ eels.json, editável) e depois renderizar
 .venv\Scripts\python drone.py reels   $voo --do-storyboard --look natural --titulo "Saquarema · RJ"
 .venv\Scripts\python drone.py youtube $voo --musica $mus --look natural --titulo "Saquarema · RJ" --duracao 60
 .venv\Scripts\python drone.py takes   $voo --look natural
+# recortes (criados na interface): reels/youtube/plano/takes aceitam --recorte <nome>
+.venv\Scripts\python drone.py recortes $voo
+.venv\Scripts\python drone.py plano   $voo --formato reels --musica $mus --recorte motoqueiro-azul
+.venv\Scripts\python drone.py reels   $voo --do-storyboard --look natural --recorte motoqueiro-azul
 ```
 
 ## Triagem
@@ -146,7 +161,8 @@ variável `EDITO_VOOS` (pastas separadas por `;`).
 | `planos\` | storyboard de cada formato (`reels.json`…) e a prévia rápida (`reels_previa.mp4`) |
 | `cache_planos\` | planos já renderizados, reaproveitados quando nada mudou (até ~3 GB; os mais antigos saem primeiro) |
 | `triagem\proxy\` | versões leves (540p) dos takes para o player da triagem |
-| `takes\` | takes soltos tratados |
+| `takes\` | takes soltos tratados (os de um recorte em `takes\<recorte>_<formato>_<cor>\`) |
+| `recortes\<recorte>\` | `recorte.json` (as cenas do recorte), `planos\` (storyboard e prévia dele) e as versões geradas em `reels\<musica>\`… |
 | `logs\` | log completo de cada tarefa rodada pela interface |
 | `projeto.json` | título, música e cor deste voo (a interface preenche sozinha) |
 

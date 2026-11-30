@@ -37,7 +37,9 @@
       <h1>Triagem</h1>
       <p>Divide os takes em cenas (e as tomadas longas por manobra), descarta decolagem/pouso, tremido, borrado e
          escuro, e dá nota a cada cena. Clique numa cena para incluir ou tirar; passe o mouse para ver o trecho;
-         <b>▶</b> abre o player para ajustar início e fim; <b>★</b> marca como obrigatória nos vídeos.</p>
+         <b>▶</b> abre o player para ajustar início e fim; <b>★</b> marca como obrigatória nos vídeos.
+         <b>✂ Recorte</b>: escolha só algumas cenas (ex.: os takes de um motoqueiro) para um vídeo à parte, sem mexer
+         no usar/não usar.</p>
     </header>
     <div class="barra">
       <button id="bt-triagem" class="pri">Rodar triagem</button>
@@ -61,6 +63,7 @@
         <button data-f="sel">Selecionadas</button>
         <button data-f="estrela">★</button>
         <button data-f="desc">Descartadas</button>
+        <button data-f="recorte" id="f-recorte" hidden>✂ No recorte</button>
       </div>
       <label class="inline">Ordem
         <select id="t-ordem">
@@ -69,7 +72,12 @@
           <option value="manobra">manobra</option>
         </select></label>
       <span id="resumo-triagem" class="mudo"></span>
+      <span class="espaco"></span>
+      <label class="inline" title="Triagem: o clique inclui/tira a cena dos vídeos gerais. Recorte: o clique põe/tira a cena só do recorte (um vídeo à parte, ex.: um motoqueiro)">Escolhendo para
+        <select id="t-recorte" class="sel-recorte"></select></label>
+      <button id="bt-recorte-apagar" class="sec mini" hidden title="apaga o recorte e o storyboard dele (vídeos prontos ficam)">apagar recorte</button>
     </div>
+    <div id="faixa-recorte" class="faixa-recorte" hidden></div>
     <details id="alertas-triagem" class="alertas" hidden><summary></summary><ul></ul></details>
     <div id="grade-triagem" class="grade"></div>
   </section>
@@ -122,6 +130,11 @@
       <p>Monta as melhores cenas cortando na batida da música. O storyboard mostra o plano antes de renderizar:
          arraste para mudar a ordem, troque cenas, mude a duração em batidas e trave os planos que quer manter.</p>
     </header>
+    <div class="barra">
+      <label class="inline" title="selecionadas na triagem = vídeo geral do voo; um recorte = só as cenas dele (crie na aba Triagem)">Cenas
+        <select id="m-recorte" class="sel-recorte"></select></label>
+      <span id="m-recorte-info" class="mudo"></span>
+    </div>
     <div class="cartoes" id="formatos">
       <button data-fmt="reels" class="ativo"><b>Reels / Shorts</b><span>9:16 · 1080x1920 · H.264 · 15-60s</span></button>
       <button data-fmt="youtube"><b>YouTube 4K</b><span>16:9 · 3840x2160 · H.265 10 bits</span></button>
@@ -195,6 +208,7 @@
           <option value="vertical">tudo 9:16 (Reels)</option>
           <option value="horizontal">só horizontais 16:9</option>
         </select></label>
+      <label>Cenas<select id="k-recorte" class="sel-recorte"></select></label>
       <label class="check"><input type="checkbox" id="k-uhd"> Horizontais em 4K (H.265)</label>
       <label class="check"><input type="checkbox" id="k-normalizar" checked> Igualar brilho entre as cenas</label>
     </div>
@@ -246,6 +260,7 @@
     <button id="ed-sel" class="sec"></button>
     <button id="ed-estrela" class="sec" title="obrigatória: entra em todos os vídeos deste voo">★ obrigatória</button>
     <button id="ed-nunca" class="sec" title="nunca usar: fica fora e não aparece nas sugestões do storyboard">⛔ nunca usar</button>
+    <button id="ed-recorte" class="sec rec" hidden></button>
     <span class="espaco"></span>
     <button id="ed-ant" class="sec mini" title="cena anterior (←)">‹ anterior</button>
     <button id="ed-prox" class="sec mini" title="próxima cena (→)">próxima ›</button>

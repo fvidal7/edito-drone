@@ -16,6 +16,7 @@ Saídas:
   _saida/<formato>/<musica>/clipes/NN_cXXX.mp4   planos limpos (sem título), se quiser ajustar no CapCut
   _saida/<formato>/<musica>/storyboard.jpg, montagem.json (o plano que gerou o vídeo)
   _saida/planos/<formato>.json, <formato>_previa.mp4   rascunho do storyboard e a prévia rápida
+  _saida/recortes/<recorte>/...   o mesmo para um recorte (só algumas cenas; ver recortes.py)
 """
 from __future__ import annotations
 
@@ -36,7 +37,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from . import cor, midia, progresso, projeto, ritmo, vertical
+from . import cor, midia, progresso, projeto, recortes, ritmo, vertical
 from .cor_preview import gamas_normalizacao
 from .projeto import carregar_triagem
 
@@ -616,7 +617,10 @@ def _velocidade(pico: float, fator: float = 1.0) -> str:
     return "1x" if pico <= 1 else f"rampa 1x→{pico:g}x→1x"
 
 
-def _dir_formato(pasta: Path, fmt: Formato) -> Path:
+def _dir_formato(pasta: Path, fmt: Formato, recorte: str | None = None) -> Path:
+    """Versões geradas do formato: as do voo em _saida/<formato>, as de um recorte dentro da pasta dele."""
+    if recorte:
+        return projeto.dir_recorte(pasta, recorte) / fmt.nome
     return pasta / midia.PASTA_SAIDA / fmt.nome
 
 
@@ -631,49 +635,64 @@ def _anteriores(dir_fmt: Path) -> dict[Path, dict]:
     return out
 
 
-def _nomes(pasta: Path, fmt: Formato, musica: Path, n_versao: int) -> tuple[str, Path, str]:
-    """(slug da música, pasta de trabalho da versão, nome base do vídeo final)."""
+def _nomes(pasta: Path, fmt: Formato, musica: Path, n_versao: int,
+           recorte: str | None = None) -> tuple[str, Path, str]:
+    """(slug da música, pasta de trabalho da versão, nome base do vídeo final). O vídeo de um recorte leva
+    o nome dele: <voo>_<recorte>_<musica>_<formato>."""
     slug = cor.slug(musica.stem)[:40] or "musica"
     sufixo = "" if n_versao == 1 else f"_v{n_versao}"
-    return slug, _dir_formato(pasta, fmt) / f"{slug}{sufixo}", f"{cor.slug(pasta.name)}_{slug}_{fmt.nome}{sufixo}"
+    voo = cor.slug(pasta.name) + (f"_{recorte}" if recorte else "")
+    return slug, _dir_formato(pasta, fmt, recorte) / f"{slug}{sufixo}", f"{voo}_{slug}_{fmt.nome}{sufixo}"
 
 
-def proxima_versao(pasta: Path, fmt: Formato, musica: Path, rascunho: dict | None = None) -> int:
-    """Número da próxima versão do voo neste formato: a numeração é do voo, não da música, então "outra
-    versão" sempre varia (o rascunho do storyboard também conta, mesmo ainda sem vídeo)."""
-    anteriores = _anteriores(_dir_formato(pasta, fmt))
+def proxima_versao(pasta: Path, fmt: Formato, musica: Path, rascunho: dict | None = None,
+                   recorte: str | None = None) -> int:
+    """Número da próxima versão do voo (ou do recorte) neste formato: a numeração é do voo, não da música,
+    então "outra versão" sempre varia (o rascunho do storyboard também conta, mesmo ainda sem vídeo)."""
+    anteriores = _anteriores(_dir_formato(pasta, fmt, recorte))
     usados = [int(j.get("versao_montagem", 1)) for j in anteriores.values()]
     if rascunho and rascunho.get("formato") == fmt.nome:
         usados.append(int(rascunho.get("versao_montagem", 1)))
     n = max(usados, default=0) + 1
     dir_final = midia.PASTA_FINAIS
     while True:
-        _, dir_trab, base = _nomes(pasta, fmt, musica, n)
+        _, dir_trab, base = _nomes(pasta, fmt, musica, n, recorte)
         if not (dir_final / f"{base}.mp4").exists() and not dir_trab.exists():
             return n
         n += 1
 
 
-def _cenas_formato(doc_triagem: dict, fmt: Formato) -> list[dict]:
-    return [c for c in doc_triagem["cenas"] if c["selecionada"] and not c.get("nunca")
+def _cenas_formato(doc_triagem: dict, fmt: Formato, ids: set[str] | None = None) -> list[dict]:
+    """Cenas que a montagem pode usar: as selecionadas na triagem; num recorte (`ids`), as do recorte,
+    selecionadas ou não. ⛔ fica sempre de fora."""
+    return [c for c in doc_triagem["cenas"]
+            if (c["id"] in ids if ids is not None else c["selecionada"]) and not c.get("nunca")
             and (not fmt.so_horizontais or c["orientacao"] == "horizontal")]
 
 
 def montagens_do_voo(pasta: Path) -> dict[Path, dict]:
-    """montagem.json de todos os vídeos já gerados do voo (todos os formatos)."""
+    """montagem.json de todos os vídeos já gerados do voo (todos os formatos, recortes incluídos)."""
     out: dict[Path, dict] = {}
-    for fmt in FORMATOS.values():
-        out.update(_anteriores(_dir_formato(pasta, fmt)))
+    base = recortes.dir_recortes(pasta)
+    nomes: list[str | None] = [None]
+    if base.is_dir():
+        nomes += sorted(d.name for d in base.iterdir() if d.is_dir() and projeto.SLUG_RECORTE.fullmatch(d.name))
+    for rec in nomes:
+        for fmt in FORMATOS.values():
+            out.update(_anteriores(_dir_formato(pasta, fmt, rec)))
     return out
 
 
 PENALIDADE_POSTADA = 0.8  # por vez que a cena apareceu num vídeo marcado como postado (de leve: ainda pode entrar)
 
 
-def penalidade_postadas(cenas: list[dict], pasta: Path, excluir: Path | None = None) -> dict[str, float]:
+def penalidade_postadas(cenas: list[dict], pasta: Path, excluir: Path | None = None,
+                        recorte: str | None = None) -> dict[str, float]:
     """Pontos a tirar das cenas já usadas em vídeos postados deste voo (qualquer formato e música): um vídeo
-    novo do mesmo voo puxa outras cenas, sem proibir as boas."""
-    postadas = [j for d, j in montagens_do_voo(pasta).items() if j.get("postado") and d != excluir]
+    novo do mesmo voo puxa outras cenas, sem proibir as boas. Num recorte só contam os vídeos dele: o vídeo
+    do motoqueiro não deve fugir das cenas dele só porque apareceram no vídeo geral."""
+    postadas = [j for d, j in montagens_do_voo(pasta).items() if j.get("postado") and d != excluir
+                and (recorte is None or j.get("recorte") == recorte)]
     return {k: PENALIDADE_POSTADA * n for k, n in usos_anteriores(cenas, postadas).items()}
 
 
@@ -696,8 +715,10 @@ def montar_plano(pasta: Path, formato: str, musica: Path, duracao: float, inicio
                  rampa: float = 1.0, lento: float = 1.0, plano_min: float | None = None,
                  plano_max: float | None = None, modo: str = "fixo", versao: int | str = 1,
                  ordem_takes: str = "musica", normalizar: bool = True, rascunho: dict | None = None,
-                 fps: str = "30", conform: bool = False, camera_lenta: bool = True) -> dict:
-    """Planeja a montagem (sem renderizar nada) e devolve o plano. `versao`: 1 = a montagem padrão
+                 fps: str = "30", conform: bool = False, camera_lenta: bool = True,
+                 recorte: str | None = None) -> dict:
+    """Planeja a montagem (sem renderizar nada) e devolve o plano. `recorte`: só as cenas desse recorte
+    (selecionadas na triagem ou não; ver recortes.py). `versao`: 1 = a montagem padrão
     (sempre a mesma para as mesmas opções e os mesmos vídeos postados); 2, 3… = alternativas sorteadas que
     evitam as cenas das outras versões; "nova" = próximo número livre (contando o `rascunho` atual).
     `fps`: "30", "25" ou "24" na saída; `conform`: cada quadro do original vira um quadro na tela (30 → 24 =
@@ -719,8 +740,13 @@ def montar_plano(pasta: Path, formato: str, musica: Path, duracao: float, inicio
     fps_v = num / den
     doc = carregar_triagem(pasta)
     aplicar_fatores(doc, fps_v, conform, camera_lenta)
-    cenas = _cenas_formato(doc, fmt)
+    rec = recortes.carregar(pasta, recorte) if recorte else None
+    ids = {c["id"] for c in recortes.cenas_do_recorte(rec, doc["cenas"])} if rec else None
+    cenas = _cenas_formato(doc, fmt, ids)
     if not cenas:
+        if rec:
+            raise midia.ErroMidia(f"o recorte '{rec.get('nome', recorte)}' não tem nenhuma cena"
+                                  + (" horizontal" if fmt.so_horizontais else "") + " que possa entrar (sem ⛔)")
         raise midia.ErroMidia("nenhuma cena selecionada" + (" horizontal" if fmt.so_horizontais else "")
                               + " no triagem.json")
 
@@ -729,21 +755,21 @@ def montar_plano(pasta: Path, formato: str, musica: Path, duracao: float, inicio
     m_ini, m_fim = tr.inicio, tr.fim
 
     if versao == "nova":
-        n_versao = proxima_versao(pasta, fmt, musica, rascunho)
+        n_versao = proxima_versao(pasta, fmt, musica, rascunho, recorte)
     else:
         n_versao = int(versao)
         if n_versao < 1:
             raise midia.ErroMidia("a versão começa em 1")
-    slug, dir_trab, _ = _nomes(pasta, fmt, musica, n_versao)
+    slug, dir_trab, _ = _nomes(pasta, fmt, musica, n_versao, recorte)
 
     rng, variacao, usos = None, 0.0, {}
     if n_versao > 1:
         rng, variacao = np.random.default_rng([n_versao, zlib.crc32(slug.encode())]), 1.0
         # cenas já usadas nos outros vídeos deste voo (pelo trecho do arquivo, não pelo ID: vale mesmo
         # se a triagem rodou de novo depois)
-        anteriores = _anteriores(_dir_formato(pasta, fmt))
+        anteriores = _anteriores(_dir_formato(pasta, fmt, recorte))
         usos = usos_anteriores(doc["cenas"], [j for d, j in anteriores.items() if d != dir_trab])
-    penal = penalidade_postadas(doc["cenas"], pasta, dir_trab)
+    penal = penalidade_postadas(doc["cenas"], pasta, dir_trab, recorte)
 
     dir_triagem = pasta / midia.PASTA_SAIDA / "triagem"
     casar = ordem_takes == "musica"
@@ -779,6 +805,8 @@ def montar_plano(pasta: Path, formato: str, musica: Path, duracao: float, inicio
         "trecho": {"final": tr.final, "descricao": tr.descrever(), "drop": ritmo.drop_em(m, m_ini, m_fim)},
         "fade_audio": round(ritmo.fade_audio(tr.final, m_fim - m_ini), 3),
         "pedido": {"duracao": duracao, "inicio_musica": inicio_musica},
+        "recorte": recorte, "recorte_nome": rec.get("nome", recorte) if rec else None,
+        "material_s": round(sum(_tela(c) for c in cenas), 1), "cenas_disponiveis": len(cenas),
         "editado": False, "planejado_em": datetime.now().isoformat(timespec="seconds"),
         "planos": [asdict(p) for p in planos],
     }
@@ -790,7 +818,9 @@ def resumo_plano(doc: dict) -> str:
     lentas = sum(1 for p in doc["planos"] if float(p.get("fator", 1.0)) < 0.999)
     num, den = fps_de(doc)
     trecho = (doc.get("trecho") or {}).get("descricao")
-    return (f"  {doc['bpm']:.1f} BPM · trecho {doc['musica_inicio']:.2f}–{doc['musica_fim']:.2f}s "
+    return ((f"  recorte {doc.get('recorte_nome') or doc['recorte']} ({doc.get('cenas_disponiveis', '?')} cenas, "
+             f"{doc.get('material_s', 0):.0f} s de material)\n" if doc.get("recorte") else "")
+            + f"  {doc['bpm']:.1f} BPM · trecho {doc['musica_inicio']:.2f}–{doc['musica_fim']:.2f}s "
             f"({doc['duracao']:.1f}s{'; ' + trecho if trecho else ''}) · {len(durs)} planos de {min(durs):.2f} a "
             f"{max(durs):.2f}s (pedido {doc['plano_min']:g}–{doc['plano_max']:g}s) · versão {doc['versao_montagem']}"
             + (f" (evitando {doc['usos_evitados']} cenas já usadas)" if doc.get("usos_evitados") else "")
@@ -813,6 +843,11 @@ class Contexto:
     triagem: dict
     cenas: list[dict]
     m: ritmo.Musica
+    ids: set[str] | None = None   # cenas do recorte do plano (None = storyboard geral do voo)
+
+    def escolhida(self, c: dict) -> bool:
+        """Está entre as cenas "da casa": no recorte, ou (storyboard geral) selecionada na triagem."""
+        return c["id"] in self.ids if self.ids is not None else bool(c["selecionada"])
 
     @property
     def por_id(self) -> dict[str, dict]:
@@ -830,7 +865,8 @@ def contexto(pasta: Path, doc: dict) -> Contexto:
     op = doc.get("opcoes", {})
     # planos de antes da Fase D não tinham câmera lenta: continuam sem
     aplicar_fatores(tri, num / den, bool(op.get("conform", False)), bool(op.get("camera_lenta", False)))
-    return Contexto(pasta, fmt, tri, _cenas_formato(tri, fmt), ritmo.analisar(musica))
+    ids = recortes.ids_do_recorte(pasta, doc["recorte"], tri["cenas"]) if doc.get("recorte") else None
+    return Contexto(pasta, fmt, tri, _cenas_formato(tri, fmt, ids), ritmo.analisar(musica), ids)
 
 
 def _cena_atual(ctx: Contexto, p: dict) -> dict | None:
@@ -958,6 +994,8 @@ def trocar(ctx: Contexto, doc: dict, n: int, id_cena: str) -> dict:
         raise midia.ErroMidia(f"cena {id_cena} não existe na triagem")
     if c.get("nunca"):
         raise midia.ErroMidia(f"a cena {id_cena} está marcada como ⛔ nunca usar")
+    if ctx.ids is not None and id_cena not in ctx.ids:
+        raise midia.ErroMidia(f"a cena {id_cena} não está no recorte (inclua na aba Triagem)")
     if ctx.fmt.so_horizontais and c["orientacao"] != "horizontal":
         raise midia.ErroMidia(f"o {ctx.fmt.nome} só usa cenas horizontais")
     if _material(c) < p["dur_saida"] - 0.05:
@@ -981,8 +1019,10 @@ MAX_EVITAR = 12  # cenas que já passaram por um plano e a sugestão não repete
 
 
 def _candidatas(ctx: Contexto, p: dict) -> list[dict]:
-    """Cenas que cabem no plano `p`: não ⛔, do formato, com material para a duração dele, não a atual."""
+    """Cenas que cabem no plano `p`: não ⛔, do formato (e do recorte), com material para a duração dele,
+    não a atual."""
     return [c for c in ctx.triagem["cenas"] if not c.get("nunca") and c["id"] != p["cena"]
+            and (ctx.ids is None or c["id"] in ctx.ids)
             and (not ctx.fmt.so_horizontais or c["orientacao"] == "horizontal")
             and _material(c) >= p["dur_saida"] - 0.05]
 
@@ -1000,9 +1040,9 @@ def sugerida(ctx: Contexto, doc: dict, n: int, cand: list[dict] | None = None) -
     evitar = set(p.get("evitar", []))
     atual = _cena_atual(ctx, p)
     # do melhor grupo para o pior: a primeira faixa com alguma cena ganha
-    faixas = [lambda c: c["selecionada"] and c["id"] not in usadas and c["id"] not in evitar,
+    faixas = [lambda c: ctx.escolhida(c) and c["id"] not in usadas and c["id"] not in evitar,
               lambda c: c["id"] not in usadas and c["id"] not in evitar,
-              lambda c: c["selecionada"] and c["id"] not in evitar,
+              lambda c: ctx.escolhida(c) and c["id"] not in evitar,
               lambda c: c["id"] not in evitar,
               lambda c: True]
     grupo = next(g for g in ([c for c in cand if f(c)] for f in faixas) if g)
@@ -1042,7 +1082,7 @@ def sugerida(ctx: Contexto, doc: dict, n: int, cand: list[dict] | None = None) -
                           "movimento calmo para um trecho calmo" if e <= 0.4 else "movimento na medida do trecho")
     if melhor["id"] in usadas:
         motivo.append("já está no vídeo")
-    elif not melhor["selecionada"]:
+    elif not ctx.escolhida(melhor):
         motivo.append("fora da seleção")
     motivo.append(f"nota {float(melhor['nota']):.1f}".replace(".", ","))
     return melhor, " · ".join(motivo)
@@ -1083,11 +1123,11 @@ def sugestoes(ctx: Contexto, doc: dict, n: int, limite: int = 24) -> list[dict]:
     usadas = {q["cena"] for q in doc["planos"]}
     cand = _candidatas(ctx, p)
     sug, motivo = sugerida(ctx, doc, n, cand)
-    cand.sort(key=lambda c: (c is not sug, not c["selecionada"], c["id"] in usadas, not c.get("estrela"),
+    cand.sort(key=lambda c: (c is not sug, not ctx.escolhida(c), c["id"] in usadas, not c.get("estrela"),
                              -c["nota"]))
     return [{k: c.get(k) for k in ("id", "arquivo", "inicio", "fim", "duracao", "nota", "manobra", "miniatura",
-                                   "selecionada", "estrela", "orientacao")}
-            | {"usada": c["id"] in usadas, "saiu": c["id"] in p.get("evitar", []),
+                                   "estrela", "orientacao")}
+            | {"selecionada": ctx.escolhida(c), "usada": c["id"] in usadas, "saiu": c["id"] in p.get("evitar", []),
                "sugerida": c is sug, "motivo": motivo if c is sug else ""}
             for c in cand[:limite]]
 
@@ -1107,14 +1147,16 @@ def regerar(ctx: Contexto, doc: dict, rascunho_atual: dict | None = None) -> dic
                             float(op.get("rampa", 1.0)), float(op.get("lento", 1.0)), doc["plano_min"],
                             doc["plano_max"], op.get("modo", "fixo"), "nova", doc.get("ordem_takes", "musica"),
                             bool(op.get("normalizar", True)), rascunho_atual or doc, fps,
-                            bool(op.get("conform", False)), bool(op.get("camera_lenta", "fps" in op)))
+                            bool(op.get("conform", False)), bool(op.get("camera_lenta", "fps" in op)),
+                            doc.get("recorte"))
+    rec = doc.get("recorte")
     novo = json.loads(json.dumps(doc))
-    n_versao = proxima_versao(ctx.pasta, ctx.fmt, musica, rascunho_atual or doc)
-    slug, dir_trab, _ = _nomes(ctx.pasta, ctx.fmt, musica, n_versao)
+    n_versao = proxima_versao(ctx.pasta, ctx.fmt, musica, rascunho_atual or doc, rec)
+    slug, dir_trab, _ = _nomes(ctx.pasta, ctx.fmt, musica, n_versao, rec)
     rng = np.random.default_rng([n_versao, zlib.crc32(slug.encode()), 1])
-    anteriores = _anteriores(_dir_formato(ctx.pasta, ctx.fmt))
+    anteriores = _anteriores(_dir_formato(ctx.pasta, ctx.fmt, rec))
     usos = usos_anteriores(ctx.triagem["cenas"], [j for d, j in anteriores.items() if d != dir_trab])
-    penal = penalidade_postadas(ctx.triagem["cenas"], ctx.pasta, dir_trab)
+    penal = penalidade_postadas(ctx.triagem["cenas"], ctx.pasta, dir_trab, rec)
     ids_travados = {p["cena"] for p in travados}
     idx_livres = [k for k, p in enumerate(novo["planos"]) if not p.get("travado")]
     livres = [novo["planos"][k] for k in idx_livres]
@@ -1474,12 +1516,13 @@ def renderizar_montagem(pasta: Path, doc: dict, trat: cor.Tratamento | None, tit
         fmt_r, lado = fmt, None
         enc_args = midia.args_entrega(fmt.perfil)
 
-    dir_fmt = _dir_formato(pasta, fmt)
+    rec = doc.get("recorte")
+    dir_fmt = _dir_formato(pasta, fmt, rec)
     dir_final = midia.PASTA_FINAIS
-    dir_planos = projeto.arq_rascunho(pasta, fmt.nome).parent
-    limpar_temporarios(dir_fmt, dir_final, pasta)
+    dir_planos = projeto.arq_rascunho(pasta, fmt.nome, rec).parent
+    limpar_temporarios(dir_fmt, dir_final, pasta, dir_planos)
     _dir_cache(pasta).mkdir(parents=True, exist_ok=True)
-    slug, dir_trab, nome = _nomes(pasta, fmt, musica, n_versao)
+    slug, dir_trab, nome = _nomes(pasta, fmt, musica, n_versao, rec)
     if previa:
         video = dir_planos / f"{fmt.nome}_previa.mp4"
         trab = dir_planos / f"previa{SUFIXO_TMP}"
@@ -1628,7 +1671,8 @@ def _renderizar_tudo(pasta, doc, fmt, planos, trat, titulo, subtitulo, fade_fina
     for p, k in zip(planos, limpos):  # planos limpos para o CapCut (hardlink do cache: sem gastar disco)
         _vincular(arquivos[k], dir_trab / "clipes" / f"{p.n:02d}_{p.cena}.mp4")
     storyboard(planos, video, fmt, dir_trab / "storyboard.jpg",
-               f"{pasta.name} · {musica.stem} · {doc['bpm']:.0f} BPM · {dur:.1f}s · {fmt.nome} · "
+               f"{pasta.name}{' · ' + (doc.get('recorte_nome') or doc['recorte']) if doc.get('recorte') else ''}"
+               f" · {musica.stem} · {doc['bpm']:.0f} BPM · {dur:.1f}s · {fmt.nome} · "
                f"versão {doc.get('versao_montagem', 1)}")
     # montagem.json por último: a pasta só "conta" como versão gerada quando ele existe
     final = {**doc, "cor": trat.rotulo() if trat else None, "titulo": titulo, "subtitulo": subtitulo,
@@ -1649,8 +1693,10 @@ def executar(pasta: Path, formato: str, musica: Path, duracao: float, inicio_mus
              plano_min: float | None = None, plano_max: float | None = None,
              modo: str = "fixo", titulo: str | None = None, subtitulo: str | None = None,
              fade_final: float = 0.6, versao: int | str = 1, ordem_takes: str = "musica",
-             normalizar: bool = True, fps: str = "30", conform: bool = False, camera_lenta: bool = True) -> Path:
-    """Planeja e renderiza de uma vez (o plano também vira o rascunho do storyboard deste formato).
+             normalizar: bool = True, fps: str = "30", conform: bool = False, camera_lenta: bool = True,
+             recorte: str | None = None) -> Path:
+    """Planeja e renderiza de uma vez (o plano também vira o rascunho do storyboard deste formato, ou do
+    `recorte`, se for o vídeo de um recorte).
     `versao`: 1 = a montagem padrão (sempre a mesma para as mesmas opções); 2, 3… = alternativas
     sorteadas que evitam as cenas das outras versões; "nova" = próximo número livre. `normalizar`
     aproxima o brilho das cenas entre si (sem saltos de exposição entre planos)."""
@@ -1658,8 +1704,8 @@ def executar(pasta: Path, formato: str, musica: Path, duracao: float, inicio_mus
     midia.exigir_ffmpeg()
     print(f"analisando {musica.name}...", flush=True)
     doc = montar_plano(pasta, formato, musica, duracao, inicio_musica, rampa, lento, plano_min, plano_max, modo,
-                       versao, ordem_takes, normalizar, projeto.carregar_rascunho(pasta, formato), fps, conform,
-                       camera_lenta)
+                       versao, ordem_takes, normalizar, projeto.carregar_rascunho(pasta, formato, recorte), fps,
+                       conform, camera_lenta, recorte)
     print(resumo_plano(doc), flush=True)
     projeto.salvar_rascunho(pasta, formato, doc)
     video = renderizar_montagem(pasta, doc, trat, titulo, subtitulo, fade_final)
@@ -1669,24 +1715,27 @@ def executar(pasta: Path, formato: str, musica: Path, duracao: float, inicio_mus
 
 
 def executar_rascunho(pasta: Path, formato: str, trat: cor.Tratamento | None, titulo: str | None = None,
-                      subtitulo: str | None = None, fade_final: float = 0.6, previa: bool = False) -> Path:
+                      subtitulo: str | None = None, fade_final: float = 0.6, previa: bool = False,
+                      recorte: str | None = None) -> Path:
     """Renderiza o rascunho do storyboard (o plano editado na interface) — final ou prévia rápida."""
     pasta = pasta.resolve()
-    doc = projeto.carregar_rascunho(pasta, formato)
+    doc = projeto.carregar_rascunho(pasta, formato, recorte)
     if not doc:
-        raise midia.ErroMidia(f"nenhum storyboard de {formato} para este voo: monte um antes")
+        raise midia.ErroMidia(f"nenhum storyboard de {formato} para "
+                              + (f"o recorte '{recorte}'" if recorte else "este voo") + ": monte um antes")
     print(resumo_plano(doc), flush=True)
     video = renderizar_montagem(pasta, doc, trat, titulo, subtitulo, fade_final, previa,
                                 PARALELO_PREVIA if previa else PARALELO)
     if not previa:  # o rascunho passa a apontar para o vídeo que gerou
-        atual = projeto.carregar_rascunho(pasta, formato) or doc
+        atual = projeto.carregar_rascunho(pasta, formato, recorte) or doc
         if atual.get("planos") == doc.get("planos"):  # não foi editado durante o render
             atual.update(final=str(video), renderizado_em=datetime.now().isoformat(timespec="seconds"))
             projeto.salvar_rascunho(pasta, formato, atual)
     return video
 
 
-def limpar_temporarios(dir_fmt: Path, dir_final: Path, pasta: Path | None = None) -> None:
+def limpar_temporarios(dir_fmt: Path, dir_final: Path, pasta: Path | None = None,
+                       dir_planos: Path | None = None) -> None:
     """Apaga o que sobrou de renders interrompidos (pastas e arquivos com sufixo .tmp)."""
     for d in dir_fmt.glob(f"*{SUFIXO_TMP}") if dir_fmt.is_dir() else []:
         if d.is_dir():
@@ -1695,7 +1744,7 @@ def limpar_temporarios(dir_fmt: Path, dir_final: Path, pasta: Path | None = None
         if f.is_file() and (f.name.endswith(f".mp4{SUFIXO_TMP}") or f.name.endswith(f"{SUFIXO_TMP}.mp4")):
             f.unlink(missing_ok=True)
     if pasta is not None:
-        for d in (_dir_cache(pasta), pasta / midia.PASTA_SAIDA / "planos"):
+        for d in {_dir_cache(pasta), pasta / midia.PASTA_SAIDA / "planos", dir_planos or _dir_cache(pasta)}:
             for f in d.iterdir() if d.is_dir() else []:
                 if SUFIXO_TMP not in f.name or f.name.endswith(".json.tmp"):
                     continue

@@ -10,15 +10,22 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from . import cor, midia, montagem, progresso, vertical
+from . import cor, midia, montagem, progresso, recortes, vertical
 from .cor_preview import carregar_triagem, gamas_normalizacao
 
 
 def executar(pasta: Path, formato: str, ids: list[str] | None, trat: cor.Tratamento | None, uhd: bool,
-             normalizar: bool = True) -> Path:
+             normalizar: bool = True, recorte: str | None = None) -> Path:
+    """`ids`: só essas cenas; `recorte`: as cenas do recorte (sem as ⛔); sem nenhum dos dois, as
+    selecionadas na triagem."""
     pasta = pasta.resolve()
     midia.exigir_ffmpeg()
     doc = carregar_triagem(pasta)
+    if recorte and not ids:
+        rec = recortes.carregar(pasta, recorte)
+        ids = [c["id"] for c in recortes.cenas_do_recorte(rec, doc["cenas"]) if not c.get("nunca")]
+        if not ids:
+            raise midia.ErroMidia(f"o recorte '{rec.get('nome', recorte)}' não tem cenas")
     cenas = [c for c in doc["cenas"] if (c["id"] in ids if ids else c["selecionada"])]
     if formato == "horizontal":
         cenas = [c for c in cenas if c["orientacao"] == "horizontal"]
@@ -26,7 +33,7 @@ def executar(pasta: Path, formato: str, ids: list[str] | None, trat: cor.Tratame
         raise midia.ErroMidia("nenhuma cena para exportar")
 
     sufixo = cor.slug(trat.rotulo()) if trat else "sem-cor"
-    destino_dir = pasta / midia.PASTA_SAIDA / "takes" / f"{formato}_{sufixo}"
+    destino_dir = pasta / midia.PASTA_SAIDA / "takes" / ((f"{recorte}_" if recorte else "") + f"{formato}_{sufixo}")
     destino_dir.mkdir(parents=True, exist_ok=True)
 
     fmt_v = montagem.FORMATOS["reels"]
