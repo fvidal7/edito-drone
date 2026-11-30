@@ -75,8 +75,9 @@ def escolher_trecho(m: Musica, alvo: float, minimo: float = 15.0, maximo: float 
         b = min(fins, key=lambda x: abs((x - a) - alvo))
         sel = (m.t_energia >= a) & (m.t_energia < b)
         energia = float(m.energia[sel].mean()) if sel.any() else 0.0
-        # penaliza começar colado no início da faixa (intro costuma ser fraca para gancho)
-        nota = energia - (0.15 if a < 2.0 else 0.0)
+        # penaliza começar colado no início da faixa (intro costuma ser fraca para gancho) e trechos
+        # bem mais curtos/longos que o pedido (senão um fim de música forte "encolhe" o vídeo)
+        nota = energia - (0.15 if a < 2.0 else 0.0) - abs((b - a) - alvo) / max(alvo, 1.0)
         if nota > melhor_nota:
             melhor, melhor_nota = (float(a), float(b)), nota
     if melhor is None:
@@ -84,17 +85,63 @@ def escolher_trecho(m: Musica, alvo: float, minimo: float = 15.0, maximo: float 
     return melhor
 
 
-def batidas_por_corte(m: Musica, alvo_plano: float = 2.0) -> int:
-    """Quantas batidas por plano (1, 2, 4 ou 8) para cada take durar perto de `alvo_plano` segundos."""
-    return min((1, 2, 4, 8), key=lambda n: (abs(n * m.periodo - alvo_plano), -n))
+# penalidade por número de batidas num plano: grupos de 2/4/8 soam "no tempo", 7 ou 5 soam soltos
+PENALIDADE_BATIDAS = {1: 0.4, 2: 0.0, 3: 0.5, 4: 0.0, 6: 0.4, 8: 0.0, 12: 0.6, 16: 0.2}
 
 
-def grade_de_cortes(m: Musica, inicio: float, fim: float, n_batidas: int) -> list[float]:
-    """Instantes de corte (s, na música) de `inicio` a `fim`, a cada n batidas."""
-    b = m.batidas[(m.batidas >= inicio - 0.02) & (m.batidas <= fim + 0.02)]
-    k0 = int(np.argmin(np.abs(b - inicio)))
-    cortes = [float(t) for t in b[k0::n_batidas]]
-    cortes[0] = inicio
-    if fim - cortes[-1] < 0.5 * n_batidas * m.periodo:  # último plano curto demais: funde
-        cortes = cortes[:-1]
-    return cortes + [fim]
+def grade_variavel(m: Musica, inicio: float, fim: float, dur_min: float, dur_max: float,
+                   limites: list[float] | None = None, rng: np.random.Generator | None = None,
+                   variacao: float = 0.0) -> list[float]:
+    """Instantes de corte (s, na música) de `inicio` a `fim`, sempre na batida, com planos entre
+    `dur_min` e `dur_max` s. Música mais forte -> planos mais curtos; mais calma -> mais longos.
+    `limites[i]` = duração máxima do plano i (material disponível na cena), quando conhecida.
+    `variacao` > 0 sorteia (com `rng`) entre escolhas quase tão boas, para gerar outra versão."""
+    if dur_max < dur_min:
+        dur_min, dur_max = dur_max, dur_min
+    per = m.periodo
+    b = m.batidas[(m.batidas > inicio + 0.05) & (m.batidas < fim - 0.05)]
+    pontos = np.concatenate([[inicio], b, [fim]])
+    N = len(pontos) - 1
+    compassos = m.compassos
+
+    def no_compasso(t: float) -> bool:
+        return len(compassos) > 0 and float(np.min(np.abs(compassos - t))) < 0.05
+
+    trecho = (m.t_energia >= inicio) & (m.t_energia < fim)
+    e_lo, e_hi = (np.percentile(m.energia[trecho], [10, 90]) if trecho.any() else (0.0, 1.0))
+    janela = (dur_min + dur_max) / 2
+
+    def alvo(t: float) -> float:
+        sel = (m.t_energia >= t) & (m.t_energia < t + janela)
+        e = float(m.energia[sel].mean()) if sel.any() else (e_lo + e_hi) / 2
+        forca = np.clip((e - e_lo) / max(e_hi - e_lo, 1e-6), 0, 1)
+        return dur_max - forca * (dur_max - dur_min)
+
+    cortes = [float(inicio)]
+    j = i = 0
+    while j < N:
+        lim = limites[i] if limites is not None and i < len(limites) else float("inf")
+        t_alvo = alvo(pontos[j])
+        melhor, chave_melhor = None, None
+        for n in range(1, 17):
+            if j + n > N:
+                break
+            d = pontos[j + n] - pontos[j]
+            sobra = pontos[N] - pontos[j + n]
+            if 0 < sobra < 0.75 * dur_min:  # não deixa um último plano curto demais
+                continue
+            fora = max(0.0, dur_min - d, d - dur_max) / per
+            nota = (4 * fora + 0.7 * abs(d - t_alvo) / per + PENALIDADE_BATIDAS.get(n, 1.5)
+                    - (0.5 if no_compasso(pontos[j + n]) else 0.0))
+            if rng is not None and variacao > 0:
+                nota += rng.normal(0, 0.6 * variacao)
+            excede = d > lim
+            chave = (excede, d - lim if excede else nota)
+            if chave_melhor is None or chave < chave_melhor:
+                melhor, chave_melhor = n, chave
+        n = melhor if melhor is not None else N - j
+        j += n
+        i += 1
+        cortes.append(float(pontos[j]))
+    cortes[-1] = float(fim)
+    return cortes

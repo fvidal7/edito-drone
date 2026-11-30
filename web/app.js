@@ -147,6 +147,7 @@ $("#bt-triagem").onclick = () => {
   for (const k of ["corte_inicio", "corte_fim", "dur_min", "tremor_max", "velocidade_max", "brilho_min"]) {
     const v = $("#t-" + k).value; if (v !== "") o[k] = v;
   }
+  o.corte_auto = $("#t-corte_auto").checked;
   rodar("triagem", o, carregarVoo);
 };
 
@@ -272,9 +273,9 @@ $("#bt-vertical").onclick = () => {
 
 // ------------------------------------------------------------------ 4. gerar vídeo
 const CFG_FMT = {
-  reels: { min: 15, max: 30, dur: 20, plano: 2 },
-  youtube: { min: 20, max: 240, dur: 60, plano: 4 },
-  youtube1080: { min: 20, max: 240, dur: 60, plano: 4 },
+  reels: { min: 15, max: 60, dur: 20, pmin: 1.5, pmax: 3.5 },
+  youtube: { min: 20, max: 240, dur: 60, pmin: 3, pmax: 6 },
+  youtube1080: { min: 20, max: 240, dur: 60, pmin: 3, pmax: 6 },
 };
 function montarFormato() {
   $$("#formatos button").forEach(b => b.onclick = () => { E.formato = b.dataset.fmt; guardar("formato", E.formato); aplicarFormato(true); });
@@ -285,7 +286,8 @@ function montarFormato() {
   $("#m-speed_ramp").checked = guardado("m-speed_ramp", false);
   $("#m-speed_ramp").onchange = e => guardar("m-speed_ramp", e.target.checked);
   $("#m-duracao").oninput = e => { $("#o-duracao").textContent = e.target.value; analisarMusica(); };
-  $("#m-plano").oninput = e => $("#o-plano").textContent = (+e.target.value).toFixed(1);
+  $("#m-plano_min").oninput = () => ajustarPlanos("min");
+  $("#m-plano_max").oninput = () => ajustarPlanos("max");
   $("#m-musica").addEventListener("change", analisarMusica);
   aplicarFormato(false);
   if ($("#m-musica").value) analisarMusica();
@@ -296,9 +298,15 @@ function aplicarFormato(reset) {
   const d = $("#m-duracao"); d.min = c.min; d.max = c.max;
   if (reset || +d.value < c.min || +d.value > c.max) d.value = c.dur;
   $("#o-duracao").textContent = d.value;
-  if (reset) { $("#m-plano").value = c.plano; }
-  $("#o-plano").textContent = (+$("#m-plano").value).toFixed(1);
+  if (reset) { $("#m-plano_min").value = c.pmin; $("#m-plano_max").value = c.pmax; }
+  ajustarPlanos();
   analisarMusica();
+}
+function ajustarPlanos(mexeu) {
+  const a = $("#m-plano_min"), b = $("#m-plano_max");
+  if (+a.value > +b.value) { if (mexeu === "min") b.value = a.value; else a.value = b.value; }
+  $("#o-plano_min").textContent = (+a.value).toFixed(1);
+  $("#o-plano_max").textContent = (+b.value).toFixed(1);
 }
 $("#bt-musica").onclick = async () => {
   const r = await api("/api/escolher", { tipo: "musica", inicial: $("#m-musica").value });
@@ -317,11 +325,14 @@ function analisarMusica() {
     } catch (e) { $("#m-info").textContent = e.message; }
   }, 500);
 }
-$("#bt-gerar").onclick = () => {
+$("#bt-gerar").onclick = () => gerar(false);
+$("#bt-gerar-outra").onclick = () => gerar(true);
+function gerar(outra) {
   if (!exigeTriagem()) return;
   const musica = $("#m-musica").value.trim();
   if (!musica) { aviso("Escolha a música."); return; }
-  const o = { ...opcoesCor(), musica, duracao: $("#m-duracao").value, plano: $("#m-plano").value,
+  const o = { ...opcoesCor(), musica, duracao: $("#m-duracao").value,
+    plano_min: $("#m-plano_min").value, plano_max: $("#m-plano_max").value, versao: outra ? "nova" : "",
     titulo: $("#m-titulo").value.trim(), subtitulo: $("#m-subtitulo").value.trim(),
     speed_ramp: $("#m-speed_ramp").checked, sem_fade: $("#m-sem_fade").checked };
   const ini = $("#m-inicio_musica").value; if (ini !== "") o.inicio_musica = ini;
@@ -333,7 +344,7 @@ $("#bt-gerar").onclick = () => {
     if (f) $("#res-montar").innerHTML = blocoFinal(f, true);
     ligarBotoesFinais($("#res-montar"));
   });
-};
+}
 
 // ------------------------------------------------------------------ 5. takes
 $("#bt-takes").onclick = () => {

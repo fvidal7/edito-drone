@@ -164,6 +164,8 @@ def _montar_args(comando: str, o: dict) -> list[str]:
                      ("tremor_max", "--tremor-max"), ("velocidade_max", "--velocidade-max"),
                      ("brilho_min", "--brilho-min")]:
             num(k, f)
+        if o.get("corte_auto") is False:
+            a.append("--sem-corte-auto")
     if comando in ("cor", "vertical", "reels", "youtube", "takes"):
         if comando == "cor":
             txt("looks", "--look")
@@ -182,7 +184,10 @@ def _montar_args(comando: str, o: dict) -> list[str]:
         txt("musica", "--musica")
         num("duracao", "--duracao")
         num("inicio_musica", "--inicio-musica")
-        num("plano", "--plano")
+        num("plano_min", "--plano-min")
+        num("plano_max", "--plano-max")
+        if str(o.get("versao", "")).strip().lower() == "nova":
+            a.extend(["--versao", "nova"])
         txt("titulo", "--titulo")
         txt("subtitulo", "--subtitulo")
         flag("speed_ramp", "--speed-ramp")

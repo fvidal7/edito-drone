@@ -2,8 +2,10 @@
 
 Para cada vídeo: decodifica uma versão reduzida (480 px), mede por frame brilho, contraste,
 nitidez (variância do Laplaciano), movimento global (correlação de fase) e cor; detecta cortes
-de cena com PySceneDetect; descarta início/fim (decolagem/pouso), trechos tremidos, borrados,
-rápidos demais ou escuros; dá nota aos trechos bons e gera JSON editável + contact sheet.
+de cena com PySceneDetect; corta o início/fim de cada arquivo onde há tranco ou o drone ainda está
+parado antes de mover (análise do movimento, não tempo fixo); descarta trechos tremidos, borrados,
+rápidos demais, com solavanco ou escuros; dá nota aos trechos bons (inclui quão constante é o
+movimento), guarda uma curva de qualidade por cena e gera JSON editável + contact sheet.
 """
 from __future__ import annotations
 
@@ -30,8 +32,11 @@ INTERVALO_MINIATURA = 1.0   # s entre miniaturas guardadas em cache
 
 @dataclass
 class Parametros:
-    corte_inicio: float = 1.5      # s descartados no início de cada arquivo (decolagem/arranque)
-    corte_fim: float = 1.5         # s descartados no fim (pouso/parada)
+    corte_inicio: float = 0.5      # s descartados sempre no início de cada arquivo (mínimo)
+    corte_fim: float = 0.5         # s descartados sempre no fim (mínimo)
+    corte_auto: bool = True        # além do mínimo, corta arranque/parada detectados pelo movimento
+    busca_corte: float = 6.0       # até quantos s de cada ponta o corte automático pode tirar
+    acel_max: float = 40.0         # solavanco: aceleração do movimento em % do quadro/s²
     dur_min: float = 2.0           # duração mínima de um trecho aproveitável
     limiar_cena: float = 27.0      # ContentDetector do PySceneDetect
     brilho_min: float = 40.0       # luma média 0-255 abaixo disso = escuro
@@ -177,10 +182,14 @@ class Cena:
     motivo: str
     metricas: dict = field(default_factory=dict)
     miniatura: str = ""
+    curva_t0: float = 0.0    # s no arquivo do 1º ponto da curva
+    curva: list = field(default_factory=list)  # qualidade 0-1 a cada PASSO_CURVA s (melhor pedaço na montagem)
 
 
 MOTIVOS = {"escuro": "escuro", "estourado": "estourado", "tremido": "tremido",
-           "rapido": "movimento rápido", "borrado": "borrado"}
+           "rapido": "movimento rápido", "borrado": "borrado", "solavanco": "solavanco"}
+ACEL_REF = 15.0      # % do quadro/s²: aceleração a partir da qual o movimento já não parece "constante"
+PASSO_CURVA = 0.25   # s entre pontos da curva de qualidade guardada em cada cena
 
 
 def series(dados: dict, p: Parametros) -> dict:
@@ -204,6 +213,10 @@ def series(dados: dict, p: Parametros) -> dict:
     m = max(1, int(round(0.5 * fa)))  # janela ~1 s
     res = np.hypot(x - _savgol2(x, m), y - _savgol2(y, m)) / lado * 100.0
     tremor = np.sqrt(_media_movel(res ** 2, round(0.5 * fa)))
+    # aceleração do movimento suavizado: alta = tranco, correção de manche, arrancada/freada
+    vx = _savgol2(dx, m) / lado * 100.0 * fa
+    vy = _savgol2(dy, m) / lado * 100.0 * fa
+    aceleracao = _media_movel(np.hypot(np.gradient(vx), np.gradient(vy)) * fa, round(0.5 * fa)) if len(t) > 1         else np.zeros_like(t)
 
     nit = dados["nitidez"].astype(np.float64)
     ref = np.percentile(nit, 90) if len(nit) else 1.0
@@ -214,10 +227,92 @@ def series(dados: dict, p: Parametros) -> dict:
         "estourado": dados["luma"] > p.brilho_max,
         "tremido": tremor > p.tremor_max,
         "rapido": velocidade > p.velocidade_max,
+        "solavanco": aceleracao > p.acel_max,
         "borrado": (nit_rel < p.nitidez_min_rel)
                    & ((velocidade > 0.5 * p.velocidade_max) | (tremor > 0.5 * p.tremor_max)),
     }
-    return dict(t=t, fa=fa, velocidade=velocidade, tremor=tremor, nit_rel=nit_rel, flags=flags)
+    return dict(t=t, fa=fa, velocidade=velocidade, tremor=tremor, aceleracao=aceleracao, nit_rel=nit_rel,
+                flags=flags)
+
+
+def cortes_pontas(s: dict, duracao: float, p: Parametros) -> tuple[float, float, str, str]:
+    """Quanto cortar no início e no fim do arquivo, e por quê. Além do mínimo fixo, avança enquanto
+    houver tranco (aceleração bem acima do normal do arquivo) ou o drone estiver parado num take
+    que depois se move, até achar 1,5 s limpos seguidos (no máximo `busca_corte` s)."""
+    ci = min(p.corte_inicio, 0.25 * duracao)
+    cf = min(p.corte_fim, 0.25 * duracao)
+    t = s["t"]
+    if not p.corte_auto or len(t) < 4:
+        return ci, cf, "", ""
+    busca = max(ci, cf, min(p.busca_corte, 0.3 * duracao))
+    acc, vel = s["aceleracao"], s["velocidade"]
+    meio = (t > busca) & (t < duracao - busca)
+    if not meio.any():
+        meio = np.ones_like(t, bool)
+    lim = max(8.0, 3.0 * float(np.median(acc[meio])))
+    se_move = float(np.median(vel[meio])) > 4.0
+    tranco = acc > lim
+    parado = (vel < 1.0) & se_move
+    ruim = tranco | parado
+    acum = np.concatenate([[0], np.cumsum(ruim)])
+    janela = 1.5
+
+    def limpo(a: int, b: int) -> bool:
+        return acum[b] - acum[a] == 0
+
+    def motivo(a: int, b: int) -> str:
+        if b <= a:
+            return ""
+        n_tr, n_pa = int(tranco[a:b].sum()), int(parado[a:b].sum())
+        if not n_tr and not n_pa:
+            return ""
+        return "arranque brusco" if n_tr >= n_pa else "parado antes de mover"
+
+    # início: primeiro instante >= mínimo com 1,5 s limpos pela frente
+    novo_ci = busca
+    for k in np.flatnonzero((t >= ci) & (t <= busca)):
+        fimj = int(np.searchsorted(t, t[k] + janela))
+        if fimj <= len(t) and limpo(k, fimj):
+            novo_ci = float(t[k])
+            break
+    a0, a1 = int(np.searchsorted(t, ci)), int(np.searchsorted(t, novo_ci))
+    m_ini = motivo(a0, a1) if novo_ci > ci + 0.2 else ""
+    if not m_ini:
+        novo_ci = ci
+
+    # fim: último instante <= duração - mínimo com 1,5 s limpos para trás
+    novo_fim = duracao - busca
+    for k in np.flatnonzero((t <= duracao - cf) & (t >= duracao - busca))[::-1]:
+        ini_j = int(np.searchsorted(t, t[k] - janela))
+        if limpo(ini_j, k + 1):
+            novo_fim = float(t[k])
+            break
+    b0, b1 = int(np.searchsorted(t, novo_fim)), int(np.searchsorted(t, duracao - cf))
+    novo_cf = duracao - novo_fim
+    m_fim = motivo(b0, b1) if novo_cf > cf + 0.2 else ""
+    if not m_fim:
+        novo_cf = cf
+    m_fim = {"arranque brusco": "freada/tranco", "parado antes de mover": "parado depois de mover"}.get(m_fim, m_fim)
+    return round(novo_ci, 2), round(novo_cf, 2), m_ini, m_fim
+
+
+def _qualidade_frames(dados: dict, s: dict, p: Parametros, nit_ref: float) -> np.ndarray:
+    """Nota 0-1 por frame (estabilidade, movimento constante, nitidez, exposição, ritmo do movimento):
+    usada para escolher o melhor pedaço de cada cena na montagem."""
+    estab = np.clip(1 - s["tremor"] / p.tremor_max, 0, 1)
+    suav = np.clip(1 - s["aceleracao"] / ACEL_REF, 0, 1)
+    nit = np.clip(dados["nitidez"].astype(np.float64) / max(nit_ref, 1e-6), 0, 1)
+    luma = dados["luma"].astype(np.float64)
+    expo = np.where(luma < 60, np.clip((luma - p.brilho_min) / (60 - p.brilho_min), 0, 1),
+                    np.where(luma > 180, np.clip((240 - luma) / 60, 0, 1), 1.0))
+    vel = s["velocidade"]
+    mov = np.where(vel < 5, 0.75 + 0.25 * vel / 5,
+                   np.where(vel <= 40, 1.0, np.clip(1 - (vel - 40) / max(p.velocidade_max * 1.25 - 40, 1), 0, 1)))
+    q = 0.30 * estab + 0.30 * suav + 0.15 * nit + 0.10 * expo + 0.15 * mov
+    ruim = np.zeros(len(q), bool)
+    for v in s["flags"].values():
+        ruim |= v
+    return np.where(ruim, 0.3 * q, q)
 
 
 def _nota(dados: dict, s: dict, a: int, b: int, p: Parametros, nit_ref: float) -> tuple[float, dict]:
@@ -226,6 +321,7 @@ def _nota(dados: dict, s: dict, a: int, b: int, p: Parametros, nit_ref: float) -
     cor = float(dados["cor"][a:b].mean())
     tremor = float(s["tremor"][a:b].mean())
     vel = float(s["velocidade"][a:b].mean())
+    acel = float(s["aceleracao"][a:b].mean())
     nit = float(np.median(dados["nitidez"][a:b]))
     dur = (b - a) / s["fa"]
 
@@ -245,15 +341,18 @@ def _nota(dados: dict, s: dict, a: int, b: int, p: Parametros, nit_ref: float) -
         c_mov = 1.0
     else:
         c_mov = np.clip(1 - (vel - 40) / max(p.velocidade_max * 1.25 - 40, 1), 0, 1)
-    base = 0.30 * estab + 0.20 * expo + 0.10 * c_contr + 0.10 * c_nit + 0.20 * c_cor + 0.10 * c_mov
+    c_suav = np.clip(1 - acel / ACEL_REF, 0, 1)  # movimento constante (sem trancos/correções)
+    base = (0.25 * estab + 0.20 * expo + 0.10 * c_contr + 0.10 * c_nit + 0.15 * c_cor + 0.05 * c_mov
+            + 0.15 * c_suav)
     nota = 10 * base * (0.85 + 0.15 * min(dur / 6, 1))
     metricas = {
         "brilho": round(luma, 1), "contraste": round(contr, 1), "cor": round(cor, 1),
-        "tremor_pct": round(tremor, 3), "velocidade_pct_s": round(vel, 1),
+        "tremor_pct": round(tremor, 3), "velocidade_pct_s": round(vel, 1), "aceleracao_pct_s2": round(acel, 1),
         "nitidez": round(nit, 1),
         "componentes": {"estabilidade": round(float(estab), 2), "exposicao": round(float(expo), 2),
                         "contraste": round(float(c_contr), 2), "nitidez": round(float(c_nit), 2),
-                        "cor": round(float(c_cor), 2), "movimento": round(float(c_mov), 2)},
+                        "cor": round(float(c_cor), 2), "movimento": round(float(c_mov), 2),
+                        "suavidade": round(float(c_suav), 2)},
     }
     return round(float(nota), 1), metricas
 
@@ -267,9 +366,9 @@ def avaliar(info: midia.InfoVideo, dados: dict, p: Parametros, nit_ref: float) -
     if n == 0:
         return [], {"arquivo": nome, "erro": "sem frames"}
 
-    ci = min(p.corte_inicio, 0.25 * info.duracao)
-    cf = min(p.corte_fim, 0.25 * info.duracao)
+    ci, cf, motivo_ci, motivo_cf = cortes_pontas(s, info.duracao, p)
     dentro = (t >= ci) & (t < info.duracao - cf)
+    qual = _qualidade_frames(dados, s, p, nit_ref)
 
     folga = int(round(p.folga * fa))
     flags = {k: _dilatar(v, folga) for k, v in s["flags"].items()}
@@ -291,9 +390,20 @@ def avaliar(info: midia.InfoVideo, dados: dict, p: Parametros, nit_ref: float) -
 
     def adicionar(a: int, b: int, ok: bool, motivo: str):
         nota, met = _nota(dados, s, a, b, p, nit_ref)
+        curva = []
+        if ok:  # média por janela de PASSO_CURVA s
+            passo = max(1, int(round(PASSO_CURVA * fa)))
+            curva = [round(float(qual[k:min(k + passo, b)].mean()), 2) for k in range(a, b, passo)]
         cenas.append(Cena(id="", arquivo=nome, inicio=tempo(a), fim=tempo(b),
                           duracao=round(tempo(b) - tempo(a), 2), orientacao=info.orientacao,
-                          selecionada=ok, nota=nota, motivo=motivo, metricas=met))
+                          selecionada=ok, nota=nota, motivo=motivo, metricas=met,
+                          curva_t0=tempo(a), curva=curva))
+
+    # pontas cortadas aparecem como cenas descartadas (dá para reativar na triagem se o corte errou)
+    for lado_, (a, b), mot in (("início", (0, int(np.searchsorted(t, ci))), motivo_ci or "decolagem/arranque"),
+                               ("fim", (int(np.searchsorted(t, info.duracao - cf)), n), motivo_cf or "pouso/parada")):
+        if (b - a) / fa >= 1.0:
+            adicionar(a, b, False, f"{lado_}: {mot}")
 
     # percorre cada cena detectada dentro da área útil
     limites = [0, *np.flatnonzero(quebra).tolist(), n]
@@ -327,6 +437,8 @@ def avaliar(info: midia.InfoVideo, dados: dict, p: Parametros, nit_ref: float) -
         "cortes_de_cena": [round(c, 2) for c in dados["cortes"]],
         "descartado_inicio": round(ci, 2),
         "descartado_fim": round(cf, 2),
+        "motivo_inicio": motivo_ci,
+        "motivo_fim": motivo_cf,
     }
     return cenas, resumo_arq
 

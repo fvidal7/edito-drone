@@ -6,6 +6,7 @@
     python drone.py cor <pasta> [--look quente] [--lut "Colorfull Scape"] [--antes-depois]
     python drone.py vertical <pasta> [--modo fixo|seguir|centro] [--render --look natural]
     python drone.py reels <pasta> --musica x.mp3 --look natural [--titulo "Saquarema"] [--speed-ramp]
+                          [--plano-min 1.5 --plano-max 3.5] [--versao nova]
     python drone.py youtube <pasta> --musica x.mp3 --look natural [--resolucao 4k|1080] [--duracao 60]
     python drone.py takes <pasta> --look natural [--formato original|vertical|horizontal] [--uhd]
 
@@ -40,7 +41,8 @@ def cmd_triagem(args) -> int:
     from dronetools import triagem
 
     p = triagem.Parametros(
-        corte_inicio=args.corte_inicio, corte_fim=args.corte_fim, dur_min=args.dur_min,
+        corte_inicio=args.corte_inicio, corte_fim=args.corte_fim, corte_auto=not args.sem_corte_auto,
+        acel_max=args.acel_max, dur_min=args.dur_min,
         limiar_cena=args.limiar_cena, brilho_min=args.brilho_min,
         tremor_max=args.tremor_max, velocidade_max=args.velocidade_max,
     )
@@ -96,9 +98,14 @@ def _montar(args, formato: str) -> int:
     from dronetools import montagem
 
     pasta = Path(args.pasta)
+    p_min, p_max = (args.plano, args.plano) if args.plano else (args.plano_min, args.plano_max)
+    versao = args.versao.strip().lower()
+    if versao != "nova" and not (versao.isdigit() and int(versao) >= 1):
+        raise midia.ErroMidia("--versao aceita um número (1, 2, 3…) ou 'nova'")
     montagem.executar(pasta, formato, Path(args.musica), args.duracao, args.inicio_musica, _tratamento(args, pasta),
-                      args.rampa if args.speed_ramp else 1.0, args.lento, args.plano, getattr(args, "modo", "fixo"),
-                      args.titulo, args.subtitulo, 0.0 if args.sem_fade else 0.6)
+                      args.rampa if args.speed_ramp else 1.0, args.lento, p_min, p_max, getattr(args, "modo", "fixo"),
+                      args.titulo, args.subtitulo, 0.0 if args.sem_fade else 0.6,
+                      versao if versao == "nova" else int(versao))
     return 0
 
 
@@ -119,12 +126,17 @@ def cmd_takes(args) -> int:
     return 0
 
 
-def _args_montagem(p: argparse.ArgumentParser, duracao: float, plano: float) -> None:
+def _args_montagem(p: argparse.ArgumentParser, duracao: float, plano_min: float, plano_max: float) -> None:
     p.add_argument("pasta", help="pasta do voo (já triada)")
     p.add_argument("--musica", required=True, help="mp3/m4a/wav")
     p.add_argument("--duracao", type=float, default=duracao, help=f"duração alvo em s (padrão {duracao:g})")
     p.add_argument("--inicio-musica", type=float, help="força o início do trecho da música (s); padrão: o trecho mais forte")
-    p.add_argument("--plano", type=float, default=plano, help="duração alvo de cada plano (s); vira 1/2/4/8 batidas")
+    p.add_argument("--plano-min", type=float, default=plano_min, help=f"plano mais curto (s, padrão {plano_min:g})")
+    p.add_argument("--plano-max", type=float, default=plano_max,
+                   help=f"plano mais longo (s, padrão {plano_max:g}); música forte = planos curtos, calma = longos")
+    p.add_argument("--plano", type=float, help="duração fixa de todos os planos (s); ignora --plano-min/--plano-max")
+    p.add_argument("--versao", default="1",
+                   help="1 = montagem padrão; 2, 3… = alternativas com outras cenas; 'nova' = próxima livre")
     p.add_argument("--titulo", help="texto na tela no começo (ex.: \"Saquarema · RJ\")")
     p.add_argument("--subtitulo", help="linha menor abaixo do título")
     p.add_argument("--speed-ramp", action="store_true", help="rampa de velocidade 1x→pico→1x nos takes lentos")
@@ -160,8 +172,12 @@ def main(argv: list[str] | None = None) -> int:
     pd = triagem_defaults()
     t = sub.add_parser("triagem", help="etapa 1: divide em cenas, descarta trechos ruins, gera contact sheet + JSON")
     t.add_argument("pasta", help="pasta de um voo com os .MP4 originais")
-    t.add_argument("--corte-inicio", type=float, default=pd.corte_inicio, help="s descartados no início de cada arquivo")
-    t.add_argument("--corte-fim", type=float, default=pd.corte_fim, help="s descartados no fim de cada arquivo")
+    t.add_argument("--corte-inicio", type=float, default=pd.corte_inicio,
+                   help="s sempre descartados no início de cada arquivo (o corte automático pode tirar mais)")
+    t.add_argument("--corte-fim", type=float, default=pd.corte_fim, help="s sempre descartados no fim de cada arquivo")
+    t.add_argument("--sem-corte-auto", action="store_true",
+                   help="não detectar arranque/parada; corta só --corte-inicio/--corte-fim")
+    t.add_argument("--acel-max", type=float, default=pd.acel_max, help="solavanco: aceleração máx. (%% do quadro/s²)")
     t.add_argument("--dur-min", type=float, default=pd.dur_min, help="duração mínima de uma cena (s)")
     t.add_argument("--limiar-cena", type=float, default=pd.limiar_cena, help="sensibilidade do PySceneDetect")
     t.add_argument("--brilho-min", type=float, default=pd.brilho_min, help="luma média mínima (0-255)")
@@ -193,14 +209,14 @@ def main(argv: list[str] | None = None) -> int:
     _args_cor(v)
     v.set_defaults(func=cmd_vertical)
 
-    r = sub.add_parser("reels", help="vídeo final 9:16 1080x1920 H.264 com cortes na batida (15-30s)")
-    _args_montagem(r, 20.0, 2.0)
+    r = sub.add_parser("reels", help="vídeo final 9:16 1080x1920 H.264 com cortes na batida (15-60s)")
+    _args_montagem(r, 20.0, 1.5, 3.5)
     r.add_argument("--modo", choices=("fixo", "seguir", "centro"), default="fixo",
                    help="enquadramento 9:16 das cenas sem plano na etapa 3")
     r.set_defaults(func=cmd_reels)
 
     y = sub.add_parser("youtube", help="vídeo final 16:9 H.265 10 bits (4K ou 1080p) com cortes na batida")
-    _args_montagem(y, 60.0, 4.0)
+    _args_montagem(y, 60.0, 3.0, 6.0)
     y.add_argument("--resolucao", choices=("4k", "1080"), default="4k")
     y.set_defaults(func=cmd_youtube)
 

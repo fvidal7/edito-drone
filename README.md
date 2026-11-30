@@ -42,6 +42,16 @@ $mus = "C:\...\musica.mp3"
 .venv\Scripts\python drone.py takes   $voo --look natural
 ```
 
+## Triagem
+
+Cada arquivo perde sempre 0,5s nas pontas (`--corte-inicio`/`--corte-fim`) e, além disso, o início e o fim são
+cortados pela análise do movimento: tranco/arrancada brusca, freada, ou drone parado antes de começar (ou depois
+de terminar) um movimento, até no máximo 6s por ponta (`--sem-corte-auto` desliga). Esses trechos aparecem na
+triagem como cenas "fora" com o motivo (ex.: `início: parado antes de mover`) — um clique reativa se o corte errou.
+A nota das cenas considera também quão constante é o movimento, e cada cena guarda uma curva de qualidade que a
+montagem usa para pegar o **melhor pedaço** da cena (não mais o do meio). Rodar a triagem de novo refaz as
+seleções (a anterior fica em `triagem.anterior.json`).
+
 ## Onde fica cada coisa (`<pasta>\_saida\`)
 
 | pasta | conteúdo |
@@ -63,3 +73,8 @@ $mus = "C:\...\musica.mp3"
 Cortes na batida da música (BPM via librosa), trecho mais forte da música escolhido automaticamente
 (ou `--inicio-musica`), gancho com a melhor cena, `--speed-ramp` para rampa 1x→2x→1x em takes lentos,
 título opcional com fade, fade de saída (`--sem-fade` desliga).
+
+Reels de 15 a 60s. Cada plano dura entre `--plano-min` e `--plano-max` (padrão 1,5–3,5s no Reels e 3–6s no
+YouTube; `--plano 2` fixa): partes fortes da música ganham planos curtos, partes calmas planos longos, e
+nenhum plano passa do trecho bom da sua cena. `--versao nova` (botão **Gerar outra versão**) monta uma
+alternativa com outras cenas e cortes, salva como `..._v2.mp4`, `..._v3.mp4` sem apagar as anteriores.

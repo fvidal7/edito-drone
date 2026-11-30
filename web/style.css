@@ -64,6 +64,7 @@ button.pri:hover { filter: brightness(1.08); }
 button.pri.grande { padding: 11px 28px; font-size: 15px; }
 button.sec { background: var(--painel2); border-color: var(--borda); }
 button.sec:hover { border-color: var(--mudo); }
+button.pri.sec { background: var(--painel2); color: var(--pri); border-color: var(--pri); padding: 11px 20px; font-size: 15px; }
 button.perigo { background: #3a1d1b; border-color: #6b2c27; color: #ffb4ac; }
 button.mini { padding: 3px 10px; font-size: 12.5px; }
 button:disabled { opacity: .45; cursor: not-allowed; }
