@@ -248,6 +248,38 @@ class VideosPostados(unittest.TestCase):
             self.assertEqual(r.get_json()["finais"], [])
             eventos = [e["evento"] for e in gabarito.ler(pasta)]
             self.assertEqual(eventos, ["versao_postada", "versao_despostada", "versao_apagada"])
+
+    def test_finais_na_pasta_de_videos_prontos(self):
+        """Vídeos prontos novos ficam numa pasta só (fora do voo): o voo lista só os seus, achados pelo montagem.json."""
+        import app
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as d:
+            prontos = Path(d) / "videos prontos IA"
+            prontos.mkdir()
+            pasta = Path(d) / "voo"
+            v = pasta / midia.PASTA_SAIDA / "reels" / "musica"
+            v.mkdir(parents=True)
+            video = prontos / "voo_musica_reels.mp4"
+            video.write_bytes(b"0" * 100)
+            (prontos / "voo_musica_reels_capa.jpg").write_bytes(b"0")
+            (prontos / "outro_voo_musica_reels.mp4").write_bytes(b"0")  # de outro voo: não aparece
+            doc = {"formato": "reels", "versao_montagem": 1, "musica": "m.mp3", "final": str(video), "planos": []}
+            (v / "montagem.json").write_text(json.dumps(doc), encoding="utf-8")
+            with mock.patch.object(midia, "PASTA_FINAIS", prontos):
+                cli = app.app.test_client()
+                finais = app._finais(pasta.resolve())
+                self.assertEqual([f["nome"] for f in finais], ["voo_musica_reels.mp4"])
+                r = cli.get("/arquivo", query_string={"pasta": str(pasta), "rel": finais[0]["rel"]})
+                self.assertEqual(r.status_code, 200)
+                r.close()
+                r = cli.get("/arquivo", query_string={"pasta": str(pasta), "rel": finais[0]["capa"]})
+                self.assertEqual(r.status_code, 200)
+                r.close()
+                r = cli.post("/api/final/apagar", json={"pasta": str(pasta), "nome": "voo_musica_reels.mp4"})
+                self.assertEqual(r.status_code, 200)
+                self.assertFalse(video.exists())
+                self.assertTrue((prontos / "outro_voo_musica_reels.mp4").exists())
             # nome fora de _saida/final não passa
             self.assertEqual(cli.post("/api/final/apagar", json={"pasta": str(pasta), "nome": "../x.mp4"}).status_code,
                              404)

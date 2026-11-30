@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import functools
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -14,6 +15,14 @@ import numpy as np
 
 EXTENSOES_VIDEO = {".mp4", ".mov", ".m4v"}
 PASTA_SAIDA = "_saida"
+# vídeos prontos (e capas) de todos os voos vão para uma pasta só, fora da pasta das imagens;
+# DRONE_PASTA_FINAIS troca o destino. Triagem, caches e prévias continuam em <pasta>/_saida.
+PASTA_FINAIS = Path(os.environ.get("DRONE_PASTA_FINAIS") or Path.home() / "Documents" / "Drone" / "videos prontos IA")
+
+
+def dir_final_antigo(pasta: Path) -> Path:
+    """Onde ficavam os vídeos prontos antes (<pasta>/_saida/final): ainda listados, apagáveis e marcáveis."""
+    return pasta / PASTA_SAIDA / "final"
 
 
 class ErroMidia(RuntimeError):

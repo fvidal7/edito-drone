@@ -1032,7 +1032,7 @@ $("#bt-espaco").onclick = async () => {
     carregarVoo();
   } catch (e) { aviso(e.message); }
 };
-$("#bt-abrir-final").onclick = () => abrir("_saida/final");
+$("#bt-abrir-final").onclick = () => abrir("finais");
 async function abrir(rel) {
   if (!exigeVoo()) return;
   try { await api("/api/abrir", { pasta: E.pasta, rel }); } catch (e) { aviso("Ainda não existe: " + rel); }

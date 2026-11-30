@@ -11,8 +11,8 @@ recorte, cor, formato, título): mudar só o título refaz só os planos com tí
 (540p, encoder no modo mais rápido) também reaproveita o que não mudou. Dois planos por vez.
 
 Saídas:
-  _saida/final/<voo>_<musica>_<formato>.mp4   vídeo pronto para postar
-  _saida/final/<voo>_<musica>_<formato>_capa.jpg
+  <PASTA_FINAIS>/<voo>_<musica>_<formato>.mp4   vídeo pronto para postar (Documents/Drone/videos prontos IA)
+  <PASTA_FINAIS>/<voo>_<musica>_<formato>_capa.jpg
   _saida/<formato>/<musica>/clipes/NN_cXXX.mp4   planos limpos (sem título), se quiser ajustar no CapCut
   _saida/<formato>/<musica>/storyboard.jpg, montagem.json (o plano que gerou o vídeo)
   _saida/planos/<formato>.json, <formato>_previa.mp4   rascunho do storyboard e a prévia rápida
@@ -646,7 +646,7 @@ def proxima_versao(pasta: Path, fmt: Formato, musica: Path, rascunho: dict | Non
     if rascunho and rascunho.get("formato") == fmt.nome:
         usados.append(int(rascunho.get("versao_montagem", 1)))
     n = max(usados, default=0) + 1
-    dir_final = pasta / midia.PASTA_SAIDA / "final"
+    dir_final = midia.PASTA_FINAIS
     while True:
         _, dir_trab, base = _nomes(pasta, fmt, musica, n)
         if not (dir_final / f"{base}.mp4").exists() and not dir_trab.exists():
@@ -1475,7 +1475,7 @@ def renderizar_montagem(pasta: Path, doc: dict, trat: cor.Tratamento | None, tit
         enc_args = midia.args_entrega(fmt.perfil)
 
     dir_fmt = _dir_formato(pasta, fmt)
-    dir_final = pasta / midia.PASTA_SAIDA / "final"
+    dir_final = midia.PASTA_FINAIS
     dir_planos = projeto.arq_rascunho(pasta, fmt.nome).parent
     limpar_temporarios(dir_fmt, dir_final, pasta)
     _dir_cache(pasta).mkdir(parents=True, exist_ok=True)

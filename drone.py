@@ -13,7 +13,8 @@
     python drone.py reels <pasta> --do-storyboard [--previa] --look natural   # renderiza o storyboard
     python drone.py takes <pasta> --look natural [--formato original|vertical|horizontal] [--uhd]
 
-Saídas sempre em <pasta>/_saida/. Os vídeos originais nunca são alterados.
+Saídas em <pasta>/_saida/; os vídeos prontos vão para Documents/Drone/videos prontos IA
+(DRONE_PASTA_FINAIS troca). Os vídeos originais nunca são alterados.
 """
 from __future__ import annotations
 

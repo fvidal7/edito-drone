@@ -60,7 +60,11 @@ _gravar_json = projeto.gravar_json
 
 
 def _rel(pasta: Path, arq: Path) -> str:
-    return arq.resolve().relative_to(pasta).as_posix()
+    """Caminho relativo à pasta do voo; absoluto para o que fica fora dela (vídeos prontos)."""
+    try:
+        return arq.resolve().relative_to(pasta).as_posix()
+    except ValueError:
+        return arq.resolve().as_posix()
 
 
 # --------------------------------------------------------------------------- jobs
@@ -282,10 +286,10 @@ def estatico(nome):
 
 @app.get("/arquivo")
 def arquivo():
-    """Serve só arquivos dentro de <pasta>/_saida (miniaturas, folhas, vídeos gerados)."""
+    """Serve só arquivos dentro de <pasta>/_saida (miniaturas, folhas, prévias) ou da pasta de vídeos prontos."""
     pasta = _pasta(request.args.get("pasta"))
     alvo = (pasta / request.args.get("rel", "")).resolve()
-    if not _dentro(pasta / midia.PASTA_SAIDA, alvo) or not alvo.is_file():
+    if not (_dentro(pasta / midia.PASTA_SAIDA, alvo) or _dentro(midia.PASTA_FINAIS, alvo)) or not alvo.is_file():
         abort(404)
     return send_file(alvo, conditional=True, max_age=0)
 
@@ -298,7 +302,7 @@ def api_inicio():
     voos = []
     if PASTA_DRONE.is_dir():
         for d in sorted(PASTA_DRONE.rglob("*")):
-            if d.is_dir() and midia.PASTA_SAIDA not in d.parts:
+            if d.is_dir() and midia.PASTA_SAIDA not in d.parts and not _dentro(midia.PASTA_FINAIS, d):
                 n = sum(1 for f in d.iterdir() if f.is_file() and f.suffix.lower() in midia.EXTENSOES_VIDEO)
                 if n >= 2:
                     voos.append({"pasta": str(d), "nome": d.relative_to(PASTA_DRONE).as_posix(), "videos": n,
@@ -340,14 +344,25 @@ def _montagens_por_final(pasta: Path) -> dict[str, tuple[Path, dict]]:
     return {Path(j["final"]).name: (d, j) for d, j in montagem.montagens_do_voo(pasta).items() if j.get("final")}
 
 
+def _arqs_finais(pasta: Path, montagens: dict[str, tuple[Path, dict]] | None = None) -> dict[str, Path]:
+    """Vídeos prontos do voo, por nome: os da pasta de vídeos prontos (achados pelo montagem.json, já que a
+    pasta é de todos os voos) e os antigos em <pasta>/_saida/final."""
+    out: dict[str, Path] = {}
+    antigo = midia.dir_final_antigo(pasta)
+    if antigo.is_dir():
+        out.update((x.name, x) for x in antigo.glob("*.mp4") if ".tmp" not in x.name)
+    for _, j in (montagens if montagens is not None else _montagens_por_final(pasta)).values():
+        f = Path(j["final"])
+        if f.suffix.lower() == ".mp4" and _dentro(midia.PASTA_FINAIS, f) and f.is_file():
+            out[f.name] = f
+    return out
+
+
 def _finais(pasta: Path) -> list[dict]:
-    """Vídeos em _saida/final, do mais novo ao mais antigo, com formato, música, versão e se foi postado."""
-    dir_final = pasta / midia.PASTA_SAIDA / "final"
-    if not dir_final.is_dir():
-        return []
+    """Vídeos prontos do voo, do mais novo ao mais antigo, com formato, música, versão e se foi postado."""
     montagens = _montagens_por_final(pasta)
     out = []
-    for f in sorted((x for x in dir_final.glob("*.mp4") if ".tmp" not in x.name), key=lambda f: -f.stat().st_mtime):
+    for f in sorted(_arqs_finais(pasta, montagens).values(), key=lambda f: -f.stat().st_mtime):
         capa = f.with_name(f.stem + "_capa.jpg")
         item = {"nome": f.name, "rel": _rel(pasta, f), "mb": round(f.stat().st_size / 1e6, 1),
                 "capa": _rel(pasta, capa) if capa.exists() else None, "mtime": f.stat().st_mtime}
@@ -614,8 +629,8 @@ def api_plano_sugestoes():
 # --------------------------------------------------------------------------- vídeos prontos
 
 def _final(pasta: Path, nome: str | None) -> Path:
-    f = (pasta / midia.PASTA_SAIDA / "final" / Path(nome or "").name).resolve()
-    if f.suffix.lower() != ".mp4" or not _dentro(pasta / midia.PASTA_SAIDA / "final", f) or not f.is_file():
+    f = _arqs_finais(pasta).get(Path(nome or "").name)
+    if f is None:
         abort(404, "vídeo não encontrado")
     return f
 
@@ -840,11 +855,15 @@ def api_escolher():
 
 @app.post("/api/abrir")
 def api_abrir():
-    """Abre no Explorer uma pasta de _saida (ou seleciona um arquivo)."""
+    """Abre no Explorer uma pasta de _saida ou a de vídeos prontos ("finais"), ou seleciona um arquivo."""
     d = request.get_json()
     pasta = _pasta(d.get("pasta"))
+    if d.get("rel") == "finais":
+        midia.PASTA_FINAIS.mkdir(parents=True, exist_ok=True)
+        os.startfile(midia.PASTA_FINAIS)
+        return jsonify({"ok": True})
     alvo = (pasta / d.get("rel", midia.PASTA_SAIDA)).resolve()
-    if not _dentro(pasta / midia.PASTA_SAIDA, alvo) or not alvo.exists():
+    if not (_dentro(pasta / midia.PASTA_SAIDA, alvo) or _dentro(midia.PASTA_FINAIS, alvo)) or not alvo.exists():
         abort(404)
     if alvo.is_file():
         subprocess.Popen(["explorer", "/select,", str(alvo)])
