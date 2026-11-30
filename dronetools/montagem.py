@@ -777,7 +777,7 @@ def montar_plano(pasta: Path, formato: str, musica: Path, duracao: float, inicio
         "usos_evitados": len(usos), "postadas_evitadas": len(penal),
         "agito": agito_musica(m, m_ini, m_fim) if casar else None,
         "trecho": {"final": tr.final, "descricao": tr.descrever(), "drop": ritmo.drop_em(m, m_ini, m_fim)},
-        "fade_audio": round(ritmo.fade_audio(m, tr.final, m_fim - m_ini), 3),
+        "fade_audio": round(ritmo.fade_audio(tr.final, m_fim - m_ini), 3),
         "pedido": {"duracao": duracao, "inicio_musica": inicio_musica},
         "editado": False, "planejado_em": datetime.now().isoformat(timespec="seconds"),
         "planos": [asdict(p) for p in planos],
@@ -901,7 +901,7 @@ def recalcular(ctx: Contexto, doc: dict) -> dict:
         tr = ritmo.trecho_de(ctx.m, doc["musica_inicio"], doc["musica_fim"])
         doc["trecho"] = {"final": tr.final, "descricao": tr.descrever(),
                          "drop": ritmo.drop_em(ctx.m, doc["musica_inicio"], doc["musica_fim"])}
-        doc["fade_audio"] = round(ritmo.fade_audio(ctx.m, tr.final, doc["duracao"]), 3)
+        doc["fade_audio"] = round(ritmo.fade_audio(tr.final, doc["duracao"]), 3)
         for p, papel in zip(doc["planos"], _papeis(cortes, ctx.m)):
             p["papel"] = papel
     for p in doc["planos"]:
@@ -1263,8 +1263,8 @@ def renderizar_plano(pasta: Path, p: Plano, fmt: Formato, plano_vert: dict | Non
 def audio_final(musica: Path, m_ini: float, dur: float, destino: Path, lufs: float = -14.0,
                 fade: float | None = None) -> dict:
     """Trecho da música com fades e loudness normalizado em 2 passadas (padrão Instagram/YouTube). `fade`
-    = fade de saída (s): curto quando o trecho termina no fim de uma frase; padrão (sem estrutura) 1,2 s."""
-    fade = min(1.2, dur / 5) if fade is None else max(0.02, min(float(fade), dur / 2))
+    = fade de saída (s); padrão: o de ritmo.fade_audio (1,5 s)."""
+    fade = ritmo.fade_audio(None, dur) if fade is None else max(0.02, min(float(fade), dur / 2))
     base = f"afade=t=in:d=0.03,afade=t=out:st={dur - fade:.3f}:d={fade:.3f}"
     alvo = f"I={lufs}:TP=-1.5:LRA=11"
     r = subprocess.run(["ffmpeg", "-v", "info", "-nostdin", "-ss", f"{m_ini:.3f}", "-t", f"{dur:.3f}", "-i", str(musica),
@@ -1608,10 +1608,11 @@ def _renderizar_tudo(pasta, doc, fmt, planos, trat, titulo, subtitulo, fade_fina
     m_ini, dur = float(doc["musica_inicio"]), float(doc["duracao"])
     musica = Path(doc["musica"])
     st = musica.stat()
-    fade_a = doc.get("fade_audio")  # planos de antes da Fase D: o fade de sempre (e a mesma chave de cache)
+    # o fade sai da regra atual (não do valor salvo no storyboard, que pode ser de uma regra antiga)
+    fade_a = ritmo.fade_audio((doc.get("trecho") or {}).get("final"), dur)
+    doc["fade_audio"] = round(fade_a, 3)
     k_audio = hashlib.sha1(json.dumps([str(musica), st.st_size, int(st.st_mtime), round(m_ini, 3),
-                                       round(dur, 3), -14.0] + ([round(float(fade_a), 3)] if fade_a is not None
-                                                                else [])).encode("utf-8")).hexdigest()[:24]
+                                       round(dur, 3), -14.0, round(fade_a, 3)]).encode("utf-8")).hexdigest()[:24]
     info_audio: dict = {}
 
     def gerar_audio(dst):

@@ -480,14 +480,15 @@ def trecho_de(m: Musica, inicio: float, fim: float) -> Trecho:
                   _perto(limites_frase(m), inicio))
 
 
-def fade_audio(m: Musica, final: str, dur: float) -> float:
-    """Fade de saída do áudio: nenhum quando a música acaba ali; curto (meia batida, até 0,35 s) no fim de
-    frase ou seção — só para não estalar; o fade longo (1,2 s) só quando o corte cai no meio da frase."""
+FADE_SAIDA = 1.5  # s: fadeout que dá para ouvir, também quando o trecho termina no fim de frase/seção
+
+
+def fade_audio(final: str | None, dur: float) -> float:
+    """Fade de saída do áudio: nenhum quando a música acaba ali; senão um fadeout de 1,5 s (até 1/5 do
+    vídeo). Sem `final` (plano antigo, sem estrutura): o mesmo fade."""
     if final == "musica":
         return 0.03
-    if final in ("secao", "frase"):
-        return float(min(0.35, m.periodo / 2, dur / 5))
-    return float(min(1.2, dur / 5))
+    return float(min(FADE_SAIDA, dur / 5))
 
 
 # --------------------------------------------------------------------------- agito

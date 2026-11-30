@@ -185,8 +185,8 @@ andam, os calmos as tomadas lentas. `--ordem voo` mantém a ordem cronológica.
   verso, refrão…) pela mudança de timbre, harmonia e volume, e cada seção em frases de 4 compassos.
 - **Trecho:** começa no início de uma seção — de preferência no drop (entrada com salto de energia), para o
   gancho cair nele — e termina no fim de uma frase ou seção, perto da duração pedida (por isso um Reels de 20 s
-  pode sair com 21,5 s). Fade de áudio só sem final natural: no fim de frase é um corte limpo de ~0,3 s; o fade
-  longo (1,2 s) só aparece se você mudar batidas no storyboard e o vídeo acabar no meio de uma frase.
+  pode sair com 21,5 s). Fadeout de áudio de 1,5 s (até 1/5 do vídeo), também no fim
+  de frase ou seção; só não tem fade quando o trecho vai até o fim da música.
 - **Cortes:** preferem o tempo 1, o início das frases e os acentos (viradas, pancadas); o drop sempre recebe
   um corte. O "agito" da música vem do andamento, da densidade de ataques e da energia do trecho.
 - **Gancho por impacto:** nota + movimento + ponto de interesse + contraste, com bônus para revelação e

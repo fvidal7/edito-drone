@@ -54,11 +54,13 @@ class EstruturaDaMusica(unittest.TestCase):
         self.assertEqual(ritmo.final_de(m, 22.0, 28.0), "compasso")  # 3 compassos: meio da frase
         self.assertEqual(ritmo.final_de(m, 22.0, 32.0), "frase")     # 32 s fecha uma frase da música
 
-    def test_fade_so_sem_final_natural(self):
+    def test_fadeout_so_falta_no_fim_da_musica(self):
         m = _musica_estruturada()
-        self.assertLessEqual(ritmo.fade_audio(m, "frase", 20), 0.35)
-        self.assertLess(ritmo.fade_audio(m, "musica", 20), 0.05)
-        self.assertAlmostEqual(ritmo.fade_audio(m, "compasso", 20), 1.2)
+        self.assertAlmostEqual(ritmo.fade_audio("frase", 20), 1.5)
+        self.assertAlmostEqual(ritmo.fade_audio("secao", 20), 1.5)
+        self.assertLess(ritmo.fade_audio("musica", 20), 0.05)
+        self.assertAlmostEqual(ritmo.fade_audio("compasso", 20), 1.5)
+        self.assertAlmostEqual(ritmo.fade_audio(None, 5), 1.0)  # vídeo curto: até 1/5 da duração
         self.assertEqual(ritmo.final_de(m, 80.0, 116.0), "musica")
 
     def test_drop_recebe_corte(self):
@@ -199,11 +201,11 @@ class Velocidade(unittest.TestCase):
                 self.assertTrue(p["velocidade"].startswith("câmera lenta"))
             self.assertEqual(doc["planos"][0]["papel"], "gancho")
             self.assertEqual(doc["trecho"]["final"], "compasso")  # 48 → 54 s: 3 compassos, meio da frase
-            self.assertAlmostEqual(doc["fade_audio"], 1.2)
+            self.assertAlmostEqual(doc["fade_audio"], 1.2)  # 6 s de vídeo: 1/5
             doc["planos"][2]["batidas"] = 8  # 48 → 56 s: 4 compassos = uma frase
             montagem.recalcular(ctx, doc)
             self.assertEqual(doc["trecho"]["final"], "frase")
-            self.assertLessEqual(doc["fade_audio"], 0.35)
+            self.assertAlmostEqual(doc["fade_audio"], 1.5)
 
 
 class VideosPostados(unittest.TestCase):
