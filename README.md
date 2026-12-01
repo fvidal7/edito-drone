@@ -3,6 +3,9 @@
 Edição automática de vídeos de drone (DJI Mini 4 Pro, perfil Normal) para Reels/Shorts e YouTube.
 Roda no Windows com ffmpeg + Python. Os originais **nunca** são alterados: tudo vai para `<pasta>\_saida\`.
 
+**Stack:** Python 3.12 · ffmpeg (NVENC/QuickSync/AMF) · Flask · PySceneDetect · OpenCV · librosa  
+**Status:** em uso nos meus voos com o DJI Mini 4 Pro
+
 ## Instalação
 
 ```powershell
