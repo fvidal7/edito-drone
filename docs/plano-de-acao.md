@@ -1,6 +1,7 @@
 # Edito Drone — plano de ação
 
-> 13/12/2026. Reúne num plano só tudo o que a análise de estilo e interface encontrou. Nada daqui foi implementado.
+> 13/12/2026. Reúne num plano só tudo o que a análise de estilo e interface encontrou.
+> **Situação (13/12/2026):** Etapa 1 em andamento, com 1.0 a 1.11 prontos e testados; faltam 1.12 a 1.14.
 > A ordem abaixo substitui a das Fases F, G e H de [analise-e-plano.md](analise-e-plano.md); o diagnóstico e o
 > histórico das Fases A a E continuam lá. Os nomes de funções são os da versão da Fase E.
 
@@ -44,6 +45,11 @@ Sigo com a coluna do meio se você não disser o contrário. Só a primeira prec
 conflito) e enviar. Este plano vai junto, e `analise-e-plano.md` ganha um aviso apontando para cá.
 
 A primeira sessão vai de 1.0 a 1.11; a segunda cuida do resto.
+
+> **Feito em 13/12/2026:** 1.0 a 1.11. Os testes estão em `tests/test_etapa1.py` e `tests/test_interface.py`: dos 24
+> novos, 19 falham no código anterior. O sincronismo do formulário (1.3) e a tarefa interrompida (1.9) foram conferidos
+> no navegador, numa cópia do Paraty, e não têm teste automático. No Paraty, o speed ramp passou de 0 para 6 cenas
+> possíveis e os três vídeos renomeados voltaram à lista. O `tests/test_interface.py` adianta parte do 1.13.
 
 ### Os dez problemas
 

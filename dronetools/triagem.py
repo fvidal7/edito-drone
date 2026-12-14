@@ -27,7 +27,7 @@ import cv2
 import numpy as np
 from scenedetect import ContentDetector, FrameTimecode
 
-from . import midia, perfil_cor, progresso, telemetria
+from . import midia, perfil_cor, progresso, projeto, telemetria
 
 VERSAO_ANALISE = 2          # 2: fluxo óptico (giro/escala), estouro/empastado, interesse; quadros pulados no ffmpeg
 VERSAO_NOTA = 2
@@ -132,6 +132,19 @@ def ler_cache(info: midia.InfoVideo, dir_cache: Path, limiar_cena: float, valida
         return None
 
 
+def _arq_miniatura(dir_thumbs: Path, quadro: int, fps: float) -> Path:
+    return dir_thumbs / f"{int(round(quadro / fps)):04d}.jpg"
+
+
+def _refazer_miniaturas(info: midia.InfoVideo, dir_thumbs: Path, metodo: str) -> None:
+    """As mesmas miniaturas que a análise grava, sem medir nada de novo."""
+    dir_thumbs.mkdir(parents=True, exist_ok=True)
+    passo = max(1, round(info.fps / FPS_ALVO))
+    passo *= max(1, round(INTERVALO_MINIATURA * info.fps / passo))
+    for i, bgr in midia.ler_frames(info, LADO_ANALISE, metodo, passo, perfil_cor.filtro_de(info)):
+        midia.gravar_jpg(_arq_miniatura(dir_thumbs, i, info.fps), bgr)
+
+
 def analisar(info: midia.InfoVideo, dir_cache: Path, metodo: str, limiar_cena: float,
              detectar_cortes: bool = True) -> dict:
     """Mede tudo por frame (≈15 fps) e guarda em cache. Retorna dict de arrays. `detectar_cortes`:
@@ -142,6 +155,8 @@ def analisar(info: midia.InfoVideo, dir_cache: Path, metodo: str, limiar_cena: f
     chave = {**_chave_cache(info), "limiar_cena": limiar_cena}
     dados = ler_cache(info, dir_cache, limiar_cena)
     if dados is not None:
+        if not any(dir_thumbs.glob("*.jpg")):  # medido antes, mas sem miniaturas (acento no nome, pasta apagada)
+            _refazer_miniaturas(info, dir_thumbs, metodo)
         return dados
 
     dir_thumbs.mkdir(parents=True, exist_ok=True)
@@ -184,8 +199,7 @@ def analisar(info: midia.InfoVideo, dir_cache: Path, metodo: str, limiar_cena: f
             for c in det.process_frame(FrameTimecode(j, fps_an), bgr):
                 cortes.append(c.get_seconds())
         if j % passo_thumb == 0:
-            cv2.imwrite(str(dir_thumbs / f"{int(round(i / info.fps)):04d}.jpg"), bgr,
-                        [cv2.IMWRITE_JPEG_QUALITY, 88])
+            midia.gravar_jpg(_arq_miniatura(dir_thumbs, i, info.fps), bgr)
         j += 1
     if j and det is not None:
         for c in det.post_process(FrameTimecode(j - 1, fps_an)):
@@ -1032,11 +1046,14 @@ def executar(pasta: Path, p: Parametros, jobs: int = 0, decodificador: str = "au
 
     arq_json = saida / "triagem.json"
     anterior = None
-    if arq_json.exists():
-        try:
-            anterior = json.loads(arq_json.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as e:
-            print(f"AVISO: triagem.json anterior ilegível ({e}); começando do zero", file=sys.stderr)
+    avisos: list[str] = []
+    try:
+        anterior = projeto.ler_triagem(pasta, avisos)
+    except midia.ErroMidia as e:
+        print(f"AVISO: {e}; começando do zero", file=sys.stderr)
+    if avisos:
+        print("AVISO: o triagem.json estava ilegível; as suas escolhas vieram da cópia da triagem anterior",
+              file=sys.stderr)
 
     cenas, arquivos, ids = avaliar_voo({v.name: infos[v] for v in videos},
                                        {v.name: d for v, d in resultados.items()}, p, anterior, manter_manuais,
@@ -1083,7 +1100,7 @@ def executar(pasta: Path, p: Parametros, jobs: int = 0, decodificador: str = "au
         "arquivos": arquivos,
         "ignorados": ignorados,
     }
-    if arq_json.exists():
+    if projeto.triagem_valida(projeto.ler_json_ou_nada(arq_json)):  # a ilegível não toma o lugar da cópia boa
         os.replace(arq_json, saida / "triagem.anterior.json")
     tmp = arq_json.with_suffix(".tmp")
     tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")

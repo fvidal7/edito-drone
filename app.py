@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import webbrowser
 from collections import deque
 from pathlib import Path
@@ -20,6 +21,7 @@ from pathlib import Path
 from datetime import datetime
 
 from flask import Flask, abort, jsonify, request, send_file, send_from_directory
+from werkzeug.exceptions import HTTPException
 
 from dronetools import config, cor, gabarito, midia, progresso, projeto
 
@@ -350,15 +352,19 @@ def _resumo_marca() -> dict:
 def api_voo():
     pasta = _pasta(request.args.get("pasta"))
     saida = pasta / midia.PASTA_SAIDA
-    tri = _ler_json(saida / "triagem" / "triagem.json")
+    avisos: list[str] = []
+    try:
+        tri = projeto.ler_triagem(pasta, avisos)
+    except midia.ErroMidia as e:  # o resto do voo (vídeos prontos, ajustes) continua abrindo
+        tri = None
+        avisos.append(str(e))
     finais = _finais(pasta)
     comparacoes = []
     if (saida / "cor").is_dir():
         for f in sorted((saida / "cor").glob("*"), key=lambda f: -f.stat().st_mtime):
             comparacoes.append({"nome": f.name, "rel": _rel(pasta, f), "mtime": f.stat().st_mtime})
-    if tri:
-        projeto.migrar_triagem(tri)
     return jsonify({
+        "avisos": avisos,
         "pasta": str(pasta), "nome": pasta.name,
         "videos": len(midia.listar_videos(pasta)),
         "triagem": tri, "finais": finais, "cor": comparacoes, "projeto": _ler_projeto(pasta),
@@ -369,10 +375,26 @@ def api_voo():
 
 
 def _montagens_por_final(pasta: Path) -> dict[str, tuple[Path, dict]]:
-    """Nome do vídeo final -> (pasta da versão, montagem.json) — o plano que gerou cada vídeo pronto."""
-    from dronetools import montagem
+    """Nome atual do vídeo final -> (pasta da versão, montagem.json) — o plano que gerou cada vídeo pronto.
+    "final" vem com o lugar onde o vídeo está hoje, mesmo renomeado ou movido (ver finais.py)."""
+    from dronetools import finais, montagem
 
-    return {Path(j["final"]).name: (d, j) for d, j in montagem.montagens_do_voo(pasta).items() if j.get("final")}
+    todas = {d: j for d, j in montagem.montagens_do_voo(pasta).items() if j.get("final")}
+    onde = finais.localizar(todas)
+    out: dict[str, tuple[Path, dict]] = {}
+    for d, j in sorted(todas.items(), key=lambda x: x[0] in onde):  # quem tem vídeo fica com o nome
+        f = onde.get(d) or Path(j["final"])
+        out[f.name] = (d, {**j, "final": str(f), "final_original": j["final"]})
+    return out
+
+
+def _capa_do_final(f: Path, j: dict | None) -> Path | None:
+    """A capa ao lado do vídeo; se ele foi renomeado ou movido, a que ficou no lugar original."""
+    for base in (f, Path((j or {}).get("final_original") or f)):
+        capa = base.with_name(base.stem + "_capa.jpg")
+        if capa.exists():
+            return capa
+    return None
 
 
 def _arqs_finais(pasta: Path, montagens: dict[str, tuple[Path, dict]] | None = None) -> dict[str, Path]:
@@ -394,10 +416,10 @@ def _finais(pasta: Path) -> list[dict]:
     montagens = _montagens_por_final(pasta)
     out = []
     for f in sorted(_arqs_finais(pasta, montagens).values(), key=lambda f: -f.stat().st_mtime):
-        capa = f.with_name(f.stem + "_capa.jpg")
-        item = {"nome": f.name, "rel": _rel(pasta, f), "mb": round(f.stat().st_size / 1e6, 1),
-                "capa": _rel(pasta, capa) if capa.exists() else None, "mtime": f.stat().st_mtime}
         d, j = montagens.get(f.name, (None, None))
+        capa = _capa_do_final(f, j)
+        item = {"nome": f.name, "rel": _rel(pasta, f), "mb": round(f.stat().st_size / 1e6, 1),
+                "capa": _rel(pasta, capa) if capa else None, "mtime": f.stat().st_mtime}
         if j:
             item.update(formato=j.get("formato"), musica=Path(j.get("musica", "")).stem,
                         versao=j.get("versao_montagem"), duracao=j.get("duracao"), planos=len(j.get("planos", [])),
@@ -457,16 +479,14 @@ def api_triagem_cena():
         abort(409, "aguarde a triagem terminar")
     mudancas = {k: d[k] for k in ("selecionada", "estrela", "nunca", "inicio", "fim") if k in d}
     with _trava_triagem:
-        arq = projeto.arq_triagem(pasta)
-        doc = _ler_json(arq) or abort(404)
-        projeto.migrar_triagem(doc)
+        doc = projeto.ler_triagem(pasta) or abort(404)
         try:
             cena, eventos = projeto.editar_cena(doc, d.get("id", ""), mudancas)
         except KeyError:
             abort(404, "cena não encontrada")
         except (TypeError, ValueError) as e:
             abort(400, str(e))
-        _gravar_json(arq, doc)
+        projeto.salvar_triagem(pasta, doc)
     for evento, extra in eventos:
         gabarito.registrar(pasta, evento, cena, **extra)
     # mudar o trecho pode criar a cena "cortado à mão" e aparar vizinhas: a tela recebe a lista toda
@@ -509,7 +529,7 @@ def _recortes(pasta: Path, tri: dict | None) -> list[dict]:
 @app.get("/api/recortes")
 def api_recortes_lista():
     pasta = _pasta(request.args.get("pasta"))
-    tri = _ler_json(projeto.arq_triagem(pasta))
+    tri = projeto.ler_triagem(pasta)
     return jsonify({"recortes": _recortes(pasta, tri)})
 
 
@@ -525,8 +545,7 @@ def api_recortes():
     if acao not in ("criar", "apagar", "cenas"):
         abort(400, "ação inválida")
     with _trava_triagem:
-        tri = _ler_json(projeto.arq_triagem(pasta)) or abort(404, "rode a triagem primeiro")
-        projeto.migrar_triagem(tri)
+        tri = projeto.ler_triagem(pasta) or abort(404, "rode a triagem primeiro")
         criado = None
         try:
             if acao == "criar":
@@ -624,7 +643,7 @@ def api_plano_montar():
         try:
             doc = montagem.montar_plano(
                 pasta, formato, musica, num("duracao", 20.0), num("inicio_musica"),
-                num("rampa", 2.0) if o.get("speed_ramp") else 1.0, num("lento", 1.0), num("plano_min"),
+                num("rampa", 2.0) if o.get("speed_ramp") else 1.0, num("lento"), num("plano_min"),
                 num("plano_max"), o.get("modo") or "fixo", versao,
                 o.get("ordem") if o.get("ordem") in ("musica", "voo") else "musica",
                 o.get("normalizar") is not False, atual,
@@ -659,18 +678,17 @@ def api_plano_editar():
     eventos_cena: list = []
     with _trava_plano:
         doc = projeto.carregar_rascunho(pasta, formato, recorte) or abort(404, "monte o storyboard primeiro")
+        antes = [dict(p) for p in doc["planos"]]
         try:
             if acao == "nunca":
                 id_cena = montagem._plano_n(doc, int(d["n"]))["cena"]
                 with _trava_triagem:
-                    arq = projeto.arq_triagem(pasta)
-                    tri = _ler_json(arq) or abort(404, "rode a triagem primeiro")
-                    projeto.migrar_triagem(tri)
+                    tri = projeto.ler_triagem(pasta) or abort(404, "rode a triagem primeiro")
                     try:
                         cena, eventos_cena = projeto.editar_cena(tri, id_cena, {"nunca": True})
                     except KeyError:
                         abort(422, f"a cena {id_cena} não está mais na triagem")
-                    _gravar_json(arq, tri)
+                    projeto.salvar_triagem(pasta, tri)
                 trocas = montagem.tirar_cena(montagem.contexto(pasta, doc), doc, id_cena)
                 doc["editado"] = True
                 d["cena"] = id_cena
@@ -699,9 +717,11 @@ def api_plano_editar():
         projeto.salvar_rascunho(pasta, formato, doc)
     for evento, ex in eventos_cena:
         gabarito.registrar(pasta, evento, cena, **ex, origem="storyboard")
+    trocados = gabarito.trocas(antes, doc["planos"]) if acao in ("trocar", "sugerir", "nunca") else []
     gabarito.registrar(pasta, f"storyboard_{acao}", None, formato=formato, versao=doc["versao_montagem"],
                        **{("id_cena" if k == "cena" else k): d[k] for k in ("n", "para", "batidas", "cena", "travado")
-                          if k in d}, **({"recorte": recorte} if recorte else {}))
+                          if k in d}, **({"trocas": trocados} if trocados else {}),
+                       **({"recorte": recorte} if recorte else {}))
     return jsonify(_plano_para_tela(pasta, doc) | extra)
 
 
@@ -743,6 +763,7 @@ def api_final_postado():
     if j is None:
         abort(404, "esse vídeo não tem montagem.json (foi gerado por uma versão antiga ou a pasta foi apagada)")
     postar = bool(d.get("postado"))
+    j = _ler_json(dir_v / "montagem.json")  # sem os campos que só a listagem usa
     if postar:
         j["postado"] = datetime.now().isoformat(timespec="seconds")
     else:
@@ -760,6 +781,8 @@ def api_final_apagar():
     Vídeo marcado como postado não é apagado (desmarque antes)."""
     import shutil
 
+    from dronetools import finais
+
     d = request.get_json()
     pasta = _pasta(d.get("pasta"))
     if JOB.rodando:
@@ -769,9 +792,16 @@ def api_final_apagar():
     if j and j.get("postado"):
         abort(409, "esse vídeo está marcado como postado: desmarque antes de apagar")
     antes = midia.espaco_livre(pasta)
-    capa = f.with_name(f.stem + "_capa.jpg")
-    f.unlink()
-    capa.unlink(missing_ok=True)
+    capa = _capa_do_final(f, j)
+    try:
+        finais.insistir(f.unlink)
+    except PermissionError:
+        abort(409, "o vídeo está aberto em outro programa (ou tocando): feche e tente de novo")
+    try:
+        if capa:
+            capa.unlink(missing_ok=True)
+    except PermissionError:
+        pass  # a capa aberta no visualizador não impede de apagar a versão
     if dir_v is not None and _dentro(pasta / midia.PASTA_SAIDA, dir_v) and dir_v.is_dir():
         shutil.rmtree(dir_v, ignore_errors=True)
     gabarito.registrar(pasta, "versao_apagada", None, nome=f.name, formato=(j or {}).get("formato"),
@@ -849,8 +879,7 @@ def api_enquadramento():
 
     pasta = _pasta(request.args.get("pasta"))
     saida = pasta / midia.PASTA_SAIDA
-    tri = _ler_json(saida / "triagem" / "triagem.json") or abort(404, "rode a triagem antes")
-    projeto.migrar_triagem(tri)
+    tri = projeto.ler_triagem(pasta) or abort(404, "rode a triagem antes")
     planos = vertical.carregar_planos(saida / "vertical" / "enquadramento.json")
     cache = saida / "triagem" / "cache"
     itens = []
@@ -881,7 +910,7 @@ def api_enquadramento_cena():
     if JOB.rodando and JOB.comando == "vertical":
         abort(409, "aguarde o cálculo do enquadramento terminar")
     saida = pasta / midia.PASTA_SAIDA
-    tri = _ler_json(saida / "triagem" / "triagem.json") or abort(404)
+    tri = projeto.ler_triagem(pasta) or abort(404)
     cena = next((c for c in tri["cenas"] if c["id"] == d["id"]), None) or abort(404)
     arq = saida / "vertical" / "enquadramento.json"
     arq.parent.mkdir(parents=True, exist_ok=True)
@@ -1106,21 +1135,25 @@ def api_local():
     pasta = _pasta(request.args.get("pasta"))
     r = local.do_voo(pasta)
     if r is None:
-        tri = _ler_json(pasta / midia.PASTA_SAIDA / "triagem" / "triagem.json") or {}
+        tri = projeto.ler_triagem(pasta) or {}
         sem_gps = not (tri.get("local") or {}).get("lat")
         abort(404, "este voo não tem GPS (material sem a telemetria da DJI)" if sem_gps
               else "a base de municípios não está instalada (dronetools/dados/municipios.csv)")
     return jsonify(r)
 
 
-@app.errorhandler(400)
-@app.errorhandler(403)
-@app.errorhandler(405)
-@app.errorhandler(404)
-@app.errorhandler(409)
-@app.errorhandler(422)
+@app.errorhandler(midia.ErroMidia)
+def erro_midia(e):
+    return jsonify({"erro": str(e)}), 422
+
+
+@app.errorhandler(Exception)
 def erro(e):
-    return jsonify({"erro": getattr(e, "description", str(e))}), e.code
+    """Todo erro responde em JSON, que é o que a página sabe mostrar (também os inesperados)."""
+    if isinstance(e, HTTPException):
+        return jsonify({"erro": e.description or str(e)}), e.code or 500
+    traceback.print_exception(e)  # o detalhe fica na janela do programa
+    return jsonify({"erro": f"erro inesperado: {type(e).__name__}: {e}"}), 500
 
 
 def _porta_livre(inicial: int = 8765) -> int:

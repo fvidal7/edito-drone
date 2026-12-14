@@ -24,8 +24,11 @@ const NOMES = { triagem: "Triagem", cor: "Comparando cores", vertical: "Enquadra
 
 // ------------------------------------------------------------------ utilidades
 async function api(url, corpo) {
-  const r = await fetch(url, corpo === undefined ? {} : {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo) });
+  let r;
+  try {
+    r = await fetch(url, corpo === undefined ? {} : {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo) });
+  } catch { throw new Error("o Edito Drone não está respondendo: a janela dele foi fechada? Abra de novo pelo atalho."); }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.erro || `erro ${r.status}`);
   return j;
@@ -92,7 +95,11 @@ async function carregarVoo() {
   try { E.voo = await api(`/api/voo?pasta=${enc(E.pasta)}`); }
   catch (e) { aviso(e.message); E.voo = null; return; }
   infoVoo();
-  aplicarProjeto(E.voo.projeto || {});
+  if (E.vooAplicado !== E.pasta) {  // só ao abrir o voo: depois de uma tarefa, o que está nos campos fica
+    aplicarProjeto(E.voo.projeto || {});
+    E.vooAplicado = E.pasta; E.sbChave = null;
+  }
+  for (const a of E.voo.avisos || []) aviso(a, "erro", 12000);
   E.recorte = guardado("recorte:" + E.pasta, "");
   renderRecortes();
   renderTriagem(); renderCorRes(); renderFinais();
@@ -550,7 +557,7 @@ function opcoesCor() {
   if (E.cor.lut) { o.lut = E.cor.lut; o.lut_intensidade = E.cor.lut_intensidade; }
   return o;
 }
-$("#bt-comparar").onclick = () => {
+$("#bt-comparar-looks").onclick = () => {
   if (!exigeTriagem()) return;
   const o = {};
   if (E.cor.lut) { o.lut = E.cor.lut; o.lut_intensidade = E.cor.lut_intensidade; }
@@ -652,15 +659,12 @@ function montarFormato() {
       marcarDesatualizado();
     });
   }
-  $("#m-speed_ramp").checked = guardado("m-speed_ramp", false);
+  preferencias();
   $("#m-speed_ramp").onchange = e => { guardar("m-speed_ramp", e.target.checked); marcarDesatualizado(); };
   $("#m-normalizar").onchange = marcarDesatualizado;
-  $("#m-ordem").value = guardado("m-ordem", "musica");
   $("#m-ordem").onchange = e => { guardar("m-ordem", e.target.value); marcarDesatualizado(); };
-  $("#m-fps").value = guardado("m-fps", "30");
   $("#m-fps").onchange = e => { guardar("m-fps", e.target.value); marcarDesatualizado(); };
   for (const k of ["conform", "camera_lenta"]) {
-    $("#m-" + k).checked = guardado("m-" + k, k === "camera_lenta");
     $("#m-" + k).onchange = e => { guardar("m-" + k, e.target.checked); marcarDesatualizado(); };
   }
   $("#m-inicio_musica").addEventListener("change", analisarMusica);
@@ -858,30 +862,58 @@ function opcoesRender() {
 }
 const comandoFormato = () => recortado(E.formato) ? "reels" : "youtube";
 
-// o storyboard foi montado com outras opções (música, duração, planos…)?
-function desatualizado() {
-  const p = E.sb?.plano; if (!p) return false;
-  const o = opcoesPlano(), ped = p.pedido || {};
-  const iniPed = ped.inicio_musica ?? null, iniAgora = o.inicio_musica !== undefined ? +o.inicio_musica : null;
-  return p.musica !== o.musica || Math.abs((ped.duracao ?? p.duracao) - +o.duracao) > 0.01
-    || Math.abs(p.plano_min - +o.plano_min) > 0.01 || Math.abs(p.plano_max - +o.plano_max) > 0.01
-    || p.ordem_takes !== o.ordem || ((p.opcoes?.rampa ?? 1) > 1) !== o.speed_ramp
-    || (p.opcoes?.normalizar ?? true) !== o.normalizar || iniPed !== iniAgora
-    // planos de antes da Fase D não guardavam estas opções: só compara o que o plano guardou
-    || (p.opcoes?.fps !== undefined && (p.opcoes.fps !== o.fps || p.opcoes.conform !== o.conform
-        || p.opcoes.camera_lenta !== o.camera_lenta));
+// Os campos mostram o storyboard aberto: ao abrir um voo, formato ou recorte, eles assumem as opções com que o
+// storyboard salvo foi montado (sem mudar as suas preferências, que voltam quando não há storyboard).
+const chaveSb = () => [E.pasta, E.formato, E.recorte, E.sb?.plano?.planejado_em || ""].join("|");
+function preencherOpcoes() {
+  const p = E.sb?.plano;
+  if (E.sbChave === chaveSb()) return;
+  if (p) {
+    const o = p.opcoes || {}, ped = p.pedido || {};
+    $("#m-musica").value = p.musica;
+    $("#m-inicio_musica").value = ped.inicio_musica ?? "";
+    $("#m-duracao").value = ped.duracao ?? p.duracao;
+    $("#m-plano_min").value = p.plano_min; $("#m-plano_max").value = p.plano_max;
+    $("#m-ordem").value = p.ordem_takes || "musica";
+    $("#m-speed_ramp").checked = (o.rampa ?? 1) > 1;
+    $("#m-normalizar").checked = o.normalizar ?? true;
+    if (o.fps !== undefined) {  // planos de antes da Fase D não guardavam estas opções
+      $("#m-fps").value = o.fps; $("#m-conform").checked = !!o.conform; $("#m-camera_lenta").checked = !!o.camera_lenta;
+    }
+    E.camposDoSb = true;
+  } else if (E.camposDoSb) {  // os campos ainda mostram outro storyboard: voltam às suas preferências
+    const c = CFG_FMT[E.formato], proj = E.voo?.projeto || {};
+    $("#m-musica").value = proj.musica ?? guardado("m-musica", "");
+    $("#m-inicio_musica").value = proj.inicio_musica ?? "";
+    $("#m-duracao").value = c.dur; $("#m-plano_min").value = c.pmin; $("#m-plano_max").value = c.pmax;
+    $("#m-normalizar").checked = true;
+    preferencias();
+    E.camposDoSb = false;
+  }
+  $("#o-duracao").textContent = $("#m-duracao").value;
+  ajustarPlanos(); analisarMusica(); infoRecorte();
+  E.sbChave = chaveSb(); E.sbOpcoes = JSON.stringify(opcoesPlano());
 }
+function preferencias() {
+  $("#m-speed_ramp").checked = guardado("m-speed_ramp", false);
+  $("#m-ordem").value = guardado("m-ordem", "musica");
+  $("#m-fps").value = guardado("m-fps", "30");
+  for (const k of ["conform", "camera_lenta"]) $("#m-" + k).checked = guardado("m-" + k, k === "camera_lenta");
+}
+// as opções mudaram depois de montar o storyboard (música, duração, planos…)?
+const desatualizado = () => !!E.sb?.plano && E.sbOpcoes !== JSON.stringify(opcoesPlano());
 function marcarDesatualizado() { if (E.sb?.plano) renderStoryboard(); }
 
 // ------------------------------------------------------------------ storyboard
 async function carregarStoryboard() {
-  if (!E.pasta || !E.voo?.triagem) { E.sb = null; renderStoryboard(); return; }
+  if (!E.pasta || !E.voo?.triagem) { E.sb = null; preencherOpcoes(); renderStoryboard(); return; }
   const chave = [E.pasta, E.formato, E.recorte].join("|");
   let sb = null;
   try { sb = await api(`/api/plano?pasta=${enc(E.pasta)}&formato=${E.formato}&recorte=${enc(E.recorte)}`); }
   catch (e) { aviso(e.message); }
   if (chave !== [E.pasta, E.formato, E.recorte].join("|")) return;  // trocou de formato/recorte enquanto carregava
   E.sb = sb;
+  preencherOpcoes();
   renderStoryboard();
 }
 const ocupado = { v: false };
@@ -891,6 +923,7 @@ async function editarPlano(corpo, msg) {
   try {
     const r = await api("/api/plano/editar", { pasta: E.pasta, formato: E.formato, recorte: E.recorte, ...corpo });
     E.sb = r;
+    E.sbChave = chaveSb();  // outra versão do mesmo storyboard: os campos ficam como estão
     renderStoryboard();
     if (msg) aviso(typeof msg === "function" ? msg(r) : msg, "info", typeof msg === "function" ? 6000 : 3000);
     return r;
@@ -906,6 +939,7 @@ async function montarStoryboard(nova = false) {
   $("#sb-resumo").textContent = "montando o storyboard…";
   try {
     E.sb = await api("/api/plano/montar", { pasta: E.pasta, formato: E.formato, recorte: E.recorte, opcoes: o, nova });
+    E.sbChave = chaveSb(); E.sbOpcoes = JSON.stringify(o); E.camposDoSb = true;
     renderStoryboard();
     return true;
   } catch (e) { aviso(e.message); renderStoryboard(); return false; }
@@ -925,9 +959,12 @@ function renderStoryboard() {
   const trav = p.planos.filter(x => x.travado).length;
   const proibidos = (E.sb.visual || []).filter(v => v.nunca).length;
   const velho = desatualizado();
+  const rampas = p.planos.filter(x => x.rampa > 1).length;
   $("#sb-resumo").innerHTML = (p.recorte ? `<span class="rec">✂ ${esc(p.recorte_nome || p.recorte)}</span> · ` : "")
     + `${esc(p.musica.split("\\").pop())} · ${fmtS(p.duracao)} · ${p.planos.length} planos · versão ${p.versao_montagem}`
     + (p.trecho?.descricao ? ` · <span title="onde o trecho da música começa e termina">${esc(p.trecho.descricao)}</span>` : "")
+    + (rampas ? ` · speed ramp em ${rampas} plano${rampas > 1 ? "s" : ""}`
+      : (p.opcoes?.rampa ?? 1) > 1 ? ` · <span title="a rampa só entra nas cenas mais calmas do voo, com material de sobra">speed ramp: nenhuma cena serviu</span>` : "")
     + (trav ? ` · ${trav} travado${trav > 1 ? "s" : ""}` : "") + (p.editado ? " · editado à mão" : "")
     + (p.final ? ` · <span class="ok">gerado</span>` : "")
     + (proibidos ? ` · <span class="alerta" title="cenas marcadas ⛔ na triagem depois de montar: clique ⛔ ou ↻ no plano">${proibidos} plano${proibidos > 1 ? "s" : ""} com cena ⛔</span>` : "")
@@ -1081,7 +1118,10 @@ async function storyboardPronto() {
   const p = E.sb?.plano;
   if (!p) return montarStoryboard(false);
   if (!desatualizado()) return true;
-  if (!p.editado && !p.planos.some(x => x.travado)) return montarStoryboard(false);
+  if (!p.editado && !p.planos.some(x => x.travado)) {
+    aviso("As opções mudaram: montando o storyboard de novo antes de gerar.", "info", 5000);
+    return montarStoryboard(false);
+  }
   return confirm("As opções mudaram depois de montar o storyboard, que tem edições suas. Gerar com o storyboard como está?\n"
     + "(Cancelar para conferir; Montar storyboard aplica as opções novas, descartando as edições.)");
 }
@@ -1342,6 +1382,8 @@ function acompanhar(j) {
       $("#bt-cancelar").classList.add("oculto");
       if (j.codigo === 0) {
         t.classList.add("ok"); $("#tarefa-titulo").textContent += " — pronto";
+        const avisos = j.log.filter(l => l.startsWith("AVISO: ")).map(l => l.slice(7));
+        if (avisos.length) aviso(avisos.join("\n"), "info", 15000);
         const f = E.aposJob; E.aposJob = null; if (f) f();
         setTimeout(() => { if (!t.classList.contains("falhou") && $("#tarefa-log").classList.contains("oculto")) t.classList.add("oculto"); }, 6000);
       } else if (j.cancelado) {
@@ -1355,7 +1397,34 @@ function acompanhar(j) {
   };
   $("#bt-cancelar").classList.remove("oculto");
   atualizar(j);
-  poll = setInterval(async () => { try { atualizar(await api("/api/job")); } catch {} }, 800);
+  const nome = $("#tarefa-titulo").textContent, inicio = j.inicio;
+  let falhas = 0, vendo = false;
+  poll = setInterval(async () => {
+    if (vendo) return;  // a consulta anterior ainda não voltou
+    vendo = true;
+    try {
+      const r = await api("/api/job");
+      const voltou = falhas >= 3;
+      falhas = 0;
+      if (r.inicio !== inicio) {  // o programa foi fechado e aberto de novo: esta tarefa não existe mais
+        clearInterval(poll); E.aposJob = null;
+        if (r.rodando) return acompanhar(r);
+        t.classList.add("oculto"); t.classList.remove("falhou");
+        $$("button.pri, #bt-montar").forEach(b => b.disabled = false);
+        aviso(`O Edito Drone foi fechado no meio da tarefa "${nome}". Comece de novo: o que já tinha sido feito é reaproveitado.`, "erro", 12000);
+        return carregarVoo();
+      }
+      if (voltou) { t.classList.remove("falhou"); $("#bt-cancelar").classList.remove("oculto"); }
+      atualizar(r);
+    } catch {
+      if (++falhas !== 3) return;
+      t.classList.add("falhou");
+      $("#tarefa-barra").classList.remove("indef");
+      $("#tarefa-titulo").textContent = nome + " — interrompida";
+      $("#tarefa-tempo").textContent = "o Edito Drone não responde; abra de novo para continuar";
+      $("#bt-cancelar").classList.add("oculto");
+    } finally { vendo = false; }
+  }, 800);
 }
 $("#bt-log").onclick = () => $("#tarefa-log").classList.toggle("oculto");
 $("#bt-cancelar").onclick = () => api("/api/job/cancelar", {});

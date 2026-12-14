@@ -58,8 +58,8 @@ def do_voo(pasta: Path) -> dict | None:
     """{"titulo": "Cidade · UF", "cidade", "uf", "lat", "lon", "distancia_km"} pelo GPS médio do voo
     (gravado pela triagem), ou None sem GPS ou sem a base de municípios."""
     try:
-        tri = projeto.ler_json(pasta / midia.PASTA_SAIDA / "triagem" / "triagem.json") or {}
-    except ValueError:
+        tri = projeto.ler_triagem(pasta) or {}
+    except midia.ErroMidia:
         return None
     pos = tri.get("local") or {}
     if pos.get("lat") is None or pos.get("lon") is None:

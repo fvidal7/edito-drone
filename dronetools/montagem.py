@@ -37,7 +37,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from . import config, cor, marca, midia, perfil_cor, progresso, projeto, recortes, ritmo, titulo, vertical
+from . import config, cor, finais, marca, midia, perfil_cor, progresso, projeto, recortes, ritmo, titulo, vertical
 from .cor_preview import balanco_branco, gamas_normalizacao
 from .projeto import carregar_triagem
 
@@ -131,7 +131,7 @@ def plano_de(d: dict) -> Plano:
 # --------------------------------------------------------------------------- escolha das cenas
 
 def _hist(arq: Path) -> np.ndarray | None:
-    img = cv2.imread(str(arq)) if arq.exists() else None
+    img = midia.ler_imagem(arq)
     if img is None:
         return None
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
@@ -374,6 +374,13 @@ def _lenta(c: dict, lento: float) -> bool:
     m = c["metricas"]
     return m.get("velocidade_pct_s", 0.0) < lento and m.get("velocidade_m_s", 0.0) < 4.0 \
         and m.get("giro_graus_s", 0.0) < 8.0 and (m.get("energia") is None or m["energia"] < 0.35)
+
+
+def limite_lento(cenas: list[dict]) -> float:
+    """Até que movimento (% do quadro por segundo) uma cena é "lenta" NESTE voo: os 30% mais calmos, entre 1 e 5.
+    Um limite fixo não serve: no Paraty nenhuma das 44 cenas aprovadas fica abaixo de 1."""
+    vs = [float(c["metricas"].get("velocidade_pct_s", 0.0)) for c in cenas]
+    return round(float(np.clip(np.percentile(vs, 30), 1.0, 5.0)), 2) if vs else 1.0
 
 
 def _rank01(x) -> np.ndarray:
@@ -638,6 +645,8 @@ def _anteriores(dir_fmt: Path) -> dict[Path, dict]:
     """montagem.json dos vídeos já gerados deste voo neste formato (qualquer música)."""
     out: dict[Path, dict] = {}
     for arq in dir_fmt.glob("*/montagem.json") if dir_fmt.is_dir() else []:
+        if arq.parent.name.endswith(SUFIXO_TMP):
+            continue  # render em andamento ou interrompido
         try:
             out[arq.parent] = json.loads(arq.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -722,12 +731,13 @@ def _papeis(cortes: list[float], m: ritmo.Musica) -> list[str]:
 
 
 def montar_plano(pasta: Path, formato: str, musica: Path, duracao: float, inicio_musica: float | None = None,
-                 rampa: float = 1.0, lento: float = 1.0, plano_min: float | None = None,
+                 rampa: float = 1.0, lento: float | None = None, plano_min: float | None = None,
                  plano_max: float | None = None, modo: str = "fixo", versao: int | str = 1,
                  ordem_takes: str = "musica", normalizar: bool = True, rascunho: dict | None = None,
                  fps: str = "30", conform: bool = False, camera_lenta: bool = True,
                  recorte: str | None = None) -> dict:
-    """Planeja a montagem (sem renderizar nada) e devolve o plano. `recorte`: só as cenas desse recorte
+    """Planeja a montagem (sem renderizar nada) e devolve o plano. `rampa`: pico do speed ramp (1 = sem), só nas
+    cenas lentas; `lento`: até que movimento (%/s) a cena conta como lenta (None = pelo voo). `recorte`: só as cenas desse recorte
     (selecionadas na triagem ou não; ver recortes.py). `versao`: 1 = a montagem padrão
     (sempre a mesma para as mesmas opções e os mesmos vídeos postados); 2, 3… = alternativas sorteadas que
     evitam as cenas das outras versões; "nova" = próximo número livre (contando o `rascunho` atual).
@@ -760,6 +770,9 @@ def montar_plano(pasta: Path, formato: str, musica: Path, duracao: float, inicio
         raise midia.ErroMidia("nenhuma cena selecionada" + (" horizontal" if fmt.so_horizontais else "")
                               + " no triagem.json")
 
+    lento_auto = lento is None
+    if lento is None:
+        lento = limite_lento(cenas)
     m = ritmo.analisar(musica)
     tr = trecho_para(m, fmt, duracao, inicio_musica)
     m_ini, m_fim = tr.inicio, tr.fim
@@ -809,7 +822,7 @@ def montar_plano(pasta: Path, formato: str, musica: Path, duracao: float, inicio
         "duracao": round(m_fim - m_ini, 3), "plano_min": p_min, "plano_max": p_max,
         "versao_montagem": n_versao, "ordem_takes": ordem_takes, "fps": f"{num}/{den}",
         "normalizar": normalizar,
-        "opcoes": {"rampa": rampa, "lento": lento, "modo": modo, "normalizar": normalizar, "fps": str(fps),
+        "opcoes": {"rampa": rampa, "lento": lento, "lento_auto": lento_auto, "modo": modo, "normalizar": normalizar, "fps": str(fps),
                    "conform": bool(conform), "camera_lenta": bool(camera_lenta)},
         "usos_evitados": len(usos), "postadas_evitadas": len(penal),
         "agito": agito_musica(m, m_ini, m_fim) if casar else None,
@@ -827,6 +840,8 @@ def resumo_plano(doc: dict) -> str:
     durs = [p["dur_saida"] for p in doc["planos"]]
     tr = sum(1 for p in doc["planos"] if p.get("travado"))
     lentas = sum(1 for p in doc["planos"] if float(p.get("fator", 1.0)) < 0.999)
+    rampas = sum(1 for p in doc["planos"] if float(p.get("rampa", 1.0)) > 1)
+    pediu_rampa = float((doc.get("opcoes") or {}).get("rampa", 1.0)) > 1
     num, den = fps_de(doc)
     trecho = (doc.get("trecho") or {}).get("descricao")
     return ((f"  recorte {doc.get('recorte_nome') or doc['recorte']} ({doc.get('cenas_disponiveis', '?')} cenas, "
@@ -841,6 +856,8 @@ def resumo_plano(doc: dict) -> str:
                else " · ordem do voo")
             + (f" · {num / den:.3f} fps" if (num, den) != (FPS_NUM, FPS_DEN) else "")
             + (f" · {lentas} em câmera lenta" if lentas else "")
+            + (f" · speed ramp em {rampas} {'plano' if rampas == 1 else 'planos'}" if rampas else
+               " · speed ramp: nenhuma cena lenta o bastante para ele" if pediu_rampa else "")
             + (f" · {tr} planos travados" if tr else "") + (" · editado à mão" if doc.get("editado") else ""))
 
 
@@ -1163,7 +1180,8 @@ def regerar(ctx: Contexto, doc: dict, rascunho_atual: dict | None = None) -> dic
         num, den = fps_de(doc)
         fps = next((k for k, v in FPS_SAIDA.items() if v == (num, den)), "30")
         return montar_plano(ctx.pasta, doc["formato"], musica, pedido["duracao"], pedido.get("inicio_musica"),
-                            float(op.get("rampa", 1.0)), float(op.get("lento", 1.0)), doc["plano_min"],
+                            float(op.get("rampa", 1.0)), None if op.get("lento_auto") else float(op.get("lento", 1.0)),
+                            doc["plano_min"],
                             doc["plano_max"], op.get("modo", "fixo"), "nova", doc.get("ordem_takes", "musica"),
                             bool(op.get("normalizar", True)), rascunho_atual or doc, fps,
                             bool(op.get("conform", False)), bool(op.get("camera_lenta", "fps" in op)),
@@ -1205,7 +1223,7 @@ def regerar(ctx: Contexto, doc: dict, rascunho_atual: dict | None = None) -> dic
         p["wb"] = wbs.get(c["id"])
     novo.update(versao_montagem=n_versao, editado=True, usos_evitados=len(usos), postadas_evitadas=len(penal),
                 planejado_em=datetime.now().isoformat(timespec="seconds"))
-    for k in ("final", "renderizado_em", "postado"):
+    for k in ("final", "renderizado_em", "postado", "id"):
         novo.pop(k, None)
     return novo
 
@@ -1270,6 +1288,19 @@ def _timescale(fps: tuple[int, int]) -> int:
     return num if den == 1001 else num * 1000
 
 
+FOLGA_FIM = 0.2   # s que um plano no fim do arquivo pode completar repetindo o último quadro
+
+
+def contar_quadros(video: Path) -> int:
+    """Quadros de um MP4 sem decodificar (~60 ms por plano)."""
+    r = subprocess.run(["ffprobe", "-v", "error", "-count_packets", "-select_streams", "v:0", "-show_entries",
+                        "stream=nb_read_packets", "-of", "default=nw=1:nk=1", str(video)], capture_output=True, text=True)
+    try:
+        return int(r.stdout.strip().splitlines()[0])
+    except (ValueError, IndexError):
+        return 0
+
+
 def renderizar_plano(pasta: Path, p: Plano, fmt: Formato, plano_vert: dict | None, trat: cor.Tratamento | None,
                      destino: Path, extras: list[str], enc_args: tuple[str, list[str], str],
                      lado_maior: int | None = None, fps: tuple[int, int] = (FPS_NUM, FPS_DEN)) -> None:
@@ -1291,6 +1322,7 @@ def renderizar_plano(pasta: Path, p: Plano, fmt: Formato, plano_vert: dict | Non
     else:
         vf += ",setpts=PTS-STARTPTS"
     vf += f",fps={fps[0]}/{fps[1]}"
+    vf += f",tpad=stop_mode=clone:stop_duration={FOLGA_FIM}"  # faltou um nada no fim: repete o último quadro
     # cor sai em yuv 10 bits planar (drawtext/fade trabalham nele); converte para o encoder no fim
     inter = "yuv420p10le" if pix in ("p010le", "yuv420p10le") else "yuv420p"
     # D-Log M/HLG -> Rec.709 antes de tudo; depois brilho, balanço de branco, LUT e look
@@ -1306,6 +1338,12 @@ def renderizar_plano(pasta: Path, p: Plano, fmt: Formato, plano_vert: dict | Non
     if r.returncode != 0:
         destino.unlink(missing_ok=True)  # não deixa arquivo pela metade
         raise midia.ErroMidia(f"falha no plano {p.n} ({p.cena}, {enc}): {r.stderr.decode(errors='replace')[-900:]}")
+    # o ffmpeg não reclama quando o trecho passa do fim do arquivo: só grava menos quadros
+    n = contar_quadros(destino)
+    if n < p.quadros:
+        destino.unlink(missing_ok=True)
+        raise midia.ErroMidia(f"plano {p.n} ({p.cena}): {p.arquivo} acaba antes do fim do trecho (saíram {n} de "
+                              f"{p.quadros} quadros). Troque a cena ou ajuste o trecho dela na Triagem")
 
 
 # --------------------------------------------------------------------------- áudio e junção
@@ -1349,11 +1387,13 @@ def _linha_concat(c: Path) -> str:
     return "file '" + c.resolve().as_posix().replace("'", "'\\''") + "'\n"
 
 
-def juntar(dir_trab: Path, clipes: list[Path], audio: Path, dur: float, destino: Path) -> None:
+def juntar(dir_trab: Path, clipes: list[Path], audio: Path, dur: float, destino: Path,
+           id_video: str | None = None) -> None:
     lista = dir_trab / "lista.txt"
     lista.write_text("".join(_linha_concat(c) for c in clipes), encoding="utf-8")
     cmd = ["ffmpeg", "-v", "error", "-y", "-nostdin", "-f", "concat", "-safe", "0", "-i", str(lista),
            "-i", str(audio), "-map", "0:v", "-map", "1:a", "-c", "copy", "-t", f"{dur:.3f}",
+           *(["-metadata", f"comment={finais.PREFIXO}{id_video}"] if id_video else []),
            "-movflags", "+faststart", "-f", "mp4", str(destino)]
     r = subprocess.run(cmd, capture_output=True)
     lista.unlink(missing_ok=True)
@@ -1582,8 +1622,10 @@ def renderizar_montagem(pasta: Path, doc: dict, trat: cor.Tratamento | None, tit
                         subtitulo: str | None = None, fade_final: float = 0.6, previa: bool = False,
                         paralelo: int = PARALELO, modelo_titulo: str = "minimo", com_marca: bool = True,
                         com_vinheta: bool = True) -> Path:
-    """Renderiza o plano `doc` (só lê o plano). Final: vídeo em _saida/final, planos limpos, storyboard,
-    capa e montagem.json. `previa`: 540p no modo mais rápido do encoder, em _saida/planos/<formato>_previa.mp4.
+    """Renderiza o plano `doc`. Só muda nele o número da versão, quando a que existe não pode ser refeita por
+    cima (★ postada, renomeada por você ou aberta em outro programa): aí sai a próxima.
+    Final: vídeo na pasta de vídeos prontos, planos limpos, storyboard, capa e montagem.json.
+    `previa`: 540p no modo mais rápido do encoder, em _saida/planos/<formato>_previa.mp4.
     `com_marca`/`com_vinheta`: usar a marca d'água e a vinheta das Configurações (se houver)."""
     pasta = pasta.resolve()
     midia.exigir_ffmpeg()
@@ -1620,7 +1662,15 @@ def renderizar_montagem(pasta: Path, doc: dict, trat: cor.Tratamento | None, tit
     dir_planos = projeto.arq_rascunho(pasta, fmt.nome, rec).parent
     limpar_temporarios(dir_fmt, dir_final, pasta, dir_planos)
     _dir_cache(pasta).mkdir(parents=True, exist_ok=True)
-    slug, dir_trab, nome = _nomes(pasta, fmt, musica, n_versao, rec)
+    _, dir_trab, nome = _nomes(pasta, fmt, musica, n_versao, rec)
+
+    def outra_versao(motivo: str) -> tuple[Path, str]:
+        antiga, doc["versao_montagem"] = doc.get("versao_montagem", 1), proxima_versao(pasta, fmt, musica, doc, rec)
+        print(f"AVISO: a versão {antiga} {motivo}; este vídeo sai como versão {doc['versao_montagem']}", flush=True)
+        return _nomes(pasta, fmt, musica, doc["versao_montagem"], rec)[1:]
+
+    if not previa and (motivo := _motivo_para_guardar(dir_trab, dir_final / f"{nome}.mp4")):
+        dir_trab, nome = outra_versao(motivo)
     if previa:
         video = dir_planos / f"{fmt.nome}_previa.mp4"
         trab = dir_planos / f"previa{SUFIXO_TMP}"
@@ -1652,10 +1702,17 @@ def renderizar_montagem(pasta: Path, doc: dict, trat: cor.Tratamento | None, tit
             os.replace(video_tmp, video)
             shutil.rmtree(trab, ignore_errors=True)
         else:
-            if dir_trab.exists():
-                shutil.rmtree(dir_trab)
-            os.replace(trab, dir_trab)
-            os.replace(video_tmp, video)
+            try:
+                _publicar(trab, dir_trab, video_tmp, video)
+            except PermissionError:
+                dir_trab, nome = outra_versao("está aberta em outro programa")
+                video = dir_final / f"{nome}.mp4"
+                j = projeto.ler_json(trab / "montagem.json")
+                j.update(final=str(video), versao_montagem=doc["versao_montagem"])
+                projeto.gravar_json(trab / "montagem.json", j)
+                _folha_da_versao(pasta, doc, planos, video_tmp, fmt, trab,
+                                 vinhetas["abertura"].duracao if "abertura" in vinhetas else 0.0)
+                _publicar(trab, dir_trab, video_tmp, video)
     except BaseException:
         shutil.rmtree(trab, ignore_errors=True)
         video_tmp.unlink(missing_ok=True)
@@ -1694,6 +1751,57 @@ def renderizar_montagem(pasta: Path, doc: dict, trat: cor.Tratamento | None, tit
     return video
 
 
+def _folha_da_versao(pasta: Path, doc: dict, planos: list[Plano], video: Path, fmt: Formato, dir_trab: Path,
+                     antes: float) -> None:
+    """storyboard.jpg da versão (`antes`: segundos da vinheta de abertura)."""
+    storyboard([replace(p, inicio_saida=p.inicio_saida + antes) for p in planos] if antes else planos, video, fmt,
+               dir_trab / "storyboard.jpg",
+               f"{pasta.name}{' · ' + (doc.get('recorte_nome') or doc['recorte']) if doc.get('recorte') else ''}"
+               f" · {Path(doc['musica']).stem} · {doc['bpm']:.0f} BPM · {float(doc['duracao']):.1f}s · {fmt.nome} · "
+               f"versão {doc.get('versao_montagem', 1)}")
+
+
+SUFIXO_VELHO = f".velho{SUFIXO_TMP}"
+
+
+def _motivo_para_guardar(dir_trab: Path, video: Path) -> str | None:
+    """Por que a versão que já existe neste lugar não pode ser refeita por cima, ou None. Ficam guardados o
+    vídeo ★ postado, o que você renomeou ou mudou de pasta e o que está sem o montagem.json (outro voo com o
+    mesmo nome, ou a _saida foi apagada)."""
+    j = projeto.ler_json_ou_nada(dir_trab / "montagem.json")
+    if j is None:
+        return "já tem um vídeo com esse nome, sem o storyboard dele" if video.exists() else None
+    if j.get("postado"):
+        return "está marcada como ★ postada"
+    onde = finais.localizar({dir_trab: j}).get(dir_trab)
+    if onde is not None and onde.resolve() != Path(j["final"]).resolve():
+        return f"foi guardada por você como \"{onde.name}\""
+    return None
+
+
+def _publicar(trab: Path, dir_trab: Path, video_tmp: Path, video: Path) -> None:
+    """Põe a versão nova no lugar da antiga: vídeo e pasta de trabalho trocam juntos ou nenhum dos dois.
+    PermissionError = o antigo está aberto em outro programa, e tudo fica como estava."""
+    velho = dir_trab.with_name(dir_trab.name + SUFIXO_VELHO)
+    tinha = dir_trab.exists()
+    if tinha:
+        shutil.rmtree(velho, ignore_errors=True)
+        finais.insistir(lambda: os.replace(dir_trab, velho))
+    try:
+        finais.trocar_arquivo(video_tmp, video)
+    except OSError:
+        if tinha:
+            os.replace(velho, dir_trab)
+        raise
+    try:
+        finais.insistir(lambda: os.replace(trab, dir_trab))
+    except OSError as e:
+        if tinha:
+            os.replace(velho, dir_trab)
+        raise midia.ErroMidia(f"o vídeo saiu em {video}, mas a pasta de trabalho não pôde ser trocada: {e}")
+    shutil.rmtree(velho, ignore_errors=True)
+
+
 def _renderizar_tudo(pasta, doc, fmt, planos, trat, tit: Titulo, fade_final, dir_trab, video, enc_args,
                      lado, previa, modo, paralelo, video_final, t0, marca_: marca.Marca | None = None,
                      vinhetas: dict | None = None) -> tuple[set[Path], dict[int, Path]]:
@@ -1726,7 +1834,7 @@ def _renderizar_tudo(pasta, doc, fmt, planos, trat, tit: Titulo, fade_final, dir
     # tarefas por assinatura: (plano, enquadramento, filtros extras). No final, cada plano tem a versão
     # limpa (CapCut) e, se tiver título/marca/fade, a versão com eles; na prévia, só a que entra no vídeo.
     tarefas: dict[str, tuple] = {}
-    limpos, finais = [], []
+    limpos, com_extras = [], []
     for p, pv in zip(planos, enquadramentos):
         extras = _drawtext(tit, fmt, p.inicio_saida, p.dur_saida)
         desc = {"titulo": tit.texto, "subtitulo": tit.subtitulo, "offset": p.inicio_saida,
@@ -1746,15 +1854,18 @@ def _renderizar_tudo(pasta, doc, fmt, planos, trat, tit: Titulo, fade_final, dir
         if extras:
             k = assinatura(pasta, p, fmt, pv, trat, enc_args, desc, lado, fps)
             tarefas.setdefault(k, (p, pv, extras))
-            finais.append(k)
+            com_extras.append(k)
         else:
-            finais.append(k_limpo)
+            com_extras.append(k_limpo)
 
     arquivos: dict[str, Path] = {}
 
     def fazer(chave: str) -> tuple[str, Path, bool, float]:
         p, pv, extras = tarefas[chave]
         tp = time.time()
+        pronto = dir_cache / f"{chave}.mp4"
+        if pronto.exists() and contar_quadros(pronto) < p.quadros:
+            pronto.unlink()  # plano curto guardado por uma versão antiga do programa
         arq, veio = _no_cache(dir_cache, chave, ".mp4",
                               lambda dst: renderizar_plano(pasta, p, fmt, pv, trat, dst, extras, enc_args, lado, fps))
         return chave, arq, veio, time.time() - tp
@@ -1808,9 +1919,10 @@ def _renderizar_tudo(pasta, doc, fmt, planos, trat, tit: Titulo, fade_final, dir
         info_audio.update(audio_final(musica, m_ini, dur, dst, fade=fade_a, antes=antes, depois=depois))
     audio, _ = _no_cache(dir_cache, k_audio, ".m4a", gerar_audio)
     progresso.evento(0.92, "audio")
-    sequencia = ([arq_vinheta["abertura"]] if antes else []) + [arquivos[k] for k in finais] \
+    sequencia = ([arq_vinheta["abertura"]] if antes else []) + [arquivos[k] for k in com_extras] \
         + ([arq_vinheta["encerramento"]] if depois else [])
-    juntar(dir_trab, sequencia, audio, antes + dur + depois, video)
+    id_video = None if previa else finais.novo_id()
+    juntar(dir_trab, sequencia, audio, antes + dur + depois, video, id_video)
     progresso.evento(0.97, "juntar")
     usados = set(arquivos.values()) | {audio} | set(arq_vinheta.values())
     limpos_por_plano = {k: arquivos[c] for k, c in enumerate(limpos) if c and c in arquivos}
@@ -1820,13 +1932,10 @@ def _renderizar_tudo(pasta, doc, fmt, planos, trat, tit: Titulo, fade_final, dir
     for p, k in zip(planos, limpos):  # planos limpos para o CapCut (hardlink do cache: sem gastar disco)
         if k:
             _vincular(arquivos[k], dir_trab / "clipes" / f"{p.n:02d}_{p.cena}.mp4")
-    storyboard([replace(p, inicio_saida=p.inicio_saida + antes) for p in planos] if antes else planos, video, fmt,
-               dir_trab / "storyboard.jpg",
-               f"{pasta.name}{' · ' + (doc.get('recorte_nome') or doc['recorte']) if doc.get('recorte') else ''}"
-               f" · {musica.stem} · {doc['bpm']:.0f} BPM · {dur:.1f}s · {fmt.nome} · "
-               f"versão {doc.get('versao_montagem', 1)}")
+    _folha_da_versao(pasta, doc, planos, video, fmt, dir_trab, antes)
     # montagem.json por último: a pasta só "conta" como versão gerada quando ele existe
-    final = {**doc, "cor": trat.rotulo() if trat else None, "titulo": tit.texto, "subtitulo": tit.subtitulo,
+    final = {**doc, "id": id_video, "cor": trat.rotulo() if trat else None,
+             "titulo": tit.texto, "subtitulo": tit.subtitulo,
              "modelo_titulo": tit.modelo, "fade_final": fade_final, "audio": info_audio or doc.get("audio"),
              "encoder": enc_args[0], "final": str(video_final),
              "marca": marca_.assinatura() if marca_ else None,
@@ -1846,7 +1955,7 @@ def _renderizar_tudo(pasta, doc, fmt, planos, trat, tit: Titulo, fade_final, dir
 # --------------------------------------------------------------------------- comando
 
 def executar(pasta: Path, formato: str, musica: Path, duracao: float, inicio_musica: float | None,
-             trat: cor.Tratamento | None, rampa: float = 1.0, lento: float = 1.0,
+             trat: cor.Tratamento | None, rampa: float = 1.0, lento: float | None = None,
              plano_min: float | None = None, plano_max: float | None = None,
              modo: str = "fixo", titulo_txt: str | None = None, subtitulo: str | None = None,
              fade_final: float = 0.6, versao: int | str = 1, ordem_takes: str = "musica",
@@ -1889,14 +1998,20 @@ def executar_rascunho(pasta: Path, formato: str, trat: cor.Tratamento | None, ti
     if not previa:  # o rascunho passa a apontar para o vídeo que gerou
         atual = projeto.carregar_rascunho(pasta, formato, recorte) or doc
         if atual.get("planos") == doc.get("planos"):  # não foi editado durante o render
-            atual.update(final=str(video), renderizado_em=datetime.now().isoformat(timespec="seconds"))
+            atual.update(final=str(video), versao_montagem=doc["versao_montagem"],
+                         renderizado_em=datetime.now().isoformat(timespec="seconds"))
             projeto.salvar_rascunho(pasta, formato, atual)
     return video
 
 
 def limpar_temporarios(dir_fmt: Path, dir_final: Path, pasta: Path | None = None,
                        dir_planos: Path | None = None) -> None:
-    """Apaga o que sobrou de renders interrompidos (pastas e arquivos com sufixo .tmp)."""
+    """Apaga o que sobrou de renders interrompidos (pastas e arquivos com sufixo .tmp). Se a queda foi no meio
+    da troca, a pasta da versão antiga volta para o lugar."""
+    for d in dir_fmt.glob(f"*{SUFIXO_VELHO}") if dir_fmt.is_dir() else []:
+        original = d.with_name(d.name[:-len(SUFIXO_VELHO)])
+        if not original.exists():
+            os.replace(d, original)
     for d in dir_fmt.glob(f"*{SUFIXO_TMP}") if dir_fmt.is_dir() else []:
         if d.is_dir():
             shutil.rmtree(d, ignore_errors=True)

@@ -73,7 +73,10 @@ do título.
 termina. Marque dois para **Comparar lado a lado** (tocam juntos; o som vem do lado escolhido) ou para o
 **Teste cego** (a ordem é sorteada e os nomes só aparecem depois do seu voto, que fica no gabarito). **★ postado**
 marca o vídeo que você publicou: os próximos vídeos do voo (qualquer formato e música) preferem outras cenas.
-**apagar** tira o vídeo, a capa e a pasta da versão (vídeo postado fica protegido). **Liberar espaço…** apaga o
+**apagar** tira o vídeo, a capa e a pasta da versão (vídeo postado fica protegido). Pode renomear o vídeo e guardá-lo em subpastas da pasta
+de vídeos prontos: ele leva um identificador dentro do MP4 e continua na lista. Gerar de novo refaz a versão por
+cima, menos se ela está ★ postada, foi renomeada por você ou está aberta no player: aí sai como a versão seguinte,
+com um aviso. **Liberar espaço…** apaga o
 que é refeito sozinho: cache de planos, players da triagem e prévias.
 
 ## Fluxo pela linha de comando
@@ -144,7 +147,8 @@ variando, ISO alto, giro ou gimbal rápido demais, take curto.
 Rodar a triagem de novo **mantém as suas escolhas**: cenas que você incluiu ou tirou à mão (e trechos com
 `"manual": true` no JSON) ficam como estão, as cenas mantêm o ID quando o trecho é praticamente o mesmo e o
 recorte 9:16 manual acompanha a cena. Para refazer tudo do zero: `--ignorar-manuais` (ou desmarque "Manter minhas
-escolhas manuais" nos ajustes). A triagem anterior fica em `triagem.anterior.json`, e cada escolha sua fica
+escolhas manuais" nos ajustes). A triagem anterior fica em `triagem.anterior.json`
+(usada sozinha, com aviso, se o `triagem.json` se corromper), e cada escolha sua fica
 registrada em `triagem\escolhas.jsonl` (o gabarito usado para medir o acerto).
 
 Os arquivos entram na ordem natural do nome (`voo-2` antes de `voo-10`).
@@ -233,7 +237,8 @@ andam, os calmos as tomadas lentas. `--ordem voo` mantém a ordem cronológica.
   aparece); órbita e giro pegam o meio; o resto segue a curva de qualidade da triagem.
 - **Velocidade:** `--fps 30|25|24` (24 = 23,976); `--conform` faz cada quadro gravado virar um quadro na tela
   (30 → 24 = câmera lenta de 0,8x, como nas suas anotações); takes de 50 fps ou mais entram em câmera lenta
-  (`--sem-camera-lenta` desliga). O speed ramp só acelera cena lenta de verdade (imagem e telemetria).
+  (`--sem-camera-lenta` desliga). O speed ramp só acelera as cenas mais calmas do voo
+  (imagem e telemetria); o storyboard diz quantos planos ganharam a rampa, ou que nenhum serviu.
 
 A continuidade usa o sentido do movimento na tela, gravado pela triagem: rode a triagem de novo nos voos já
 triados (leva segundos, pelo cache, e mantém as suas escolhas) para ativá-la.

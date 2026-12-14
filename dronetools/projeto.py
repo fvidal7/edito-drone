@@ -30,6 +30,14 @@ def ler_json(arq: Path) -> dict | None:
     return json.loads(arq.read_text(encoding="utf-8"))
 
 
+def ler_json_ou_nada(arq: Path) -> dict | None:
+    """Como `ler_json`, mas um arquivo ilegível conta como inexistente."""
+    try:
+        return ler_json(arq)
+    except (OSError, ValueError):
+        return None
+
+
 def gravar_json(arq: Path, dados: dict) -> None:
     """Grava num temporário e troca: um arquivo nunca fica pela metade."""
     arq.parent.mkdir(parents=True, exist_ok=True)
@@ -54,11 +62,41 @@ def migrar_triagem(doc: dict) -> dict:
     return doc
 
 
-def carregar_triagem(pasta: Path) -> dict:
+def triagem_valida(doc) -> bool:
+    return isinstance(doc, dict) and isinstance(doc.get("cenas"), list)
+
+
+def ler_triagem(pasta: Path, avisos: list[str] | None = None) -> dict | None:
+    """A triagem do voo (None = ainda não rodou). Se o triagem.json estiver ilegível, usa a cópia da triagem
+    anterior e acrescenta a explicação em `avisos`; sem cópia que sirva, ErroMidia."""
     arq = arq_triagem(pasta)
     if not arq.exists():
+        return None
+    doc = ler_json_ou_nada(arq)
+    if triagem_valida(doc):
+        return migrar_triagem(doc)
+    copia = ler_json_ou_nada(arq.with_name("triagem.anterior.json"))
+    if not triagem_valida(copia):
+        raise midia.ErroMidia("o triagem.json deste voo está ilegível e não há cópia: rode a triagem de novo")
+    if avisos is not None:
+        avisos.append("o triagem.json deste voo está ilegível; usando a cópia da triagem anterior. Rode a triagem "
+                      "de novo para atualizar (o que já foi medido é reaproveitado)")
+    return migrar_triagem(copia)
+
+
+def salvar_triagem(pasta: Path, doc: dict) -> None:
+    """Grava a triagem editada; um triagem.json ilegível fica guardado ao lado, para conferência."""
+    arq = arq_triagem(pasta)
+    if arq.exists() and not triagem_valida(ler_json_ou_nada(arq)):
+        os.replace(arq, arq.with_name("triagem.ilegivel.json"))
+    gravar_json(arq, doc)
+
+
+def carregar_triagem(pasta: Path) -> dict:
+    doc = ler_triagem(pasta)
+    if doc is None:
         raise midia.ErroMidia(f"rode a triagem antes: python drone.py triagem \"{pasta}\"")
-    return migrar_triagem(json.loads(arq.read_text(encoding="utf-8")))
+    return doc
 
 
 def atualizar_resumo(doc: dict) -> dict:

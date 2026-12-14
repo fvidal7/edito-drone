@@ -28,6 +28,16 @@ def registrar(pasta: Path, evento: str, cena: dict | None = None, **extra) -> No
         f.write(json.dumps(linha, ensure_ascii=False) + "\n")
 
 
+def trocas(antes: list[dict], depois: list[dict]) -> list[dict]:
+    """O que mudou de cena entre duas versões dos planos: posição, papel, a cena que saiu e a que entrou (com
+    arquivo e trecho, que continuam valendo se a triagem renumerar as cenas) e as notas das duas."""
+    def cena(p: dict) -> dict:
+        return {"id": p["cena"], "arquivo": p["arquivo"], "inicio": p["inicio_fonte"],
+                "fim": round(p["inicio_fonte"] + p["dur_fonte"], 3), "nota": p.get("nota")}
+    return [{"n": a["n"], "de": len(antes), "papel": a.get("papel") or "", "saiu": cena(a), "entrou": cena(b)}
+            for a, b in zip(antes, depois) if a["cena"] != b["cena"]]
+
+
 def ler(pasta: Path) -> list[dict]:
     arq = arquivo(pasta)
     if not arq.exists():

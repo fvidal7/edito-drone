@@ -268,7 +268,8 @@ def _args_montagem(p: argparse.ArgumentParser, duracao: float, plano_min: float,
     p.add_argument("--subtitulo", help="linha menor abaixo do título")
     p.add_argument("--speed-ramp", action="store_true", help="rampa de velocidade 1x→pico→1x nos takes lentos")
     p.add_argument("--rampa", type=float, default=2.0, help="velocidade de pico da rampa")
-    p.add_argument("--lento", type=float, default=1.0, help="take é 'lento' abaixo desse movimento (%% do quadro/s)")
+    p.add_argument("--lento", type=float, default=None,
+                   help="take é 'lento' abaixo desse movimento (%% do quadro/s; padrão: os mais calmos do voo)")
     p.add_argument("--sem-fade", action="store_true", help="sem escurecer no final")
     p.add_argument("--modelo-titulo", choices=("minimo", "cinema", "legenda"), default="minimo",
                    help="minimo = negrito com sombra; cinema = maiúsculas espaçadas no meio; legenda = faixa embaixo")
@@ -436,7 +437,7 @@ def main(argv: list[str] | None = None) -> int:
     pl.add_argument("--versao", default="1")
     pl.add_argument("--speed-ramp", action="store_true")
     pl.add_argument("--rampa", type=float, default=2.0)
-    pl.add_argument("--lento", type=float, default=1.0)
+    pl.add_argument("--lento", type=float, default=None)
     pl.add_argument("--modo", choices=("fixo", "seguir", "centro"), default="fixo")
     _args_velocidade(pl)
     pl.add_argument("--regerar", action="store_true",

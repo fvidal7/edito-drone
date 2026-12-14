@@ -86,7 +86,7 @@ def _quadros_da_cena(dir_cache: Path, info: midia.InfoVideo, inicio: float, fim:
     for f in sorted(pasta.glob("*.jpg")) if pasta.is_dir() else []:
         t = float(f.stem)
         if inicio - 0.5 <= t <= fim + 0.5:
-            img = cv2.imread(str(f))
+            img = midia.ler_imagem(f)
             if img is not None:
                 quadros.append((t, img))
     if len(quadros) >= max(1, int(fim - inicio) - 1):

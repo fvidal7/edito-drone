@@ -374,6 +374,27 @@ def pix_fmt_encoder(enc: str, bits: int = 8) -> str:
     return "yuv420p10le" if bits == 10 else "yuv420p"
 
 
+def ler_imagem(arq: Path) -> np.ndarray | None:
+    """Como cv2.imread, mas aceita acento no caminho (no Windows, o OpenCV falha calado). None = não deu."""
+    import cv2
+
+    try:
+        dados = np.fromfile(str(arq), np.uint8)
+    except OSError:
+        return None
+    return cv2.imdecode(dados, cv2.IMREAD_COLOR) if len(dados) else None
+
+
+def gravar_jpg(arq: Path, bgr: np.ndarray, qualidade: int = 88) -> None:
+    """Como cv2.imwrite, mas aceita acento no caminho."""
+    import cv2
+
+    ok, buf = cv2.imencode(".jpg", bgr, [cv2.IMWRITE_JPEG_QUALITY, qualidade])
+    if not ok:
+        raise ErroMidia(f"não consegui gerar a imagem {arq.name}")
+    buf.tofile(str(arq))
+
+
 def ler_frames(info: InfoVideo, lado_maior: int = 480, metodo: str = "cpu", passo: int = 1,
                conversao: str | None = None):
     """Gera (indice, frame_bgr) para um a cada `passo` frames (índice no arquivo original), reduzidos e
