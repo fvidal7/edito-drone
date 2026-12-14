@@ -1,7 +1,7 @@
 """Interface local do Edito Drone: http://127.0.0.1:8765 (só acessível neste PC).
 
 Roda os comandos do drone.py como processos em segundo plano (um por vez), mostra o progresso,
-serve miniaturas/vídeos de <pasta>/_saida e edita triagem.json / enquadramento.json.
+serve miniaturas/vídeos de <pasta>/_saida e edita os JSONs de <pasta>/_edicao.
 Os vídeos originais nunca são escritos.
 """
 from __future__ import annotations
@@ -29,7 +29,7 @@ RAIZ = Path(__file__).resolve().parent
 WEB = RAIZ / "web"
 PYTHON = sys.executable
 EXTENSOES_AUDIO = {".mp3", ".m4a", ".wav", ".flac", ".aac", ".ogg"}
-# ajustes que a interface guarda por voo em <pasta>/_saida/projeto.json
+# ajustes que a interface guarda por voo em <pasta>/_edicao/projeto.json
 CHAVES_PROJETO = {"titulo": str, "subtitulo": str, "musica": str, "inicio_musica": str, "cor": dict,
                   "perfil_cor": str, "modelo_titulo": str}
 PERFIS_COR = ("auto", "normal", "dlogm", "hlg")
@@ -318,11 +318,12 @@ def api_inicio():
     voos = []
     if pasta_voos.is_dir():
         for d in sorted(pasta_voos.rglob("*")):
-            if d.is_dir() and midia.PASTA_SAIDA not in d.parts and not _dentro(midia.PASTA_FINAIS, d):
+            if d.is_dir() and not {midia.PASTA_SAIDA, midia.PASTA_EDICAO} & set(d.parts) \
+                    and not _dentro(midia.PASTA_FINAIS, d):
                 n = sum(1 for f in d.iterdir() if f.is_file() and f.suffix.lower() in midia.EXTENSOES_VIDEO)
                 if n >= 2:
                     voos.append({"pasta": str(d), "nome": d.relative_to(pasta_voos).as_posix(), "videos": n,
-                                 "triado": (d / midia.PASTA_SAIDA / "triagem" / "triagem.json").exists()})
+                                 "triado": projeto.foi_triado(d)})
     return jsonify({
         "looks": {k: v.descricao for k, v in cor.LOOKS.items()},
         "luts": [{"nome": n, "log": cor.lut_parece_log(Path(n))} for n in luts],
@@ -353,11 +354,15 @@ def api_voo():
     pasta = _pasta(request.args.get("pasta"))
     saida = pasta / midia.PASTA_SAIDA
     avisos: list[str] = []
+    projeto.preparar(pasta)  # voo de antes da divisão _edicao/_saida
     try:
         tri = projeto.ler_triagem(pasta, avisos)
     except midia.ErroMidia as e:  # o resto do voo (vídeos prontos, ajustes) continua abrindo
         tri = None
         avisos.append(str(e))
+    if tri and projeto.falta_analise(pasta):
+        avisos.append("as miniaturas e medições deste voo foram apagadas: rode a triagem para refazê-las. As suas "
+                      "escolhas continuam guardadas")
     finais = _finais(pasta)
     comparacoes = []
     if (saida / "cor").is_dir():
@@ -443,7 +448,7 @@ def _miniaturas(pasta: Path, tri: dict | None) -> dict[str, list[int]]:
 
 def _ler_projeto(pasta: Path) -> dict:
     try:
-        return _ler_json(pasta / midia.PASTA_SAIDA / "projeto.json") or {}
+        return _ler_json(projeto.arq_projeto(pasta)) or {}
     except ValueError:
         return {}
 
@@ -461,8 +466,7 @@ def api_projeto():
             proj[k] = v
     if proj.get("perfil_cor") == "auto":
         proj.pop("perfil_cor")
-    arq = pasta / midia.PASTA_SAIDA / "projeto.json"
-    arq.parent.mkdir(parents=True, exist_ok=True)
+    arq = projeto.arq_projeto(pasta)
     _gravar_json(arq, proj)
     return jsonify(proj)
 
@@ -590,7 +594,7 @@ def _plano_para_tela(pasta: Path, doc: dict | None) -> dict:
     por_id = {c["id"]: c for c in tri["cenas"]}
     cache = pasta / midia.PASTA_SAIDA / "triagem" / "cache"
     vert = montagem.FORMATOS[doc["formato"]].recortado
-    enq = vertical.carregar_planos(pasta / midia.PASTA_SAIDA / "vertical" / "enquadramento.json") if vert else {}
+    enq = vertical.carregar_planos(projeto.arq_enquadramento(pasta)) if vert else {}
     visual = []
     for p in doc["planos"]:
         c = por_id.get(p["cena"])
@@ -607,7 +611,7 @@ def _plano_para_tela(pasta: Path, doc: dict | None) -> dict:
         visual.append({"img": _rel(pasta, img) if img else None, "x": x,
                        "manobra": (c or {}).get("manobra", ""), "estrela": bool((c or {}).get("estrela")),
                        "nunca": bool((c or {}).get("nunca")), "sumiu": c is None, "curto": midia.nome_curto(p["arquivo"])})
-    previa = projeto.arq_rascunho(pasta, doc["formato"], doc.get("recorte")).with_name(f"{doc['formato']}_previa.mp4")
+    previa = projeto.arq_previa(pasta, doc["formato"], doc.get("recorte"))
     return {"plano": doc, "visual": visual, "resumo": montagem.resumo_plano(doc).strip(),
             "previa": {"rel": _rel(pasta, previa), "mtime": previa.stat().st_mtime} if previa.exists() else None}
 
@@ -779,9 +783,7 @@ def api_final_postado():
 def api_final_apagar():
     """Apaga uma versão: o vídeo, a capa e a pasta de trabalho (planos limpos, storyboard, montagem.json).
     Vídeo marcado como postado não é apagado (desmarque antes)."""
-    import shutil
-
-    from dronetools import finais
+    from dronetools import finais, montagem
 
     d = request.get_json()
     pasta = _pasta(d.get("pasta"))
@@ -802,64 +804,40 @@ def api_final_apagar():
             capa.unlink(missing_ok=True)
     except PermissionError:
         pass  # a capa aberta no visualizador não impede de apagar a versão
-    if dir_v is not None and _dentro(pasta / midia.PASTA_SAIDA, dir_v) and dir_v.is_dir():
-        shutil.rmtree(dir_v, ignore_errors=True)
+    if dir_v is not None and _dentro(projeto.dir_edicao(pasta), dir_v):
+        montagem.apagar_versao(pasta, dir_v)
     gabarito.registrar(pasta, "versao_apagada", None, nome=f.name, formato=(j or {}).get("formato"),
                        versao=(j or {}).get("versao_montagem"))
     return jsonify({"finais": _finais(pasta),
                     "liberado_mb": round(max(0, midia.espaco_livre(pasta) - antes) / 1e6, 1)})
 
 
-def _pastas_espaco(pasta: Path) -> dict[str, Path]:
-    saida = pasta / midia.PASTA_SAIDA
-    return {"cache_planos": saida / "cache_planos", "proxy": saida / "triagem" / "proxy",
-            "previas": saida}  # as *_previa.mp4 do voo (planos/) e dos recortes (recortes/<recorte>/planos/)
-
-
-def _tamanho(d: Path, so_previas: bool = False) -> tuple[int, int]:
-    """(bytes no total, bytes que apagar libera de fato — arquivos sem outro hardlink)."""
-    total = livre = 0
-    for x in d.rglob("*") if d.is_dir() else []:
-        if x.is_file() and (not so_previas or x.name.endswith("_previa.mp4")):
-            st = x.stat()
-            total += st.st_size
-            livre += st.st_size if st.st_nlink <= 1 else 0
-    return total, livre
-
-
 @app.get("/api/espaco")
 def api_espaco():
-    """O que dá para apagar sem perder nada (tudo é refeito quando precisar)."""
+    """O que a _saida do voo ocupa, por tipo, e quanto os itens escolhidos liberam."""
+    from dronetools import espaco
+
     pasta = _pasta(request.args.get("pasta"))
-    itens = {}
-    for k, d in _pastas_espaco(pasta).items():
-        total, livre = _tamanho(d, k == "previas")
-        itens[k] = {"mb": round(total / 1e6, 1), "liberavel_mb": round(livre / 1e6, 1)}
-    return jsonify({"itens": itens, "espaco_livre_gb": round(midia.espaco_livre(pasta) / 1e9, 1)})
+    itens = request.args.get("itens")
+    return jsonify({**espaco.medir(pasta, None if itens is None else itens.split(",")),
+                    "espaco_livre_gb": round(midia.espaco_livre(pasta) / 1e9, 1)})
 
 
 @app.post("/api/espaco/liberar")
 def api_espaco_liberar():
-    """Apaga o cache de planos renderizados, as versões leves do player da triagem e as prévias rápidas.
-    Não toca em vídeos prontos nem nos planos limpos (clipes/) das versões."""
-    import shutil
+    """Apaga da _saida os itens escolhidos. Não toca em vídeos prontos nem na _edicao."""
+    from dronetools import espaco
 
     d = request.get_json()
     pasta = _pasta(d.get("pasta"))
+    itens = d.get("itens")
+    if not isinstance(itens, list) or not itens or not all(i in espaco.ITENS for i in itens):
+        abort(400, "escolha o que apagar")
     if JOB.rodando:
         abort(409, "aguarde a tarefa atual terminar")
     antes = midia.espaco_livre(pasta)
-    pastas = _pastas_espaco(pasta)
-    for k in d.get("itens") or list(pastas):
-        alvo = pastas.get(k)
-        if alvo is None or not alvo.is_dir():
-            continue
-        if k == "previas":
-            for x in alvo.rglob("*_previa.mp4"):
-                x.unlink(missing_ok=True)
-        else:
-            shutil.rmtree(alvo, ignore_errors=True)
-    return jsonify({"liberado_mb": round(max(0, midia.espaco_livre(pasta) - antes) / 1e6, 1),
+    presos = espaco.liberar(pasta, itens)
+    return jsonify({"liberado_mb": round(max(0, midia.espaco_livre(pasta) - antes) / 1e6, 1), "presos": presos,
                     "espaco_livre_gb": round(midia.espaco_livre(pasta) / 1e9, 1)})
 
 
@@ -880,7 +858,7 @@ def api_enquadramento():
     pasta = _pasta(request.args.get("pasta"))
     saida = pasta / midia.PASTA_SAIDA
     tri = projeto.ler_triagem(pasta) or abort(404, "rode a triagem antes")
-    planos = vertical.carregar_planos(saida / "vertical" / "enquadramento.json")
+    planos = vertical.carregar_planos(projeto.arq_enquadramento(pasta))
     cache = saida / "triagem" / "cache"
     itens = []
     for c in tri["cenas"]:
@@ -909,10 +887,9 @@ def api_enquadramento_cena():
     pasta = _pasta(d.get("pasta"))
     if JOB.rodando and JOB.comando == "vertical":
         abort(409, "aguarde o cálculo do enquadramento terminar")
-    saida = pasta / midia.PASTA_SAIDA
     tri = projeto.ler_triagem(pasta) or abort(404)
     cena = next((c for c in tri["cenas"] if c["id"] == d["id"]), None) or abort(404)
-    arq = saida / "vertical" / "enquadramento.json"
+    arq = projeto.arq_enquadramento(pasta)
     arq.parent.mkdir(parents=True, exist_ok=True)
     planos = vertical.migrar_planos(vertical.carregar_planos(arq), tri["cenas"])
     base = {k: cena[k] for k in ("arquivo", "inicio", "fim", "orientacao")}

@@ -10,7 +10,7 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from . import cor, midia, montagem, progresso, recortes, vertical
+from . import cor, midia, montagem, progresso, projeto, recortes, vertical
 from .cor_preview import balanco_branco, carregar_triagem, gamas_normalizacao
 
 
@@ -53,7 +53,7 @@ def executar(pasta: Path, formato: str, ids: list[str] | None, trat: cor.Tratame
         raise midia.ErroMidia(f"espaço insuficiente: ~{estimado / 1e9:.1f} GB estimados, {livre / 1e9:.1f} GB livres. "
                               f"Use --cenas para exportar menos.")
 
-    planos_v = vertical.carregar_planos(pasta / midia.PASTA_SAIDA / "vertical" / "enquadramento.json")
+    planos_v = vertical.carregar_planos(projeto.arq_enquadramento(pasta))
     cache = pasta / midia.PASTA_SAIDA / "triagem" / "cache"
     gamas = gamas_normalizacao(doc["cenas"]) if normalizar else {}
     wbs = balanco_branco(doc["cenas"], cache) if normalizar else {}

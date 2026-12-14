@@ -1,7 +1,7 @@
 """Configurações do Edito Drone (pastas, fontes, LUT D-Log M, marca d'água, vinheta), num arquivo só.
 
 Ficam em %APPDATA%\\Edito Drone\\config.json (a variável EDITO_CONFIG troca o arquivo) e valem para todos
-os voos — o que é de um voo só (título, música, look, perfil de cor) fica em <pasta>\\_saida\\projeto.json.
+os voos — o que é de um voo só (título, música, look, perfil de cor) fica em <pasta>\\_edicao\\projeto.json.
 A interface edita pela aba Configurações; quem não mexer fica com os padrões abaixo. As variáveis antigas
 DRONE_LUTS e DRONE_PASTA_FINAIS continuam valendo (têm prioridade sobre o arquivo).
 """
@@ -31,8 +31,8 @@ PADRAO: dict = {
     "marca": {"arquivo": "", "posicao": "sup-dir", "tamanho": 0.16, "opacidade": 0.75},
     # vinheta: vídeo (ou imagem) de abertura e de encerramento, adaptado a cada formato (fundo preto)
     "vinheta": {"abertura": "", "encerramento": "", "max_s": 6.0},
-    # planos sem título/marca em clipes\ (para o CapCut): com marca d'água isso dobra o tempo de render
-    "clipes_limpos": True,
+    # cada plano solto, sem título nem marca, em clipes\ (para montar no CapCut): ocupa mais que o próprio vídeo
+    "clipes_limpos": False,
 }
 
 

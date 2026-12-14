@@ -18,7 +18,7 @@
     python drone.py local <pasta>          # cidade do voo pelo GPS (para o título)
     ... reels/youtube/plano/takes aceitam --recorte <nome>: só as cenas daquele recorte (ex.: um motoqueiro)
 
-Saídas em <pasta>/_saida/; os vídeos prontos vão para Documents/Drone/videos prontos IA
+Saídas em <pasta>/_saida/ (pode apagar) e <pasta>/_edicao/ (suas escolhas); os vídeos prontos vão para Documents/Drone/videos prontos IA
 (DRONE_PASTA_FINAIS troca). Os vídeos originais nunca são alterados.
 """
 from __future__ import annotations
@@ -424,7 +424,7 @@ def main(argv: list[str] | None = None) -> int:
     y.add_argument("--resolucao", choices=("4k", "1080"), default="4k")
     y.set_defaults(func=cmd_youtube)
 
-    pl = sub.add_parser("plano", help="só planeja a montagem (storyboard em _saida/planos/<formato>.json)")
+    pl = sub.add_parser("plano", help="só planeja a montagem (storyboard em _edicao/planos/<formato>.json)")
     pl.add_argument("pasta", help="pasta do voo (já triada)")
     pl.add_argument("--formato", choices=("reels", "feed45", "quadrado", "youtube", "youtube1080"), default="reels")
     pl.add_argument("--musica", help="mp3/m4a/wav")

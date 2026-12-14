@@ -41,6 +41,9 @@ class Voo(unittest.TestCase):
         self.tri = {"cenas": self.cenas, "resumo": {}, "arquivos": [{"arquivo": c["arquivo"], "duracao": 60.0}
                                                                   for c in self.cenas]}
         projeto.gravar_json(self.arq, self.tri)
+        cache = projeto.dir_saida(self.pasta) / "triagem" / "cache"
+        cache.mkdir(parents=True)
+        (cache / "DJI_0001_D.npz").write_bytes(b"0")
         self.c = interface.app.test_client()
 
     def voo(self):

@@ -49,13 +49,13 @@ class Arquivos(unittest.TestCase):
             self.assertEqual([y["recorte"] for y in recortes.listar(pasta)], ["motoqueiro-azul"])
             recortes.apagar(pasta, "motoqueiro-azul")
             self.assertEqual(recortes.listar(pasta), [])
-            self.assertFalse(projeto.dir_recorte(pasta, "motoqueiro-azul").exists())
+            self.assertFalse(projeto.dir_edicao(pasta, "motoqueiro-azul").exists())
 
     def test_apagar_mantem_versoes_geradas(self):
         with tempfile.TemporaryDirectory() as d:
             pasta = Path(d)
             recortes.criar(pasta, "moto")
-            v = projeto.dir_recorte(pasta, "moto") / "reels" / "musica"
+            v = projeto.dir_edicao(pasta, "moto") / "reels" / "musica"
             v.mkdir(parents=True)
             (v / "montagem.json").write_text("{}", encoding="utf-8")
             recortes.apagar(pasta, "moto")
@@ -66,10 +66,12 @@ class Arquivos(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             for ruim in ("../x", "a/b", "", "Maiuscula", "-x"):
                 with self.assertRaises(midia.ErroMidia):
-                    projeto.dir_recorte(Path(d), ruim)
+                    projeto.dir_edicao(Path(d), ruim)
+                with self.assertRaises(midia.ErroMidia):
+                    recortes.apagar(Path(d), ruim)
             self.assertEqual(projeto.arq_rascunho(Path(d), "reels", "moto"),
-                             Path(d) / "_saida" / "recortes" / "moto" / "planos" / "reels.json")
-            self.assertEqual(projeto.arq_rascunho(Path(d), "reels"), Path(d) / "_saida" / "planos" / "reels.json")
+                             Path(d) / "_edicao" / "recortes" / "moto" / "planos" / "reels.json")
+            self.assertEqual(projeto.arq_rascunho(Path(d), "reels"), Path(d) / "_edicao" / "planos" / "reels.json")
 
     def test_storyboard_do_recorte_nao_sobrescreve_o_geral(self):
         with tempfile.TemporaryDirectory() as d:
@@ -132,10 +134,10 @@ class Montagem(unittest.TestCase):
             pasta = Path(d)
             fmt = montagem.FORMATOS["reels"]
             slug, dir_trab, base = montagem._nomes(pasta, fmt, Path("Minha Música.mp3"), 2, "moto")
-            self.assertEqual(dir_trab, pasta / "_saida" / "recortes" / "moto" / "reels" / "minha-musica_v2")
+            self.assertEqual(dir_trab, pasta / "_edicao" / "recortes" / "moto" / "reels" / "minha-musica_v2")
             self.assertTrue(base.endswith("_moto_minha-musica_reels_v2"))
             cenas = _cenas()
-            for rec, d_v in ((None, pasta / "_saida" / "reels" / "m"), ("moto", dir_trab)):
+            for rec, d_v in ((None, pasta / "_edicao" / "reels" / "m"), ("moto", dir_trab)):
                 d_v.mkdir(parents=True)
                 j = {"formato": "reels", "versao_montagem": 1 if rec is None else 2, "postado": "x", "recorte": rec,
                      "planos": [{"cena": "c001" if rec else "c004", "arquivo": "DJI_0001_D.MP4" if rec else "DJI_0003_D.MP4",

@@ -240,6 +240,13 @@ dialog::backdrop { background: rgba(0,0,0,.65); }
 #ed-cursor { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; }
 .ed-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
 .ed-ctl .espaco { flex: 1; }
+#espaco { width: min(560px, 94vw); }
+.esp-lista { display: grid; gap: 4px; }
+.esp-lista label { display: flex; align-items: center; gap: 10px; padding: 6px 4px; border-bottom: 1px solid var(--borda); cursor: pointer; }
+.esp-lista label > span { flex: 1; }
+.esp-lista small { display: block; }
+.esp-lista .vazio-item { opacity: .45; cursor: default; }
+.esp-nota { margin: 10px 0; }
 .ed-ctl input[type=number] { width: 90px; padding: 4px 6px; }
 .ed-ctl button.ativo { border-color: var(--pri); color: var(--pri); }
 #ed-info { font-size: 12px; margin-top: 6px; }

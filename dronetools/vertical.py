@@ -6,7 +6,7 @@ Takes horizontais: recorte 9:16 da altura total do 4K (1216x2160 -> 1080x1920), 
   - seguir:   acompanha a região de interesse com movimento suave e velocidade limitada
 Takes já verticais passam direto (só redimensionados).
 
-O plano de cada cena fica em _saida/vertical/enquadramento.json, editável: 'x' (0 = esquerda,
+O plano de cada cena fica em _edicao/vertical/enquadramento.json, editável: 'x' (0 = esquerda,
 1 = direita) ou 'pontos' [[t, x], ...] com 'manual': true para não ser recalculado.
 """
 from __future__ import annotations
@@ -18,7 +18,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from . import cor, midia, perfil_cor, progresso
+from . import cor, midia, perfil_cor, progresso, projeto
 
 SAIDA_W, SAIDA_H = 1080, 1920
 ASPECTO = 9 / 16
@@ -309,7 +309,7 @@ def folha_enquadramento(planos: dict, cenas: list[dict], dir_cache: Path, destin
     d.text((M, 12), titulo, font=f_tit, fill=BRANCO)
     d.text((M, 50), f"{len(horiz)} cenas horizontais recortadas em 9:16 (início · meio · fim → resultado)   |   "
                     f"{n_vert} cenas já verticais passam direto", font=f_txt, fill=CINZA)
-    d.text((M, 70), "área clara = recorte 9:16; edite _saida/vertical/enquadramento.json para ajustar",
+    d.text((M, 70), "área clara = recorte 9:16; edite _edicao/vertical/enquadramento.json para ajustar",
            font=f_txt, fill=CINZA)
 
     for k, c in enumerate(horiz):
@@ -366,7 +366,8 @@ def executar(pasta: Path, modo: str, ids: list[str] | None, render: bool, trat: 
     if not cenas:
         raise midia.ErroMidia("nenhuma cena selecionada no triagem.json")
 
-    arq_planos = saida / "enquadramento.json"
+    arq_planos = projeto.arq_enquadramento(pasta)
+    arq_planos.parent.mkdir(parents=True, exist_ok=True)
     # mantém planos de cenas fora desta rodada, reassociados aos IDs atuais por arquivo/sobreposição
     planos = migrar_planos(carregar_planos(arq_planos), doc["cenas"])
     infos = {a: midia.probe(pasta / a) for a in {c["arquivo"] for c in cenas}}

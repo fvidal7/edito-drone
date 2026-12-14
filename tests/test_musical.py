@@ -226,7 +226,7 @@ class VideosPostados(unittest.TestCase):
             pasta = self._voo(Path(d))
             cenas = [_cena("c1", "a.mp4", 0.0, 10.0)]
             self.assertEqual(montagem.penalidade_postadas(cenas, pasta), {})
-            arq = pasta / midia.PASTA_SAIDA / "reels" / "musica" / "montagem.json"
+            arq = pasta / midia.PASTA_EDICAO / "reels" / "musica" / "montagem.json"  # veio da _saida
             j = json.loads(arq.read_text(encoding="utf-8"))
             j["postado"] = "2026-11-30T10:00:00"
             arq.write_text(json.dumps(j), encoding="utf-8")
@@ -246,7 +246,8 @@ class VideosPostados(unittest.TestCase):
             cli.post("/api/final/postado", json={**corpo, "postado": False})
             r = cli.post("/api/final/apagar", json=corpo)
             self.assertEqual(r.status_code, 200)
-            self.assertFalse((pasta / midia.PASTA_SAIDA / "reels" / "musica").exists())
+            for p in (midia.PASTA_SAIDA, midia.PASTA_EDICAO):
+                self.assertFalse((pasta / p / "reels" / "musica").exists())
             self.assertEqual(r.get_json()["finais"], [])
             eventos = [e["evento"] for e in gabarito.ler(pasta)]
             self.assertEqual(eventos, ["versao_postada", "versao_despostada", "versao_apagada"])

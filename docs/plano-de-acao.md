@@ -1,7 +1,7 @@
 # Edito Drone — plano de ação
 
 > 13/12/2026. Reúne num plano só tudo o que a análise de estilo e interface encontrou.
-> **Situação (13/12/2026):** Etapa 1 em andamento, com 1.0 a 1.11 prontos e testados; faltam 1.12 a 1.14.
+> **Situação (14/12/2026):** Etapa 1 em andamento, com 1.0 a 1.12 prontos e testados; faltam 1.13 e 1.14.
 > A ordem abaixo substitui a das Fases F, G e H de [analise-e-plano.md](analise-e-plano.md); o diagnóstico e o
 > histórico das Fases A a E continuam lá. Os nomes de funções são os da versão da Fase E.
 
@@ -13,7 +13,7 @@ cenas, a edição à mão e, por último, o movimento e o enquadramento.
 
 | Etapa | O que muda para você | Sessões |
 |---|---|---|
-| 1. Base segura | A Fase E fica guardada, os dez problemas somem e o histórico do voo sobrevive à perda da `_saida` | 2 |
+| 1. Base segura | A Fase E fica guardada, os dez problemas somem e você pode apagar a `_saida` sem perder escolhas | 2 |
 | 2. Ver antes de gerar | O vídeo toca ao lado do storyboard, com música e cor, e muda na hora quando você troca uma cena | 2–3 |
 | 3. Escolher melhor | Sem vista repetida, com plano de fechamento e menos pulos entre lugares | 1–2 |
 | 4. Editar à vontade | Ajustar trecho, tirar, inserir, dividir, desfazer; o seu estilo como padrão; tela enxuta | 2–3 |
@@ -72,11 +72,15 @@ A primeira sessão vai de 1.0 a 1.11; a segunda cuida do resto.
 também a que saiu, a posição, o papel do plano e as duas notas. Vem cedo porque o que não é registrado se perde.
 `app.api_plano_editar`, `gabarito.registrar`.
 
-**1.12 Histórico fora do voo.** Triagem, escolhas, storyboards e montagens ganham cópia em
-`%APPDATA%\Edito Drone\voos`. Dois dos três voos já perderam isso quando a `_saida` foi apagada. No Paraty são 16
-arquivos, 0,03 MB compactados por cópia, mais uns 2 MB de análise uma única vez. O voo é reconhecido pelos nomes e
-tamanhos dos takes, mesmo com a pasta renomeada. Ao abrir um voo sem `_saida`, o programa oferece restaurar, e nunca
-grava por cima de uma que exista. Módulo novo `historico.py`.
+**1.12 Duas pastas por voo.** A ideia era guardar uma cópia das escolhas em `%APPDATA%`. Mudou em 14/12/2026: a
+`_saida` era apagada de propósito, por causa do espaço, e o problema era misturar o que se refaz com o que não se
+refaz. Agora `_edicao` guarda triagem, escolhas, storyboards e montagens (menos de 1 MB) e `_saida` pode ser apagada
+inteira. Voos antigos são arrumados ao abrir (`projeto.preparar`). Os planos soltos para o CapCut, que ocupavam 930 MB
+de 1,1 GB no Paraty, ficam desligados, com opção nas Configurações, e "Liberar espaço" mostra e apaga por item
+(`espaco.py`).
+
+> **Feito em 14/12/2026.** Testes em `tests/test_pastas.py`. Conferido numa cópia do Paraty: a `_saida` inteira foi
+> apagada, e as escolhas, os recortes, os storyboards e os vídeos prontos continuaram lá.
 
 **1.13 Testes que faltam.** A interface não tem nenhum. Trazer o modelo de `tests/test_interface.py` do Edito Games
 (rotas com um voo temporário, sem ffmpeg) e conferir `id` repetido ou inexistente na página. O teste com voos reais
@@ -84,10 +88,10 @@ está sendo pulado, porque os dois voos de referência perderam a `_saida`: pass
 
 **1.14 Acertos pequenos.** Enquadramento gravado com segurança (`vertical.salvar_planos`); "Salvar trecho" liberado
 durante o render; abrir o programa duas vezes leva à janela que já existe; Takes soltos não refaz o que já exportou; a
-cor de um voo não vaza para o próximo; o caminho do storyboard, hoje partido em duas linhas, no README.
+cor de um voo não vaza para o próximo.
 
 *Pronto quando:* cada um dos dez problemas tem um teste que falha hoje e passa depois; os vídeos renomeados do Paraty
-aparecem na lista; e uma cópia do voo sem `_saida` volta inteira pelo histórico.
+aparecem na lista; e apagar a `_saida` de um voo não perde nenhuma escolha.
 
 ---
 

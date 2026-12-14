@@ -14,7 +14,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import gabarito, midia, telemetria, triagem
+from . import gabarito, midia, projeto, telemetria, triagem
 
 
 def _info_do_resumo(pasta: Path, a: dict) -> midia.InfoVideo:
@@ -38,7 +38,7 @@ def reavaliar(pasta: Path, mudancas: dict | None = None, manter_manuais: bool = 
     "sem_cache", "medicoes", "tels"}."""
     pasta = pasta.resolve()
     saida = pasta / midia.PASTA_SAIDA / "triagem"
-    arq = saida / "triagem.json"
+    arq = projeto.arq_triagem(pasta)
     if not arq.exists():
         raise midia.ErroMidia(f"voo ainda não triado: {pasta}")
     doc = json.loads(arq.read_text(encoding="utf-8"))

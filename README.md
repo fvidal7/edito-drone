@@ -1,7 +1,8 @@
 # Edito Drone
 
 Edição automática de vídeos de drone (DJI Mini 4 Pro, perfil Normal, D-Log M ou HLG) para Reels/Shorts e YouTube.
-Roda no Windows com ffmpeg + Python. Os originais **nunca** são alterados: tudo vai para `<pasta>\_saida\`.
+Roda no Windows com ffmpeg + Python. Os originais **nunca** são alterados: as suas escolhas vão para
+`<pasta>\_edicao\` (não apague) e o resto para `<pasta>\_saida\` (pode apagar quando quiser espaço).
 
 **Stack:** Python 3.12 · ffmpeg (NVENC/QuickSync/AMF) · Flask · PySceneDetect · OpenCV · librosa  
 **Status:** em uso nos meus voos com o DJI Mini 4 Pro
@@ -76,8 +77,8 @@ marca o vídeo que você publicou: os próximos vídeos do voo (qualquer formato
 **apagar** tira o vídeo, a capa e a pasta da versão (vídeo postado fica protegido). Pode renomear o vídeo e guardá-lo em subpastas da pasta
 de vídeos prontos: ele leva um identificador dentro do MP4 e continua na lista. Gerar de novo refaz a versão por
 cima, menos se ela está ★ postada, foi renomeada por você ou está aberta no player: aí sai como a versão seguinte,
-com um aviso. **Liberar espaço…** apaga o
-que é refeito sozinho: cache de planos, players da triagem e prévias.
+com um aviso. **Liberar espaço…** mostra quanto cada
+coisa ocupa na `_saida` do voo e apaga só o que você marcar.
 
 ## Fluxo pela linha de comando
 
@@ -97,8 +98,7 @@ $mus = "C:\...\musica.mp3"
 # vídeos finais (planeja e renderiza de uma vez)
 .venv\Scripts\python drone.py reels   $voo --musica $mus --look natural --titulo "Saquarema · RJ"
 
-# ou em duas etapas: só planejar (storyboard em _saida\planos
-eels.json, editável) e depois renderizar
+# ou em duas etapas: só planejar (storyboard em _edicao\planos\reels.json, editável) e depois renderizar
 .venv\Scripts\python drone.py plano   $voo --formato reels --musica $mus
 .venv\Scripts\python drone.py plano   $voo --formato reels --regerar      # outra versão, mantém os travados
 .venv\Scripts\python drone.py reels   $voo --do-storyboard --previa --look natural   # prévia 540p
@@ -169,24 +169,44 @@ escolhas (falsos positivos e negativos, quantas das cenas que você incluiu est�
 Inclui uma regressão com os voos reais (reavaliar o cache tem que reproduzir o `triagem.json`); outros voos via
 variável `EDITO_VOOS` (pastas separadas por `;`).
 
-## Onde fica cada coisa (`<pasta>\_saida\`)
+## Onde fica cada coisa
+
+Cada voo tem duas pastas, e cada uma traz um `LEIA-ME.txt` dizendo se pode ser apagada. Os vídeos prontos ficam fora
+das duas, na pasta de vídeos prontos das Configurações.
+
+### `<pasta>\_edicao\` — não apague (~1 MB)
+
+O que só você pode refazer. Se mover ou copiar o voo, leve esta pasta junto.
 
 | pasta | conteúdo |
 |---|---|
-| `final\` | **vídeos prontos para postar** + capa JPG |
-| `triagem\` | `contact_sheet.jpg`, `triagem.json` (edite `selecionada`, `inicio`, `fim`) |
-| `cor\` | comparações de looks e clipe antes/depois |
-| `vertical\` | `enquadramento.json` (edite `x` e ponha `"manual": true`), folha do recorte |
-| `reels\<musica>\`, `youtube\<musica>\` | planos limpos (sem título) para ajustes no CapCut, storyboard, `montagem.json` (o plano que gerou o vídeo) |
-| `planos\` | storyboard de cada formato (`reels.json`…) e a prévia rápida (`reels_previa.mp4`) |
-| `cache_planos\` | planos já renderizados, reaproveitados quando nada mudou (até ~3 GB; os mais antigos saem primeiro) |
-| `triagem\proxy\` | versões leves (540p) dos takes para o player da triagem |
-| `takes\` | takes soltos tratados (os de um recorte em `takes\<recorte>_<formato>_<cor>\`) |
-| `recortes\<recorte>\` | `recorte.json` (as cenas do recorte), `planos\` (storyboard e prévia dele) e as versões geradas em `reels\<musica>\`… |
-| `logs\` | log completo de cada tarefa rodada pela interface |
+| `triagem\` | `triagem.json` (edite `selecionada`, `inicio`, `fim`), a triagem anterior e `escolhas.jsonl` (o que você incluiu, tirou e trocou) |
+| `planos\` | storyboard de cada formato (`reels.json`…) |
+| `reels\<musica>\`, `youtube\<musica>\` | `montagem.json`: o plano que gerou cada vídeo e se ele está ★ postado |
+| `recortes\<recorte>\` | `recorte.json` (as cenas do recorte) e os storyboards e montagens dele |
+| `vertical\enquadramento.json` | recorte 9:16 de cada cena (edite `x` e ponha `"manual": true`) |
 | `projeto.json` | título, música, cor, modelo do título e perfil de cor (se forçado) deste voo (a interface preenche sozinha) |
+
+### `<pasta>\_saida\` — pode apagar inteira
+
+Tudo aqui é refeito. Depois de apagar, rode a triagem uma vez: ela refaz as miniaturas e as medições e mantém as suas
+escolhas. Antes, confira só `takes\`, se você exportou takes soltos, e `final\`, que guarda vídeos prontos de versões
+antigas do programa.
+
+| pasta | conteúdo |
+|---|---|
+| `triagem\` | `contact_sheet.jpg`, miniaturas, medições (`cache\`) e versões leves (540p) dos takes para o player (`proxy\`) |
+| `cache_planos\` | planos já renderizados, reaproveitados quando nada mudou (até ~3 GB; os mais antigos saem primeiro) |
+| `reels\<musica>\`, `youtube\<musica>\` | folha do storyboard de cada versão; `clipes\` com os planos soltos para o CapCut, só se ligados nas Configurações |
+| `planos\` | prévia rápida de cada formato (`reels_previa.mp4`) |
+| `recortes\<recorte>\` | o mesmo, para cada recorte |
+| `cor\`, `vertical\` | comparações de looks, clipe antes/depois e folha do recorte 9:16 |
+| `takes\` | takes soltos tratados (os de um recorte em `takes\<recorte>_<formato>_<cor>\`) |
+| `logs\` | log completo de cada tarefa rodada pela interface |
 | `perfil_cor.json` | perfil de cor detectado de cada take de 10 bits (D-Log M / HLG) |
 | `luts\`, `marca\` | cópias com nome simples da LUT e da marca d'água já preparada (o ffmpeg engasga com acentos) |
+
+Voos feitos antes dessa divisão são arrumados sozinhos na primeira vez que você os abre.
 
 ## Entrega
 
@@ -203,8 +223,8 @@ voo para não haver saltos de exposição entre planos (`--sem-normalizar` desli
 Um render que falha ou é cancelado não apaga a versão anterior: tudo é feito numa pasta temporária.
 Cada plano renderizado fica em cache pela sua assinatura (arquivo, trecho, recorte, cor, formato, título):
 mudar só o título refaz só os planos com título (um Reels de 20 s: ~14 s em vez de ~40 s); dois planos são
-renderizados ao mesmo tempo (três na prévia). Os planos limpos em `clipes\` são hardlinks do cache (não
-ocupam espaço de novo).
+renderizados ao mesmo tempo (três na prévia). Os planos soltos para o CapCut ficam
+desligados; ligados nas Configurações, dividem o espaço com o cache, mas continuam no disco depois que ele é limpo.
 
 Reels/Shorts/TikTok e feed de 10–15 s a 3 min. Cada plano dura entre `--plano-min` e `--plano-max` (padrão 1,5–3,5s no Reels e 3–6s no
 YouTube; `--plano 2` fixa): partes fortes da música ganham planos curtos, partes calmas planos longos, e
@@ -257,8 +277,8 @@ triados (leva segundos, pelo cache, e mantém as suas escolhas) para ativá-la.
   brilho e cor entre as cenas" (`--sem-normalizar` desliga os dois).
 - **Marca d'água:** PNG com transparência, ou imagem/vídeo sobre preto (o preto vira transparente: o
   `WATERMARK INSTA.mp4` vira o texto branco translúcido); um fundo claro opaco em volta do logo também some.
-  Fica num canto dentro da zona segura. Com marca, cada plano seria renderizado duas vezes (com e sem, para o
-  CapCut): desligue "Planos limpos para o CapCut" nas Configurações para o render sair na metade do tempo.
+  Fica num canto dentro da zona segura. Se você ligar "Guardar os planos soltos para
+  montar no CapCut" nas Configurações, cada plano com marca é renderizado duas vezes (com e sem).
 - **Vinheta:** abertura e/ou encerramento (vídeo ou imagem), inteira no quadro sobre preto em qualquer formato.
   A música começa antes da abertura (os cortes continuam na batida) e continua com fade por baixo do encerramento.
 - **Presets de destino:** Reels/Shorts/TikTok 9:16 (até 3 min), Feed 4:5 (1080x1350) e 1:1 — o recorte de cada

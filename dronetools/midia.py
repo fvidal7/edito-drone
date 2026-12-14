@@ -15,7 +15,8 @@ import numpy as np
 from . import config
 
 EXTENSOES_VIDEO = {".mp4", ".mov", ".m4v"}
-PASTA_SAIDA = "_saida"
+PASTA_SAIDA = "_saida"     # só o que pode ser refeito: dá para apagar inteira
+PASTA_EDICAO = "_edicao"   # escolhas, storyboards, ★ postado: não se refaz (ver projeto.py)
 # vídeos prontos (e capas) de todos os voos vão para uma pasta só, fora da pasta das imagens;
 # a pasta vem das Configurações (DRONE_PASTA_FINAIS ainda tem prioridade). Triagem, caches e prévias
 # continuam em <pasta>/_saida.

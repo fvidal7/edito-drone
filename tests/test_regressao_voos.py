@@ -17,7 +17,9 @@ PADRAO = [Path.home() / "Documents" / "Drone" / "capturas" / "saopedro-saquarema
 def _voos() -> list[Path]:
     env = os.environ.get("EDITO_VOOS")
     voos = [Path(x) for x in env.split(";") if x.strip()] if env else PADRAO
-    return [v for v in voos if (v / midia.PASTA_SAIDA / "triagem" / "triagem.json").exists()]
+    # só voos já divididos em _edicao e _saida, e com a análise: o teste não mexe em voo antigo
+    return [v for v in voos if (v / midia.PASTA_EDICAO / "triagem" / "triagem.json").exists()
+            and (v / midia.PASTA_SAIDA / "triagem" / "cache").is_dir()]
 
 
 def _assinatura(cenas):

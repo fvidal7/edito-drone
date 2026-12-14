@@ -36,12 +36,12 @@ class Config(ComConfigTemporaria):
     def test_padroes_sem_arquivo(self):
         c = config.carregar()
         self.assertEqual(c["marca"]["posicao"], "sup-dir")
-        self.assertTrue(c["clipes_limpos"])
+        self.assertFalse(c["clipes_limpos"])  # planos soltos para o CapCut: só se você ligar
         self.assertFalse((self.tmp / "config.json").exists())
 
     def test_salvar_mescla_valida_e_ignora_desconhecidas(self):
         config.salvar({"marca": {"arquivo": "C:/x/logo.png", "tamanho": 5, "posicao": "meio-do-nada", "lixo": 1},
-                       "clipes_limpos": False, "chave_nova": "x", "vinheta": {"max_s": 0.1}})
+                       "clipes_limpos": True, "chave_nova": "x", "vinheta": {"max_s": 0.1}})
         c = config.carregar()
         self.assertEqual(c["marca"]["arquivo"], "C:/x/logo.png")
         self.assertEqual(c["marca"]["tamanho"], 0.6)        # teto
@@ -49,7 +49,7 @@ class Config(ComConfigTemporaria):
         self.assertEqual(c["marca"]["opacidade"], config.PADRAO["marca"]["opacidade"])  # não mexeu: mantém
         self.assertNotIn("lixo", c["marca"])
         self.assertNotIn("chave_nova", c)
-        self.assertFalse(c["clipes_limpos"])
+        self.assertTrue(c["clipes_limpos"])
         self.assertEqual(c["vinheta"]["max_s"], 1.0)
         self.assertEqual(json.loads((self.tmp / "config.json").read_text(encoding="utf-8"))["marca"]["tamanho"], 0.6)
 

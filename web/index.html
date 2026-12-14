@@ -251,7 +251,7 @@
     <div class="barra">
       <button id="bt-comparar" class="sec" title="os dois marcados, lado a lado, tocando juntos">Comparar lado a lado</button>
       <button id="bt-cego" class="sec" title="os dois marcados sem dizer qual é qual: escolha o melhor e veja depois">Teste cego</button>
-      <button id="bt-espaco" class="sec" title="apaga o que é refeito sozinho quando precisar (cache de planos, players da triagem, prévias)">Liberar espaço…</button>
+      <button id="bt-espaco" class="sec" title="mostra o que a pasta _saida deste voo ocupa e apaga só o que você marcar">Liberar espaço…</button>
       <button id="bt-abrir-final" class="sec">Abrir pasta</button>
       <span id="f-sel" class="mudo"></span>
     </div>
@@ -291,7 +291,7 @@
       <label class="largo">Encerramento
         <span class="linha"><input id="cf-vinheta-encerramento" placeholder="nenhuma"><button class="sec" data-escolher="cf-vinheta-encerramento" data-tipo="midia">Escolher…</button></span></label>
       <label>Duração máxima (s)<input type="number" id="cf-vinheta-max_s" min="1" max="15" step="0.5"></label>
-      <label class="check" title="com marca d'água, cada plano é renderizado duas vezes (com e sem): desligue para o render sair na metade do tempo"><input type="checkbox" id="cf-clipes_limpos"> Planos limpos para o CapCut (sem título e marca)</label>
+      <label class="check" title="cada vídeo gerado guarda também um arquivo por plano, com a cor e sem música, título ou marca. Ocupa mais que o próprio vídeo"><input type="checkbox" id="cf-clipes_limpos"> Guardar os planos soltos para montar no CapCut (ocupa espaço)</label>
     </div>
     <h2 class="sub">Cor</h2>
     <div class="grade-campos">
@@ -355,6 +355,15 @@
   <div class="ed-topo"><b id="tr-titulo">Trocar cena</b> <span class="mudo">cenas com material para a duração do plano</span>
     <button id="tr-fechar" class="sec mini">✕</button></div>
   <div id="tr-lista" class="tr-lista"></div>
+</dialog>
+
+<dialog id="espaco">
+  <div class="ed-topo"><b>Liberar espaço</b> <span class="mudo">pasta _saida deste voo</span>
+    <button id="esp-fechar" class="sec mini" title="fechar (Esc)">✕</button></div>
+  <div id="esp-lista" class="esp-lista"></div>
+  <p class="mudo esp-nota">Suas escolhas, storyboards e vídeos prontos ficam em outras pastas e não são tocados.</p>
+  <div class="ed-ctl"><span id="esp-total" class="mudo"></span><span class="espaco"></span>
+    <button id="esp-apagar" class="pri">Apagar os marcados</button></div>
 </dialog>
 
 <div id="tarefa" class="oculto">

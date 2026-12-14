@@ -113,7 +113,7 @@ function infoVoo() {
     + (t?.resumo?.estrelas ? ` · ${t.resumo.estrelas} ★` : "") + `<br>${E.voo.espaco_livre_gb} GB livres no disco`;
 }
 
-// ajustes guardados por voo em _saida/projeto.json (o título de um voo não vaza para outro)
+// ajustes guardados por voo em _edicao/projeto.json (o título de um voo não vaza para outro)
 const CAMPOS_VOO = ["titulo", "subtitulo", "musica", "inicio_musica", "modelo_titulo"];
 function aplicarProjeto(p) {
   for (const k of CAMPOS_VOO) {
@@ -1206,7 +1206,7 @@ async function marcarPostado(f) {
   } catch (e) { aviso(e.message); }
 }
 async function apagarFinal(f) {
-  if (!confirm(`Apagar "${f.nome}"?\nSaem o vídeo, a capa e a pasta dessa versão (planos limpos, storyboard, montagem.json). Não dá para desfazer.`)) return;
+  if (!confirm(`Apagar "${f.nome}"?\nSaem o vídeo, a capa e o storyboard que gerou esta versão. Não dá para desfazer.`)) return;
   try {
     const r = await api("/api/final/apagar", { pasta: E.pasta, nome: f.nome });
     E.voo.finais = r.finais; renderFinais();
@@ -1252,19 +1252,44 @@ function comparar(cego) {
 }
 $("#bt-comparar").onclick = () => comparar(false);
 $("#bt-cego").onclick = () => comparar(true);
+const espMarcados = () => $$("#esp-lista input:checked").map(x => x.value);
+const fmtMB = mb => mb >= 1000 ? (mb / 1000).toFixed(1).replace(".", ",") + " GB" : Math.round(mb) + " MB";
+let espN = 0;
+const espMostra = r => $("#esp-total").textContent =
+  `libera ${fmtMB(r.liberavel_mb)} · ${String(r.espaco_livre_gb).replace(".", ",")} GB livres no disco`;
+async function espTotal() {  // dois itens podem dividir o mesmo arquivo: quem soma é o servidor
+  const itens = espMarcados(), n = ++espN;
+  $("#esp-apagar").disabled = !itens.length;
+  if (!itens.length) { $("#esp-total").textContent = "marque o que apagar"; return; }
+  $("#esp-total").textContent = "calculando…";
+  try {
+    const r = await api(`/api/espaco?pasta=${enc(E.pasta)}&itens=${itens.join(",")}`);
+    if (n === espN) espMostra(r);
+  } catch (e) { aviso(e.message); }
+}
 $("#bt-espaco").onclick = async () => {
   if (!exigeVoo()) return;
   try {
-    const r = await api(`/api/espaco?pasta=${enc(E.pasta)}`), it = r.itens;
-    const lib = it.cache_planos.liberavel_mb + it.proxy.liberavel_mb + it.previas.liberavel_mb;
-    if (!confirm(`Liberar ~${lib.toFixed(0)} MB?\n\n`
-      + `• planos renderizados em cache: ${it.cache_planos.mb} MB (${it.cache_planos.liberavel_mb} MB liberáveis; o resto também está em clipes/ das versões)\n`
-      + `• players da triagem (540p): ${it.proxy.mb} MB\n• prévias rápidas: ${it.previas.mb} MB\n\n`
-      + `Tudo isso é refeito sozinho quando precisar (o próximo render e o player demoram mais uma vez). Vídeos prontos não são tocados.`)) return;
-    const s = await api("/api/espaco/liberar", { pasta: E.pasta });
-    aviso(`${s.liberado_mb} MB liberados · ${s.espaco_livre_gb} GB livres no disco.`, "info", 5000);
-    carregarVoo();
+    const r = await api(`/api/espaco?pasta=${enc(E.pasta)}`);
+    $("#esp-lista").innerHTML = r.itens.map(i => `<label class="${i.mb ? "" : "vazio-item"}">
+      <input type="checkbox" value="${i.item}" ${i.marcado && i.mb ? "checked" : ""} ${i.mb ? "" : "disabled"}>
+      <span><b>${esc(i.rotulo)}</b><small class="mudo">${esc(i.detalhe)}</small></span><b>${fmtMB(i.mb)}</b></label>`).join("");
+    $$("#esp-lista input").forEach(x => x.onchange = espTotal);
+    espN++;
+    espMostra(r);  // esta conta já é a dos itens que vêm marcados
+    $("#esp-apagar").disabled = !espMarcados().length;
+    $("#espaco").showModal();
   } catch (e) { aviso(e.message); }
+};
+$("#esp-fechar").onclick = () => $("#espaco").close();
+$("#esp-apagar").onclick = async () => {
+  try {
+    const s = await api("/api/espaco/liberar", { pasta: E.pasta, itens: espMarcados() });
+    $("#espaco").close();
+    aviso(`${fmtMB(s.liberado_mb)} liberados · ${String(s.espaco_livre_gb).replace(".", ",")} GB livres no disco.`
+      + (s.presos.length ? ` Não consegui apagar ${s.presos.join(", ")}: está aberto em outro programa.` : ""), "info", 6000);
+    carregarVoo();
+  } catch (e) { $("#espaco").close(); aviso(e.message); }
 };
 $("#bt-abrir-final").onclick = () => abrir("finais");
 async function abrir(rel) {

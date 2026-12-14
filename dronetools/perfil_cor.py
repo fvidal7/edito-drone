@@ -6,7 +6,7 @@ convertida — um voo em D-Log M fica com a mesma cara (e as mesmas notas) de um
 
 Detecção: HLG pela marcação do arquivo (arib-std-b67); D-Log M = 10 bits sem HLG, conferido pelo
 histograma (pretos levantados e brancos baixos). A decisão fica em _saida/perfil_cor.json; o perfil
-pode ser forçado por voo em _saida/projeto.json ("perfil_cor": normal | dlogm | hlg | auto).
+pode ser forçado por voo em _edicao/projeto.json ("perfil_cor": normal | dlogm | hlg | auto).
 """
 from __future__ import annotations
 
@@ -77,7 +77,7 @@ def _arq_cache(pasta: Path) -> Path:
 def forcado(pasta: Path) -> str | None:
     """Perfil escolhido à mão para o voo (projeto.json), ou None = automático."""
     try:
-        p = (projeto.ler_json(pasta / midia.PASTA_SAIDA / "projeto.json") or {}).get("perfil_cor")
+        p = (projeto.ler_json(projeto.arq_projeto(pasta)) or {}).get("perfil_cor")
     except ValueError:
         return None
     return p if p in PERFIS else None

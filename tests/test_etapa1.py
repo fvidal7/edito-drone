@@ -80,6 +80,17 @@ class Render(unittest.TestCase):
         self.assertEqual(self.gerar(self.doc()), v1)
         self.assertEqual(list(self.montagens()), ["musica"])
 
+    def test_planos_do_capcut_so_se_pedir(self):
+        self.gerar(self.doc())
+        obra = self.voo / "_saida" / "reels" / "musica"
+        self.assertEqual([f.name for f in obra.iterdir()], ["storyboard.jpg"])
+        with mock.patch.object(montagem.config, "carregar", return_value={**montagem.config.carregar(),
+                                                                          "clipes_limpos": True}):
+            self.gerar(self.doc())
+        self.assertEqual(sorted(f.name for f in (obra / "clipes").iterdir()), ["01_c001.mp4", "02_c002.mp4"])
+        self.gerar(self.doc())
+        self.assertFalse((obra / "clipes").exists())
+
     def test_postado_nao_e_refeito(self):
         v1 = self.gerar(self.doc())
         original = v1.read_bytes()
@@ -107,6 +118,8 @@ class Render(unittest.TestCase):
         finais = app._finais(self.voo)
         self.assertEqual([(f["nome"], f["versao"]) for f in finais], [(novo.name, 1)])
         self.assertTrue(finais[0]["capa"])  # a capa ficou no lugar antigo
+        shutil.rmtree(self.voo / "_saida")  # e apagar a _saida não muda nada disso
+        self.assertEqual([(f["nome"], f["versao"]) for f in app._finais(self.voo)], [(novo.name, 1)])
         original = novo.read_bytes()
         doc = self.doc(inicio=2.0)
         self.gerar(doc)

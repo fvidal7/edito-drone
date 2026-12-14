@@ -4,7 +4,7 @@ Planejar e renderizar são separados: `montar_plano` escolhe cenas, cortes e tre
 (um documento editável — o storyboard da interface); `renderizar_montagem` só lê o plano. Entre os
 dois, o plano pode ser editado: mudar a ordem (`mover`), trocar a cena de um plano (`trocar`),
 mudar a duração em batidas (`mudar_batidas`), travar planos (`travar`) e sortear de novo só os que
-não estão travados (`regerar`). O rascunho fica em _saida/planos/<formato>.json.
+não estão travados (`regerar`). O rascunho fica em _edicao/planos/<formato>.json.
 
 Cada plano renderizado vai para um cache (_saida/cache_planos, pela assinatura: arquivo, trecho,
 recorte, cor, formato, título): mudar só o título refaz só os planos com título; a prévia rápida
@@ -13,10 +13,12 @@ recorte, cor, formato, título): mudar só o título refaz só os planos com tí
 Saídas:
   <PASTA_FINAIS>/<voo>_<musica>_<formato>.mp4   vídeo pronto para postar (Documents/Drone/videos prontos IA)
   <PASTA_FINAIS>/<voo>_<musica>_<formato>_capa.jpg
-  _saida/<formato>/<musica>/clipes/NN_cXXX.mp4   planos limpos (sem título), se quiser ajustar no CapCut
-  _saida/<formato>/<musica>/storyboard.jpg, montagem.json (o plano que gerou o vídeo)
-  _saida/planos/<formato>.json, <formato>_previa.mp4   rascunho do storyboard e a prévia rápida
-  _saida/recortes/<recorte>/...   o mesmo para um recorte (só algumas cenas; ver recortes.py)
+  _edicao/planos/<formato>.json                  rascunho do storyboard
+  _edicao/<formato>/<musica>/montagem.json       o plano que gerou o vídeo (e o ★ postado)
+  _saida/<formato>/<musica>/storyboard.jpg       folha da versão
+  _saida/<formato>/<musica>/clipes/NN_cXXX.mp4   planos soltos para o CapCut, só se ligados nas Configurações
+  _saida/planos/<formato>_previa.mp4             a prévia rápida
+  _edicao e _saida /recortes/<recorte>/...       o mesmo para um recorte (só algumas cenas; ver recortes.py)
 """
 from __future__ import annotations
 
@@ -635,10 +637,18 @@ def _velocidade(pico: float, fator: float = 1.0) -> str:
 
 
 def _dir_formato(pasta: Path, fmt: Formato, recorte: str | None = None) -> Path:
-    """Versões geradas do formato: as do voo em _saida/<formato>, as de um recorte dentro da pasta dele."""
-    if recorte:
-        return projeto.dir_recorte(pasta, recorte) / fmt.nome
-    return pasta / midia.PASTA_SAIDA / fmt.nome
+    """Versões geradas do formato (montagem.json): as do voo em _edicao/<formato>, as de um recorte na dele."""
+    return projeto.dir_edicao(pasta, recorte or None) / fmt.nome
+
+
+def _dir_obra(pasta: Path, dir_versao: Path) -> Path:
+    """O par na _saida de uma pasta da _edicao: folha da versão e planos soltos, que se refazem."""
+    return projeto.dir_saida(pasta) / dir_versao.relative_to(projeto.dir_edicao(pasta))
+
+
+def apagar_versao(pasta: Path, dir_versao: Path) -> None:
+    for d in (_dir_obra(pasta, dir_versao), dir_versao):
+        shutil.rmtree(d, ignore_errors=True)
 
 
 def _anteriores(dir_fmt: Path) -> dict[Path, dict]:
@@ -656,7 +666,7 @@ def _anteriores(dir_fmt: Path) -> dict[Path, dict]:
 
 def _nomes(pasta: Path, fmt: Formato, musica: Path, n_versao: int,
            recorte: str | None = None) -> tuple[str, Path, str]:
-    """(slug da música, pasta de trabalho da versão, nome base do vídeo final). O vídeo de um recorte leva
+    """(slug da música, pasta da versão na _edicao, nome base do vídeo final). O vídeo de um recorte leva
     o nome dele: <voo>_<recorte>_<musica>_<formato>."""
     slug = cor.slug(musica.stem)[:40] or "musica"
     sufixo = "" if n_versao == 1 else f"_v{n_versao}"
@@ -1599,7 +1609,7 @@ def _enquadramentos(pasta: Path, fmt: Formato, planos: list[Plano], modo: str) -
     """Recorte 9:16 de cada plano, lido na hora do render (um ajuste no passo 3 vale para o rascunho)."""
     if not fmt.recortado:
         return [None] * len(planos)
-    existentes = vertical.carregar_planos(pasta / midia.PASTA_SAIDA / "vertical" / "enquadramento.json")
+    existentes = vertical.carregar_planos(projeto.arq_enquadramento(pasta))
     try:
         tri = carregar_triagem(pasta)["cenas"]
     except midia.ErroMidia:
@@ -1657,10 +1667,9 @@ def renderizar_montagem(pasta: Path, doc: dict, trat: cor.Tratamento | None, tit
         enc_args = midia.args_entrega(fmt.perfil)
 
     rec = doc.get("recorte")
-    dir_fmt = _dir_formato(pasta, fmt, rec)
     dir_final = midia.PASTA_FINAIS
-    dir_planos = projeto.arq_rascunho(pasta, fmt.nome, rec).parent
-    limpar_temporarios(dir_fmt, dir_final, pasta, dir_planos)
+    dir_planos = projeto.arq_previa(pasta, fmt.nome, rec).parent
+    limpar_temporarios(_dir_obra(pasta, _dir_formato(pasta, fmt, rec)), dir_final, pasta, dir_planos)
     _dir_cache(pasta).mkdir(parents=True, exist_ok=True)
     _, dir_trab, nome = _nomes(pasta, fmt, musica, n_versao, rec)
 
@@ -1672,15 +1681,16 @@ def renderizar_montagem(pasta: Path, doc: dict, trat: cor.Tratamento | None, tit
     if not previa and (motivo := _motivo_para_guardar(dir_trab, dir_final / f"{nome}.mp4")):
         dir_trab, nome = outra_versao(motivo)
     if previa:
-        video = dir_planos / f"{fmt.nome}_previa.mp4"
+        video = projeto.arq_previa(pasta, fmt.nome, rec)
         trab = dir_planos / f"previa{SUFIXO_TMP}"
     else:
         video = dir_final / f"{nome}.mp4"
-        trab = dir_trab.with_name(dir_trab.name + SUFIXO_TMP)
+        obra = _dir_obra(pasta, dir_trab)
+        trab = obra.with_name(obra.name + SUFIXO_TMP)
     video_tmp = video.with_name(video.stem + SUFIXO_TMP + ".mp4")
     if trab.exists():
         shutil.rmtree(trab)
-    (trab / "clipes").mkdir(parents=True)
+    trab.mkdir(parents=True)
     video.parent.mkdir(parents=True, exist_ok=True)
 
     marca_ = marca.configurada(pasta / midia.PASTA_SAIDA / "marca") if com_marca else None
@@ -1703,7 +1713,7 @@ def renderizar_montagem(pasta: Path, doc: dict, trat: cor.Tratamento | None, tit
             shutil.rmtree(trab, ignore_errors=True)
         else:
             try:
-                _publicar(trab, dir_trab, video_tmp, video)
+                _publicar(pasta, trab, dir_trab, video_tmp, video)
             except PermissionError:
                 dir_trab, nome = outra_versao("está aberta em outro programa")
                 video = dir_final / f"{nome}.mp4"
@@ -1712,7 +1722,7 @@ def renderizar_montagem(pasta: Path, doc: dict, trat: cor.Tratamento | None, tit
                 projeto.gravar_json(trab / "montagem.json", j)
                 _folha_da_versao(pasta, doc, planos, video_tmp, fmt, trab,
                                  vinhetas["abertura"].duracao if "abertura" in vinhetas else 0.0)
-                _publicar(trab, dir_trab, video_tmp, video)
+                _publicar(pasta, trab, dir_trab, video_tmp, video)
     except BaseException:
         shutil.rmtree(trab, ignore_errors=True)
         video_tmp.unlink(missing_ok=True)
@@ -1745,8 +1755,8 @@ def renderizar_montagem(pasta: Path, doc: dict, trat: cor.Tratamento | None, tit
         pass
     print(f"\nFINAL: {video}  ({tam:.0f} MB, {total:.1f}s, {time.time() - t0:.0f}s)")
     print(f"capa:  {arq_capa}" + (f" (plano {info_capa['plano']:02d})" if info_capa else ""))
-    if limpos:
-        print(f"planos limpos p/ CapCut: {dir_trab / 'clipes'}")
+    if (_dir_obra(pasta, dir_trab) / "clipes").is_dir():
+        print(f"planos soltos p/ CapCut: {_dir_obra(pasta, dir_trab) / 'clipes'}")
     progresso.evento(1.0, "pronto")
     return video
 
@@ -1779,25 +1789,29 @@ def _motivo_para_guardar(dir_trab: Path, video: Path) -> str | None:
     return None
 
 
-def _publicar(trab: Path, dir_trab: Path, video_tmp: Path, video: Path) -> None:
-    """Põe a versão nova no lugar da antiga: vídeo e pasta de trabalho trocam juntos ou nenhum dos dois.
-    PermissionError = o antigo está aberto em outro programa, e tudo fica como estava."""
-    velho = dir_trab.with_name(dir_trab.name + SUFIXO_VELHO)
-    tinha = dir_trab.exists()
+def _publicar(pasta: Path, trab: Path, dir_versao: Path, video_tmp: Path, video: Path) -> None:
+    """Põe a versão nova no lugar da antiga: o vídeo e a pasta de trabalho trocam juntos ou nenhum dos dois, e
+    por último o montagem.json vai para a _edicao. PermissionError = o vídeo antigo está aberto em outro
+    programa, e tudo fica como estava."""
+    obra = _dir_obra(pasta, dir_versao)
+    velho = obra.with_name(obra.name + SUFIXO_VELHO)
+    tinha = obra.exists()
     if tinha:
         shutil.rmtree(velho, ignore_errors=True)
-        finais.insistir(lambda: os.replace(dir_trab, velho))
+        finais.insistir(lambda: os.replace(obra, velho))
     try:
         finais.trocar_arquivo(video_tmp, video)
     except OSError:
         if tinha:
-            os.replace(velho, dir_trab)
+            os.replace(velho, obra)
         raise
     try:
-        finais.insistir(lambda: os.replace(trab, dir_trab))
+        dir_versao.mkdir(parents=True, exist_ok=True)
+        finais.trocar_arquivo(trab / "montagem.json", dir_versao / "montagem.json")
+        finais.insistir(lambda: os.replace(trab, obra))
     except OSError as e:
-        if tinha:
-            os.replace(velho, dir_trab)
+        if tinha and not obra.exists():
+            os.replace(velho, obra)
         raise midia.ErroMidia(f"o vídeo saiu em {video}, mas a pasta de trabalho não pôde ser trocada: {e}")
     shutil.rmtree(velho, ignore_errors=True)
 
@@ -1812,9 +1826,9 @@ def _renderizar_tudo(pasta, doc, fmt, planos, trat, tit: Titulo, fade_final, dir
     fps = fps_de(doc)
     vinhetas = vinhetas or {}
     tit.preparar(dir_trab, fmt)
-    # com marca d'água, cada plano teria duas versões (com e sem): os planos limpos para o CapCut só
-    # saem se as Configurações pedirem
-    clipes_limpos = config.carregar()["clipes_limpos"] or not marca_
+    # planos soltos para o CapCut: só se as Configurações pedirem (ocupam espaço e, com título ou marca, cada
+    # plano é renderizado duas vezes)
+    com_clipes = config.carregar()["clipes_limpos"] and not previa
 
     enquadramentos = _enquadramentos(pasta, fmt, planos, modo)
     gs = [p.gama for p in planos]
@@ -1846,7 +1860,7 @@ def _renderizar_tudo(pasta, doc, fmt, planos, trat, tit: Titulo, fade_final, dir
             extras.append(f"fade=t=out:st={max(0.0, p.dur_saida - fade_final):.3f}:d={fade_final:.3f}")
             desc = {**(desc or {}), "fade": fade_final}
         k_limpo = assinatura(pasta, p, fmt, pv, trat, enc_args, None, lado, fps)
-        if not extras or (not previa and clipes_limpos):
+        if not extras or com_clipes:
             tarefas.setdefault(k_limpo, (p, pv, []))
             limpos.append(k_limpo)
         else:
@@ -1929,8 +1943,9 @@ def _renderizar_tudo(pasta, doc, fmt, planos, trat, tit: Titulo, fade_final, dir
     if previa:
         return usados, limpos_por_plano
 
-    for p, k in zip(planos, limpos):  # planos limpos para o CapCut (hardlink do cache: sem gastar disco)
+    for p, k in zip(planos, limpos) if com_clipes else ():  # hardlink do cache: divide o espaço enquanto ele existir
         if k:
+            (dir_trab / "clipes").mkdir(exist_ok=True)
             _vincular(arquivos[k], dir_trab / "clipes" / f"{p.n:02d}_{p.cena}.mp4")
     _folha_da_versao(pasta, doc, planos, video, fmt, dir_trab, antes)
     # montagem.json por último: a pasta só "conta" como versão gerada quando ele existe
@@ -1946,7 +1961,7 @@ def _renderizar_tudo(pasta, doc, fmt, planos, trat, tit: Titulo, fade_final, dir
              "segundos_render": round(time.time() - t0, 1), "planos_do_cache": reaproveitados,
              "dica_capcut": (f"clipes/ sem título, em ordem; comece a música em "
                              f"{int(m_ini // 60)}:{m_ini % 60:05.2f} para os cortes caírem na batida")
-             if any(limpos) else "planos limpos desligados nas Configurações (com marca d'água)",
+             if com_clipes else "planos soltos para o CapCut desligados nas Configurações",
              "planos": [asdict(p) for p in planos]}
     (dir_trab / "montagem.json").write_text(json.dumps(final, ensure_ascii=False, indent=2), encoding="utf-8")
     return usados, limpos_por_plano

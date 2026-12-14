@@ -4,9 +4,10 @@ Um recorte não mexe na triagem: o usar/não usar, ★ e ⛔ continuam valendo p
 "do recorte", a montagem usa só as cenas dele — marcadas como usar ou não (a triagem pode ter descartado
 uma cena por "rápido" que, num vídeo de moto, é das melhores); as ⛔ continuam de fora.
 
-  _saida/recortes/<recorte>/recorte.json            {"nome", "recorte", "criado_em", "cenas": [...]}
-  _saida/recortes/<recorte>/planos/<formato>.json   storyboard do recorte (e a prévia rápida)
-  _saida/recortes/<recorte>/<formato>/<musica>/     versões geradas (planos limpos, montagem.json)
+  _edicao/recortes/<recorte>/recorte.json                        {"nome", "recorte", "criado_em", "cenas": [...]}
+  _edicao/recortes/<recorte>/planos/<formato>.json               storyboard do recorte
+  _edicao/recortes/<recorte>/<formato>/<musica>/montagem.json    o plano que gerou cada versão
+  _saida/recortes/<recorte>/…                                    prévia rápida e o resto que se refaz
 
 Cada cena entra com o ID e o trecho do arquivo (arquivo, início, fim): se a triagem rodar de novo e os
 IDs mudarem, o recorte reencontra as cenas pelo trecho (inclusive se uma cena virou duas).
@@ -23,11 +24,11 @@ ARQ = "recorte.json"
 
 
 def dir_recortes(pasta: Path) -> Path:
-    return pasta / midia.PASTA_SAIDA / projeto.PASTA_RECORTES
+    return projeto.dir_edicao(pasta) / projeto.PASTA_RECORTES
 
 
 def _arq(pasta: Path, recorte: str) -> Path:
-    return projeto.dir_recorte(pasta, recorte) / ARQ
+    return projeto.dir_edicao(pasta, recorte) / ARQ
 
 
 def listar(pasta: Path) -> list[dict]:
@@ -68,7 +69,7 @@ def criar(pasta: Path, nome: str) -> dict:
     if any(r.get("nome", "").lower() == nome.lower() for r in listar(pasta)):
         raise midia.ErroMidia(f"já existe um recorte chamado '{nome}'")
     recorte, k = base, 2
-    while recorte in existentes or projeto.dir_recorte(pasta, recorte).exists():
+    while recorte in existentes or projeto.dir_edicao(pasta, recorte).exists():
         recorte, k = f"{base}-{k}", k + 1
     doc = {"nome": nome, "recorte": recorte, "criado_em": datetime.now().isoformat(timespec="seconds"), "cenas": []}
     salvar(pasta, doc)
@@ -78,13 +79,16 @@ def criar(pasta: Path, nome: str) -> dict:
 def apagar(pasta: Path, recorte: str) -> None:
     """Apaga o recorte e o storyboard dele. Versões já geradas (montagem.json e planos limpos) ficam, para
     os vídeos prontos continuarem ligados ao plano que os gerou; sem elas, a pasta some inteira."""
-    d = projeto.dir_recorte(pasta, recorte)
+    d = projeto.dir_edicao(pasta, recorte)
     if not (d / ARQ).is_file():
         raise midia.ErroMidia(f"recorte '{recorte}' não existe neste voo")
     (d / ARQ).unlink()
-    shutil.rmtree(d / "planos", ignore_errors=True)
+    s = projeto.dir_saida(pasta, recorte)
+    for x in (d / "planos", s / "planos"):
+        shutil.rmtree(x, ignore_errors=True)
     if not any(d.rglob("montagem.json")):
-        shutil.rmtree(d, ignore_errors=True)
+        for x in (d, s):
+            shutil.rmtree(x, ignore_errors=True)
 
 
 # --------------------------------------------------------------------------- cenas

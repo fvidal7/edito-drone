@@ -1,5 +1,9 @@
-"""Arquivos do projeto de um voo (<pasta>/_saida): leitura e gravação dos JSONs com versão de schema e
-migração automática, e as edições que a interface faz na triagem.
+"""Arquivos do projeto de um voo: leitura e gravação dos JSONs com versão de schema e migração automática, e as
+edições que a interface faz na triagem.
+
+Cada voo tem duas pastas. <pasta>/_edicao guarda o que só você pode refazer (~1 MB) e nunca é apagada pelo
+programa; <pasta>/_saida guarda o que ele refaz sozinho e pode ser apagada inteira. Nos voos de antes dessa
+divisão, `preparar` leva os arquivos para a _edicao. Dentro da _edicao:
 
   triagem/triagem.json      cenas, notas, curvas (gerado pela triagem; editável)
   planos/<formato>.json     rascunho da montagem (storyboard): o plano que o render lê
@@ -13,6 +17,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
+import threading
 from pathlib import Path
 
 from . import midia
@@ -46,10 +52,104 @@ def gravar_json(arq: Path, dados: dict) -> None:
     os.replace(tmp, arq)
 
 
+# --------------------------------------------------------------------------- pastas do voo
+
+# o que não se refaz, como ficava na _saida; na _edicao o caminho é o mesmo
+DA_EDICAO = ("projeto.json", "triagem/triagem.json", "triagem/triagem.anterior.json", "triagem/triagem.ilegivel.json",
+             "triagem/escolhas.jsonl", "vertical/enquadramento.json", "planos/*.json", "*/*/montagem.json",
+             "recortes/*/recorte.json", "recortes/*/planos/*.json", "recortes/*/*/*/montagem.json")
+LEIA_ME = "LEIA-ME.txt"
+NOTAS = {
+    midia.PASTA_EDICAO: """NÃO APAGUE ESTA PASTA.
+
+Aqui estão as suas escolhas deste voo: cenas aceitas e recusadas, estrelas, recortes, storyboards e quais
+vídeos você já postou. Ocupa cerca de 1 MB e não dá para refazer.
+
+Se mover ou copiar o voo, leve esta pasta junto.
+""",
+    midia.PASTA_SAIDA: """PODE APAGAR ESTA PASTA INTEIRA quando precisar de espaço.
+
+Tudo aqui é refeito pelo Edito Drone. Depois de apagar, rode a triagem uma vez para refazer as miniaturas e as
+medições: as suas escolhas continuam, porque ficam na pasta _edicao.
+
+Antes de apagar, confira só se existem estas duas pastas:
+  final    vídeos prontos de versões antigas do programa (os de hoje ficam na pasta de vídeos prontos)
+  takes    takes soltos que você exportou
+""",
+}
+_conferidas: set[str] = set()
+_trava_pastas = threading.RLock()
+
+
+def preparar(pasta: Path) -> int:
+    """Leva para a _edicao o que um voo antigo guardava na _saida e deixa o LEIA-ME nas duas pastas. Nunca
+    grava por cima do que já está na _edicao. Devolve quantos arquivos mudaram de lugar."""
+    pasta = Path(pasta)
+    saida, edicao = pasta / midia.PASTA_SAIDA, pasta / midia.PASTA_EDICAO
+    movidos = 0
+    with _trava_pastas:
+        for padrao in DA_EDICAO if saida.is_dir() else ():
+            for f in sorted(saida.glob(padrao)):
+                rel = f.relative_to(saida)
+                destino = edicao / rel
+                if destino.exists() or any(p.endswith(".tmp") for p in rel.parts):
+                    continue
+                destino.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    os.replace(f, destino)
+                except FileNotFoundError:
+                    continue  # outro processo do programa acabou de levar
+                except PermissionError:  # aberto em outro programa: copia, e o antigo fica sem uso
+                    shutil.copy2(f, destino)
+                movidos += 1
+        for nome, texto in NOTAS.items():
+            nota = pasta / nome / LEIA_ME
+            if nota.parent.is_dir() and not nota.exists():
+                try:
+                    nota.write_text(texto, encoding="utf-8-sig")
+                except OSError:
+                    pass
+        _conferidas.add(str(pasta))
+    return movidos
+
+
+def dir_edicao(pasta: Path, recorte: str | None = None) -> Path:
+    """Pasta do que não se refaz: a do voo ou a de um recorte."""
+    if str(pasta) not in _conferidas:
+        preparar(pasta)
+    base = Path(pasta) / midia.PASTA_EDICAO
+    return base if recorte is None else base / _rel_recorte(recorte)
+
+
+def dir_saida(pasta: Path, recorte: str | None = None) -> Path:
+    """Pasta do que o programa refaz: a do voo ou a de um recorte."""
+    base = Path(pasta) / midia.PASTA_SAIDA
+    return base if recorte is None else base / _rel_recorte(recorte)
+
+
+def arq_projeto(pasta: Path) -> Path:
+    return dir_edicao(pasta) / "projeto.json"
+
+
+def arq_enquadramento(pasta: Path) -> Path:
+    return dir_edicao(pasta) / "vertical" / "enquadramento.json"
+
+
 # --------------------------------------------------------------------------- triagem
 
 def arq_triagem(pasta: Path) -> Path:
-    return pasta / midia.PASTA_SAIDA / "triagem" / "triagem.json"
+    return dir_edicao(pasta) / "triagem" / "triagem.json"
+
+
+def foi_triado(pasta: Path) -> bool:
+    """Sem mexer em nada: serve para listar os voos."""
+    return any((pasta / p / "triagem" / "triagem.json").exists() for p in (midia.PASTA_EDICAO, midia.PASTA_SAIDA))
+
+
+def falta_analise(pasta: Path) -> bool:
+    """A triagem existe, mas as miniaturas e medições foram apagadas."""
+    cache = dir_saida(pasta) / "triagem" / "cache"
+    return arq_triagem(pasta).exists() and not (cache.is_dir() and any(cache.glob("*.npz")))
 
 
 def migrar_triagem(doc: dict) -> dict:
@@ -224,16 +324,19 @@ def editar_cena(doc: dict, id_: str, mudancas: dict) -> tuple[dict, list[tuple[s
 
 # --------------------------------------------------------------------------- montagem (plano)
 
-def dir_recorte(pasta: Path, recorte: str) -> Path:
-    """Pasta de um recorte em _saida/recortes. O nome vem da interface: só a-z, 0-9 e hífen."""
+def _rel_recorte(recorte: str) -> Path:
+    """O nome vem da interface: só a-z, 0-9 e hífen."""
     if not SLUG_RECORTE.fullmatch(recorte or ""):
         raise midia.ErroMidia(f"nome de recorte inválido: {recorte!r}")
-    return pasta / midia.PASTA_SAIDA / PASTA_RECORTES / recorte
+    return Path(PASTA_RECORTES) / recorte
 
 
 def arq_rascunho(pasta: Path, formato: str, recorte: str | None = None) -> Path:
-    base = dir_recorte(pasta, recorte) if recorte else pasta / midia.PASTA_SAIDA
-    return base / "planos" / f"{formato}.json"
+    return dir_edicao(pasta, recorte or None) / "planos" / f"{formato}.json"
+
+
+def arq_previa(pasta: Path, formato: str, recorte: str | None = None) -> Path:
+    return dir_saida(pasta, recorte or None) / "planos" / f"{formato}_previa.mp4"
 
 
 def migrar_montagem(doc: dict) -> dict:

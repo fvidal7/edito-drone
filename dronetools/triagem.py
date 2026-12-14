@@ -1044,7 +1044,8 @@ def executar(pasta: Path, p: Parametros, jobs: int = 0, decodificador: str = "au
                   flush=True)
             progresso.evento(0.9 * k / len(videos), "analise", feitos=k, total=len(videos))
 
-    arq_json = saida / "triagem.json"
+    arq_json = projeto.arq_triagem(pasta)
+    arq_json.parent.mkdir(parents=True, exist_ok=True)
     anterior = None
     avisos: list[str] = []
     try:
@@ -1101,11 +1102,12 @@ def executar(pasta: Path, p: Parametros, jobs: int = 0, decodificador: str = "au
         "ignorados": ignorados,
     }
     if projeto.triagem_valida(projeto.ler_json_ou_nada(arq_json)):  # a ilegível não toma o lugar da cópia boa
-        os.replace(arq_json, saida / "triagem.anterior.json")
+        os.replace(arq_json, arq_json.with_name("triagem.anterior.json"))
     tmp = arq_json.with_suffix(".tmp")
     tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(tmp, arq_json)
 
+    projeto.preparar(pasta)  # o LEIA-ME das pastas recém-criadas
     arq_folha = saida / "contact_sheet.jpg"
     contato.gerar(doc, saida, arq_folha,
                   lambda arq, tt: _miniatura_mais_proxima(dir_cache / Path(arq).stem, tt))

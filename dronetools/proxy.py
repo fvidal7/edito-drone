@@ -8,7 +8,7 @@ import subprocess
 import threading
 from pathlib import Path
 
-from . import cor, midia, perfil_cor
+from . import cor, midia, perfil_cor, projeto
 
 LADO = 960
 _travas: dict[str, threading.Lock] = {}
@@ -21,7 +21,7 @@ def caminho(pasta: Path, arquivo: str) -> Path:
 
 def _mudou_perfil(pasta: Path) -> float:
     """Quando o perfil de cor do voo foi mudado à mão (projeto.json): o proxy é refeito depois disso."""
-    arq = pasta / midia.PASTA_SAIDA / "projeto.json"
+    arq = projeto.arq_projeto(pasta)
     return arq.stat().st_mtime if arq.exists() and perfil_cor.forcado(pasta) else 0.0
 
 

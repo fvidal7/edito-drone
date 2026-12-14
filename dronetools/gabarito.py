@@ -1,5 +1,5 @@
 """Gabarito: registro das suas escolhas (incluir/tirar cena, recorte manual…) para medir o acerto da
-triagem e calibrar a nota. Uma linha JSON por evento em _saida/triagem/escolhas.jsonl; o arquivo fica
+triagem e calibrar a nota. Uma linha JSON por evento em _edicao/triagem/escolhas.jsonl; o arquivo fica
 fora do triagem.json, então sobrevive a rodar a triagem de novo."""
 from __future__ import annotations
 
@@ -7,13 +7,13 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-from . import midia
+from . import projeto
 
 CAMPOS_CENA = ("id", "arquivo", "inicio", "fim", "duracao", "orientacao", "nota", "motivo")
 
 
 def arquivo(pasta: Path) -> Path:
-    return pasta / midia.PASTA_SAIDA / "triagem" / "escolhas.jsonl"
+    return projeto.dir_edicao(pasta) / "triagem" / "escolhas.jsonl"
 
 
 def registrar(pasta: Path, evento: str, cena: dict | None = None, **extra) -> None:
