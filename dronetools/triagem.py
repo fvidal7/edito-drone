@@ -27,7 +27,7 @@ import cv2
 import numpy as np
 from scenedetect import ContentDetector, FrameTimecode
 
-from . import midia, progresso, telemetria
+from . import midia, perfil_cor, progresso, telemetria
 
 VERSAO_ANALISE = 2          # 2: fluxo óptico (giro/escala), estouro/empastado, interesse; quadros pulados no ffmpeg
 VERSAO_NOTA = 2
@@ -104,8 +104,12 @@ def _movimento_lk(anterior: np.ndarray, atual: np.ndarray) -> tuple[float, float
 
 def _chave_cache(info: midia.InfoVideo) -> dict:
     st = info.caminho.stat()
-    return {"versao": VERSAO_ANALISE, "tamanho": st.st_size, "mtime": int(st.st_mtime),
-            "lado": LADO_ANALISE, "fps_alvo": FPS_ALVO}
+    ch = {"versao": VERSAO_ANALISE, "tamanho": st.st_size, "mtime": int(st.st_mtime),
+          "lado": LADO_ANALISE, "fps_alvo": FPS_ALVO}
+    perfil = perfil_cor.de(info)
+    if perfil != "normal":  # D-Log M/HLG: medido já convertido para Rec.709 (Normal: chave de sempre)
+        ch["perfil"] = perfil
+    return ch
 
 
 def ler_cache(info: midia.InfoVideo, dir_cache: Path, limiar_cena: float, validar: bool = True) -> dict | None:
@@ -153,7 +157,8 @@ def analisar(info: midia.InfoVideo, dir_cache: Path, metodo: str, limiar_cena: f
     anterior = anterior_u8 = None
     janela = None
     j = 0
-    for i, bgr in midia.ler_frames(info, LADO_ANALISE, metodo, passo):
+    conversao = perfil_cor.filtro_de(info)
+    for i, bgr in midia.ler_frames(info, LADO_ANALISE, metodo, passo, conversao):
         gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
         g32 = gray.astype(np.float32)
         if janela is None:

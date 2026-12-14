@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 from . import cor, midia, montagem, progresso, recortes, vertical
-from .cor_preview import carregar_triagem, gamas_normalizacao
+from .cor_preview import balanco_branco, carregar_triagem, gamas_normalizacao
 
 
 def executar(pasta: Path, formato: str, ids: list[str] | None, trat: cor.Tratamento | None, uhd: bool,
@@ -56,6 +56,7 @@ def executar(pasta: Path, formato: str, ids: list[str] | None, trat: cor.Tratame
     planos_v = vertical.carregar_planos(pasta / midia.PASTA_SAIDA / "vertical" / "enquadramento.json")
     cache = pasta / midia.PASTA_SAIDA / "triagem" / "cache"
     gamas = gamas_normalizacao(doc["cenas"]) if normalizar else {}
+    wbs = balanco_branco(doc["cenas"], cache) if normalizar else {}
     print(f"exportando {len(cenas)} takes ({total:.0f}s, ~{estimado / 1e9:.1f} GB) em {destino_dir}"
           + (f", cor: {trat.rotulo()}" if trat else ""))
     t0 = time.time()
@@ -64,7 +65,7 @@ def executar(pasta: Path, formato: str, ids: list[str] | None, trat: cor.Tratame
         p = montagem.Plano(n=k, cena=c["id"], arquivo=c["arquivo"], orientacao=c["orientacao"], nota=c["nota"],
                            inicio_fonte=c["inicio"], dur_fonte=c["duracao"], dur_saida=q / montagem.FPS,
                            quadros=q, inicio_saida=0.0, musica_inicio=0.0, velocidade="1x",
-                           gama=round(gamas.get(c["id"], 1.0), 4))
+                           gama=round(gamas.get(c["id"], 1.0), 4), wb=wbs.get(c["id"]))
         em_916 = formato == "vertical" or c["orientacao"] == "vertical"
         fmt = fmt_v if em_916 else fmt_h
         pv = None

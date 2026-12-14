@@ -260,7 +260,7 @@ dialog::backdrop { background: rgba(0,0,0,.65); }
 .sb-plano.arrastando { opacity: .4; }
 .sb-plano.alvo { border-color: var(--verde); }
 .sb-img { position: relative; background: #000 no-repeat; }
-.vert .sb-img { aspect-ratio: 9/16; }
+.vert .sb-img { aspect-ratio: var(--asp, 9 / 16); }
 .horiz .sb-img { aspect-ratio: 16/9; }
 .sb-img .tag { position: absolute; top: 5px; left: 5px; background: rgba(0,0,0,.72); border-radius: 5px; padding: 0 6px; font-size: 11.5px; }
 .sb-img .sb-estrela { position: absolute; top: 4px; right: 6px; color: #f5c542; text-shadow: 0 0 3px #000; }
@@ -319,3 +319,37 @@ dialog::backdrop { background: rgba(0,0,0,.65); }
 .sb-img .papel { position: absolute; bottom: 4px; left: 5px; background: var(--pri); color: var(--pri-txt); border-radius: 5px; padding: 0 6px; font-size: 11px; font-weight: 600; }
 .sb-img .papel.drop { background: #7b5cff; color: #fff; }
 .sb-img .lenta { position: absolute; top: 24px; left: 5px; background: rgba(0,0,0,.72); border-radius: 5px; padding: 0 6px; font-size: 11px; }
+
+/* Fase E: perfil de cor, marca/vinheta, zonas seguras, capa, configurações */
+.perfil-cor { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 0 0 14px; }
+.perfil-cor .alerta, #cf-status .alerta { color: #e6b43c; }
+#cf-status .ok { color: var(--verde); }
+.marca-opcoes { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
+.marca-opcoes label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--texto); }
+.marca-opcoes small a { color: var(--pri); }
+h2.sub { font-size: 15px; margin: 22px 0 8px; color: var(--texto); }
+.grade-campos textarea { background: var(--painel2); border: 1px solid var(--borda); border-radius: 8px; padding: 7px 9px;
+  color: var(--texto); font: inherit; resize: vertical; }
+.com-zonas { position: relative; display: inline-block; max-width: 100%; }
+.com-zonas > video { display: block; }
+.final .com-zonas { display: block; }
+.com-zonas .zonas { display: none; position: absolute; inset: 0; pointer-events: none; }
+.com-zonas.on .zonas { display: block; }
+.zonas .z { position: absolute; left: 0; right: 0; background: rgba(224, 87, 76, .22);
+  outline: 1px dashed rgba(255, 140, 120, .55); outline-offset: -1px; }
+.zonas .topo { top: 0; }
+.zonas .base { bottom: 0; }
+.zonas .botoes { left: auto; right: 0; }
+.zonas-ctl { font-size: 12px; margin-left: 10px; }
+.capa-det { padding: 0 12px 6px; font-size: 12.5px; }
+.capa-det summary { color: var(--mudo); }
+.capa-box { position: relative; display: inline-block; margin-top: 6px; }
+.capa-box img { display: block; max-height: 340px; max-width: 100%; border-radius: 6px; }
+/* grade do perfil do Instagram: recorte 3:4 do meio da capa 9:16 */
+.capa-box.grade34 .corte { position: absolute; left: 0; right: 0; top: 50%; aspect-ratio: 3 / 4; transform: translateY(-50%);
+  box-shadow: 0 0 0 999px rgba(0, 0, 0, .55); outline: 2px solid var(--pri); border-radius: 2px; pointer-events: none; }
+.capa-box { overflow: hidden; }
+.cf-previa .cf-quadro { position: relative; width: 180px; aspect-ratio: 9 / 16; background: #333; border-radius: 8px;
+  overflow: hidden; margin-top: 6px; }
+.cf-quadro .fundo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.cf-quadro .logo { position: absolute; height: auto; }

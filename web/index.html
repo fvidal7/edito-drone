@@ -24,6 +24,7 @@
     <button data-aba="montar"><b>4</b> Gerar vídeo</button>
     <button data-aba="takes"><b>5</b> Takes soltos</button>
     <button data-aba="finais"><b>★</b> Vídeos prontos</button>
+    <button data-aba="config"><b>⚙</b> Configurações</button>
   </nav>
 
   <div id="resumo-cor" class="mudo"></div>
@@ -88,6 +89,16 @@
       <h1>Cor</h1>
       <p>O look escolhido aqui é usado em todos os vídeos gerados.</p>
     </header>
+    <div class="perfil-cor">
+      <label class="inline" title="D-Log M e HLG saem lavados de propósito: antes do look passam pela conversão para Rec.709 (D-Log M: a LUT oficial da DJI)">Perfil de cor do voo
+        <select id="c-perfil">
+          <option value="auto">automático</option>
+          <option value="normal">Normal (Rec.709)</option>
+          <option value="dlogm">D-Log M</option>
+          <option value="hlg">HLG</option>
+        </select></label>
+      <span id="c-perfil-info" class="mudo"></span>
+    </div>
     <div class="cartoes" id="looks"></div>
     <div class="grade-campos">
       <label><span>Intensidade do look <output id="o-intensidade">1.0</output></span>
@@ -136,7 +147,9 @@
       <span id="m-recorte-info" class="mudo"></span>
     </div>
     <div class="cartoes" id="formatos">
-      <button data-fmt="reels" class="ativo"><b>Reels / Shorts</b><span>9:16 · 1080x1920 · H.264 · 15-60s</span></button>
+      <button data-fmt="reels" class="ativo"><b>Reels / Shorts / TikTok</b><span>9:16 · 1080x1920 · H.264 · até 3 min</span></button>
+      <button data-fmt="feed45"><b>Feed 4:5</b><span>1080x1350 · H.264 · ocupa mais tela no feed</span></button>
+      <button data-fmt="quadrado"><b>Feed 1:1</b><span>1080x1080 · H.264</span></button>
       <button data-fmt="youtube"><b>YouTube 4K</b><span>16:9 · 3840x2160 · H.265 10 bits</span></button>
       <button data-fmt="youtube1080"><b>YouTube 1080p</b><span>16:9 · 1920x1080 · H.265 10 bits</span></button>
     </div>
@@ -156,15 +169,27 @@
       <label><span>Duração <output id="o-duracao">20</output> s</span>
         <input type="range" id="m-duracao" min="15" max="60" step="1" value="20"></label>
       <label>Início na música (s)<input type="number" id="m-inicio_musica" step="0.01" placeholder="automático (refrão)"></label>
-      <label>Título na tela<input id="m-titulo" placeholder="ex.: Saquarema · RJ"></label>
+      <label>Título na tela
+        <span class="linha"><input id="m-titulo" placeholder="ex.: Saquarema · RJ"><button id="bt-local" class="sec" title="cidade · UF pelo GPS do voo (sem internet)">📍 local</button></span></label>
       <label>Subtítulo<input id="m-subtitulo" placeholder="ex.: pôr do sol na lagoa"></label>
+      <label>Modelo do título
+        <select id="m-modelo_titulo">
+          <option value="minimo">mínimo — negrito com sombra</option>
+          <option value="cinema">cinematográfico — maiúsculas espaçadas</option>
+          <option value="legenda">legenda inferior — faixa escura</option>
+        </select></label>
+      <div class="marca-opcoes">
+        <label class="check" title="o logo das Configurações, num canto dentro da zona segura"><input type="checkbox" id="m-marca" checked> Marca d'água</label>
+        <label class="check" title="abertura e/ou encerramento das Configurações, adaptados ao formato"><input type="checkbox" id="m-vinheta" checked> Vinheta</label>
+        <small id="m-marca-info" class="mudo"></small>
+      </div>
       <label><span>Planos de <output id="o-plano_min">1.5</output> a <output id="o-plano_max">3.5</output> s</span>
         <span class="linha"><input type="range" id="m-plano_min" min="1" max="8" step="0.5" value="1.5" title="plano mais curto">
         <input type="range" id="m-plano_max" min="1" max="8" step="0.5" value="3.5" title="plano mais longo"></span>
         <small class="mudo">música forte = planos curtos · calma = longos</small></label>
       <label class="check"><input type="checkbox" id="m-speed_ramp"> Speed ramp nos takes lentos</label>
       <label class="check"><input type="checkbox" id="m-sem_fade"> Sem escurecer no final</label>
-      <label class="check" title="aproxima o brilho das cenas entre si para não haver saltos de exposição"><input type="checkbox" id="m-normalizar" checked> Igualar brilho entre as cenas</label>
+      <label class="check" title="aproxima o brilho e o balanço de branco das cenas entre si (sem saltos de exposição nem de cor entre os planos)"><input type="checkbox" id="m-normalizar" checked> Igualar brilho e cor entre as cenas</label>
       <label>Ordem dos takes
         <select id="m-ordem">
           <option value="musica">casar com a música (agito ↔ movimento)</option>
@@ -210,7 +235,7 @@
         </select></label>
       <label>Cenas<select id="k-recorte" class="sel-recorte"></select></label>
       <label class="check"><input type="checkbox" id="k-uhd"> Horizontais em 4K (H.265)</label>
-      <label class="check"><input type="checkbox" id="k-normalizar" checked> Igualar brilho entre as cenas</label>
+      <label class="check"><input type="checkbox" id="k-normalizar" checked> Igualar brilho e cor entre as cenas</label>
     </div>
     <div class="barra"><button id="bt-takes" class="pri">Exportar takes</button>
       <button id="bt-abrir-takes" class="sec">Abrir pasta dos takes</button></div>
@@ -232,6 +257,63 @@
     </div>
     <section id="comparacao" class="comparacao oculto"></section>
     <div id="lista-finais" class="finais"></div>
+  </section>
+
+  <!-- CONFIGURAÇÕES -->
+  <section class="aba" id="aba-config">
+    <header>
+      <h1>Configurações</h1>
+      <p>Valem para todos os voos (o que é de um voo só — título, música, look, perfil de cor — fica no próprio voo).
+         Ficam em <code id="cf-arquivo"></code>.</p>
+    </header>
+    <h2 class="sub">Marca d'água</h2>
+    <div class="grade-campos">
+      <label class="largo">Arquivo (PNG com transparência, ou imagem/vídeo sobre fundo preto — o preto e o fundo claro em volta do logo viram transparentes)
+        <span class="linha"><input id="cf-marca-arquivo" placeholder="nenhuma"><button class="sec" data-escolher="cf-marca-arquivo" data-tipo="midia">Escolher…</button></span></label>
+      <label>Posição
+        <select id="cf-marca-posicao">
+          <option value="sup-dir">canto superior direito</option>
+          <option value="sup-esq">canto superior esquerdo</option>
+          <option value="inf-dir">canto inferior direito</option>
+          <option value="inf-esq">canto inferior esquerdo</option>
+          <option value="inf-centro">embaixo, no meio</option>
+        </select></label>
+      <label><span>Tamanho <output id="o-cf-tamanho"></output></span>
+        <input type="range" id="cf-marca-tamanho" min="0.05" max="0.4" step="0.01"></label>
+      <label><span>Opacidade <output id="o-cf-opacidade"></output></span>
+        <input type="range" id="cf-marca-opacidade" min="0.1" max="1" step="0.05"></label>
+      <div class="largo cf-previa" id="cf-previa"></div>
+    </div>
+    <h2 class="sub">Vinheta</h2>
+    <div class="grade-campos">
+      <label class="largo">Abertura (vídeo ou imagem; entra inteira no quadro, sobre preto)
+        <span class="linha"><input id="cf-vinheta-abertura" placeholder="nenhuma"><button class="sec" data-escolher="cf-vinheta-abertura" data-tipo="midia">Escolher…</button></span></label>
+      <label class="largo">Encerramento
+        <span class="linha"><input id="cf-vinheta-encerramento" placeholder="nenhuma"><button class="sec" data-escolher="cf-vinheta-encerramento" data-tipo="midia">Escolher…</button></span></label>
+      <label>Duração máxima (s)<input type="number" id="cf-vinheta-max_s" min="1" max="15" step="0.5"></label>
+      <label class="check" title="com marca d'água, cada plano é renderizado duas vezes (com e sem): desligue para o render sair na metade do tempo"><input type="checkbox" id="cf-clipes_limpos"> Planos limpos para o CapCut (sem título e marca)</label>
+    </div>
+    <h2 class="sub">Cor</h2>
+    <div class="grade-campos">
+      <label class="largo">LUT D-Log M → Rec.709 (a oficial da DJI; vazio = procurar na pasta de LUTs)
+        <span class="linha"><input id="cf-lut_dlogm" placeholder="automático"><button class="sec" data-escolher="cf-lut_dlogm" data-tipo="lut">Escolher…</button></span>
+        <small id="cf-lut-info" class="mudo"></small></label>
+    </div>
+    <h2 class="sub">Pastas e fontes</h2>
+    <div class="grade-campos">
+      <label class="largo">Pasta dos voos<span class="linha"><input id="cf-pasta_voos"><button class="sec" data-escolher="cf-pasta_voos" data-tipo="diretorio">Escolher…</button></span></label>
+      <label class="largo">Pasta das LUTs<span class="linha"><input id="cf-pasta_luts"><button class="sec" data-escolher="cf-pasta_luts" data-tipo="diretorio">Escolher…</button></span></label>
+      <label class="largo">Vídeos prontos vão para<span class="linha"><input id="cf-pasta_finais"><button class="sec" data-escolher="cf-pasta_finais" data-tipo="diretorio">Escolher…</button></span></label>
+      <label class="largo">Pastas de músicas (uma por linha)<textarea id="cf-pastas_musicas" rows="2"></textarea></label>
+      <label>Fonte do título<span class="linha"><input id="cf-fonte_titulo"><button class="sec" data-escolher="cf-fonte_titulo" data-tipo="fonte">…</button></span></label>
+      <label>Fonte do texto<span class="linha"><input id="cf-fonte_texto"><button class="sec" data-escolher="cf-fonte_texto" data-tipo="fonte">…</button></span></label>
+      <label>Fonte fina (título cinematográfico)<span class="linha"><input id="cf-fonte_fina"><button class="sec" data-escolher="cf-fonte_fina" data-tipo="fonte">…</button></span></label>
+    </div>
+    <div class="barra">
+      <button id="bt-cf-salvar" class="pri">Salvar</button>
+      <button id="bt-cf-abrir" class="sec">Abrir a pasta do arquivo</button>
+      <span id="cf-status" class="mudo"></span>
+    </div>
   </section>
 </main>
 

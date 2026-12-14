@@ -6,14 +6,22 @@ fica muito mais rápido que tratar o 4K inteiro.
 """
 from __future__ import annotations
 
-import os
+import math
 import re
 import shutil
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
-PASTA_LUTS_PADRAO = Path(os.environ.get("DRONE_LUTS", Path.home() / "Documents" / "Drone" / "LUT"))
+from . import config
+
+
+def pasta_luts() -> Path:
+    """Pasta das LUTs .cube (Configurações; a variável DRONE_LUTS tem prioridade)."""
+    return config.pasta_luts()
+
+
+PASTA_LUTS_PADRAO = pasta_luts()  # nome antigo (valor na hora do import)
 
 # conversões explícitas em BT.709 (DJI Normal = Rec.709, faixa limitada)
 _PARA_RGB = "scale=in_color_matrix=bt709:in_range=tv:out_range=pc:flags=accurate_rnd+full_chroma_int,format=gbrp16le"
@@ -85,17 +93,18 @@ def resolver_lut(nome: str) -> Path:
     p = Path(nome)
     if p.suffix.lower() == ".cube" and p.exists():
         return p.resolve()
-    if PASTA_LUTS_PADRAO.is_dir():
+    pasta = pasta_luts()
+    if pasta.is_dir():
         alvo = slug(nome)
-        cands = sorted(PASTA_LUTS_PADRAO.glob("*.cube"))
+        cands = sorted(pasta.glob("*.cube"))
         exatos = [c for c in cands if slug(c.stem) == alvo]
         parciais = [c for c in cands if alvo in slug(c.stem)]
         if exatos or len(parciais) == 1:
             return (exatos or parciais)[0]
         if len(parciais) > 1:
             raise ValueError(f"LUT '{nome}' ambígua: {', '.join(c.stem for c in parciais)}")
-    disponiveis = ", ".join(c.stem for c in sorted(PASTA_LUTS_PADRAO.glob("*.cube"))) or "nenhuma"
-    raise ValueError(f"LUT '{nome}' não encontrada. Em {PASTA_LUTS_PADRAO}: {disponiveis}")
+    disponiveis = ", ".join(c.stem for c in sorted(pasta.glob("*.cube"))) or "nenhuma"
+    raise ValueError(f"LUT '{nome}' não encontrada. Em {pasta}: {disponiveis}")
 
 
 def slug(txt: str) -> str:
@@ -124,10 +133,62 @@ def ajuste_exposicao(brilho: float, alvo: float, forca: float = 0.5) -> float:
     """Gama (eq) que aproxima parcialmente o brilho médio da cena do alvo do voo. 1 = nada."""
     if not (5 < brilho < 250) or not (5 < alvo < 250):
         return 1.0
-    import math
     g = math.log(brilho / 255) / math.log(alvo / 255)  # eq: saída = entrada^(1/gama)
     g = 1 + (g - 1) * forca
     return min(1.12, max(0.9, g))
+
+
+# --------------------------------------------------------------------------- balanço de branco
+
+_XYZ_PARA_RGB = ((3.2406, -1.5372, -0.4986), (-0.9689, 1.8758, 0.0415), (0.0557, -0.2040, 1.0570))
+
+
+def branco_kelvin(k: float) -> tuple[float, float, float]:
+    """RGB linear (sRGB/Rec.709, G = 1) da luz de temperatura `k`: Planck abaixo de 4000 K (Kim et al.),
+    luz do dia (CIE) acima."""
+    k = min(25000.0, max(1700.0, float(k)))
+    if k < 4000:
+        x = -0.2661239e9 / k ** 3 - 0.2343589e6 / k ** 2 + 0.8776956e3 / k + 0.179910
+    elif k <= 7000:
+        x = -4.6070e9 / k ** 3 + 2.9678e6 / k ** 2 + 0.09911e3 / k + 0.244063
+    else:
+        x = -2.0064e9 / k ** 3 + 1.9018e6 / k ** 2 + 0.24748e3 / k + 0.237040
+    if k < 4000:
+        y = (-1.1063814 * x ** 3 - 1.34811020 * x ** 2 + 2.18555832 * x - 0.20219683) if k < 2222 else             (-0.9549476 * x ** 3 - 1.37418593 * x ** 2 + 2.09137015 * x - 0.16748867)
+    else:
+        y = -3.000 * x ** 2 + 2.870 * x - 0.275
+    X, Y, Z = x / y, 1.0, (1 - x - y) / y
+    r, g, b = (m[0] * X + m[1] * Y + m[2] * Z for m in _XYZ_PARA_RGB)
+    return r / g, 1.0, b / g
+
+
+LUMA = (0.2126, 0.7152, 0.0722)
+LIMITE_GANHO = (0.9, 1.12)
+
+
+def _ganhos_codificados(lin: tuple[float, float, float], forca: float) -> tuple[float, float, float]:
+    """Ganhos lineares (com `forca`) -> ganhos no sinal codificado (gama ~2,2), luminância preservada."""
+    g = [max(1e-3, v) ** forca for v in lin]
+    y = sum(a * b for a, b in zip(LUMA, g))
+    g = [v / y for v in g]
+    return tuple(round(min(LIMITE_GANHO[1], max(LIMITE_GANHO[0], v ** (1 / 2.2))), 4) for v in g)
+
+
+def ganhos_kelvin(k_cena: float, k_alvo: float, forca: float = 0.6) -> tuple[float, float, float]:
+    """Ganhos RGB (no sinal codificado) para um take gravado com o balanço `k_cena` parecer gravado com
+    `k_alvo`: balanço mais alto que o alvo deixou a imagem quente demais e é esfriado, e vice-versa."""
+    a, b = branco_kelvin(k_cena), branco_kelvin(k_alvo)
+    return _ganhos_codificados(tuple(x / y for x, y in zip(a, b)), forca)
+
+
+def ganhos_cinza(rgb_cena: tuple[float, float, float], rgb_alvo: tuple[float, float, float],
+                 forca: float = 0.5) -> tuple[float, float, float]:
+    """Ganhos para levar o cinza médio (linear) da cena para o do voo (sem telemetria de balanço)."""
+    return _ganhos_codificados(tuple(b / max(a, 1e-4) for a, b in zip(rgb_cena, rgb_alvo)), forca)
+
+
+def neutro(wb) -> bool:
+    return not wb or all(abs(float(v) - 1) < 2e-3 for v in wb)
 
 
 @dataclass
@@ -149,25 +210,38 @@ class Tratamento:
 _contador = 0
 
 
-def cadeia_cor(t: Tratamento, gama_cena: float = 1.0, pix_fmt: str = "yuv420p") -> str:
-    """Filtergraph (1 entrada -> 1 saída) com normalização, LUT e look. Entrada/saída em YUV BT.709."""
+def cadeia_cor(t: Tratamento | None, gama_cena: float = 1.0, pix_fmt: str = "yuv420p",
+               conversao: str | None = None, wb=None) -> str:
+    """Filtergraph (1 entrada -> 1 saída): conversão D-Log M/HLG -> Rec.709 (`conversao`, de perfil_cor),
+    normalização de brilho (`gama_cena`) e de balanço de branco (`wb` = ganhos R, G, B), LUT e look.
+    Entrada em YUV (do arquivo), saída em `pix_fmt` BT.709. `t` None = sem look nem LUT."""
     global _contador
-    if t.look not in LOOKS:
+    if t is not None and t.look not in LOOKS:
         raise ValueError(f"look '{t.look}' não existe. Opções: {', '.join(LOOKS)}")
-    yuv, rgb = _filtros_look(LOOKS[t.look], t.intensidade)
+    yuv, rgb = _filtros_look(LOOKS[t.look], t.intensidade) if t else ([], [])
     if abs(gama_cena - 1) > 1e-3:
         yuv.insert(0, f"eq=gamma={_f(gama_cena)}")
+    lut = t.lut if t and t.lut and t.lut_intensidade > 0 else None
+    sai_rgb = pix_fmt.startswith(("rgb", "bgr"))
+    if not conversao and neutro(wb) and not lut and not rgb and not sai_rgb:
+        return ",".join(yuv + [f"format={pix_fmt}"])  # nada em RGB: evita a ida e volta
 
-    partes = list(yuv) + [_PARA_RGB]
-    if t.lut and t.lut_intensidade > 0:
-        lut = f"lut3d=file={escapar_caminho(t.lut)}:interp=tetrahedral"
+    if conversao:  # a conversão vem antes de tudo; o eq (só YUV 8 bits) trabalha na imagem já convertida
+        partes = [conversao] + ([_para_yuv("yuv444p")] + yuv + [_PARA_RGB] if yuv else [])
+    else:
+        partes = list(yuv) + [_PARA_RGB]
+    if not neutro(wb):
+        r, g, b = (float(v) for v in wb)
+        partes.append(f"colorchannelmixer=rr={_f(r)}:gg={_f(g)}:bb={_f(b)}")
+    if lut:
+        filtro = f"lut3d=file={escapar_caminho(lut)}:interp=tetrahedral"
         if t.lut_intensidade >= 0.999:
-            partes.append(lut)
+            partes.append(filtro)
         else:
             _contador += 1
-            a, b, c = (f"lut{_contador}{x}" for x in "abc")
+            a, b_, c = (f"lut{_contador}{x}" for x in "abc")
             # ffmpeg não permite label no meio de uma cadeia: fecha a cadeia antes do split
-            partes[-1] += f",split[{a}][{b}];[{b}]{lut}[{c}];[{a}][{c}]blend=all_mode=normal:all_opacity={_f(t.lut_intensidade)}"
+            partes[-1] += f",split[{a}][{b_}];[{b_}]{filtro}[{c}];[{a}][{c}]blend=all_mode=normal:all_opacity={_f(t.lut_intensidade)}"
     partes += rgb
-    partes.append(f"format={pix_fmt}" if pix_fmt.startswith(("rgb", "bgr")) else _para_yuv(pix_fmt))
+    partes.append(f"format={pix_fmt}" if sai_rgb else _para_yuv(pix_fmt))
     return ",".join(partes)

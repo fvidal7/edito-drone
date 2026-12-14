@@ -37,15 +37,14 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from . import cor, midia, progresso, projeto, recortes, ritmo, vertical
-from .cor_preview import gamas_normalizacao
+from . import config, cor, marca, midia, perfil_cor, progresso, projeto, recortes, ritmo, titulo, vertical
+from .cor_preview import balanco_branco, gamas_normalizacao
 from .projeto import carregar_triagem
 
 FPS_NUM, FPS_DEN = 30000, 1001
 FPS = FPS_NUM / FPS_DEN
 # quadros por segundo da saída: 30 (29,97, padrão), 25 ou 24 (23,976, o "cinema" do seu conform 30 → 24)
 FPS_SAIDA = {"30": (30000, 1001), "25": (25, 1), "24": (24000, 1001)}
-FONTES = Path("C:/Windows/Fonts")
 
 
 def fps_de(doc: dict | None) -> tuple[int, int]:
@@ -83,12 +82,22 @@ class Formato:
     plano_max: float
     so_horizontais: bool
 
+    @property
+    def recortado(self) -> bool:
+        """9:16, 4:5 e 1:1: cada cena horizontal é recortada (posição do recorte da etapa 3)."""
+        return self.altura >= self.largura
 
+
+# presets de destino (EN1): Reels/Shorts/TikTok aceitam até 3 min; o feed do Instagram, 4:5 ou 1:1
 FORMATOS = {
-    "reels": Formato("reels", 1080, 1920, "reels", 15, 60, 1.5, 3.5, False),
+    "reels": Formato("reels", 1080, 1920, "reels", 15, 180, 1.5, 3.5, False),
+    "feed45": Formato("feed45", 1080, 1350, "reels", 10, 180, 1.5, 3.5, False),
+    "quadrado": Formato("quadrado", 1080, 1080, "reels", 10, 180, 1.5, 3.5, False),
     "youtube": Formato("youtube", 3840, 2160, "youtube4k", 20, 600, 3.0, 6.0, True),
     "youtube1080": Formato("youtube1080", 1920, 1080, "youtube1080", 20, 600, 3.0, 6.0, True),
 }
+ROTULOS = {"reels": "Reels / Shorts / TikTok", "feed45": "Feed 4:5", "quadrado": "Feed 1:1",
+           "youtube": "YouTube 4K", "youtube1080": "YouTube 1080p"}
 
 
 @dataclass
@@ -111,6 +120,7 @@ class Plano:
     travado: bool = False    # "regerar" não mexe neste plano
     fator: float = 1.0       # material do original por segundo na tela (<1 = câmera lenta / conform)
     papel: str = ""          # "gancho" (abre o vídeo) ou "drop" (entra no salto de energia da música)
+    wb: list | None = None   # ganhos R, G, B para igualar o balanço de branco entre as cenas (None = nada)
 
 
 def plano_de(d: dict) -> Plano:
@@ -782,6 +792,7 @@ def montar_plano(pasta: Path, formato: str, musica: Path, duracao: float, inicio
     escolha = posicionar(ordem, duracoes, rampa, lento, rng, papeis)
     idx = [indice_batida(m, c) for c in cortes]
     gamas = gamas_normalizacao(doc["cenas"]) if normalizar else {}
+    wbs = balanco_branco(doc["cenas"], dir_triagem / "cache") if normalizar else {}
     planos = []
     for k, ((c, ini, pico), q, d, mc, ps, ka, kb) in enumerate(
             zip(escolha, quadros, duracoes, cortes, pos, idx[:-1], idx[1:]), 1):
@@ -791,7 +802,7 @@ def montar_plano(pasta: Path, formato: str, musica: Path, duracao: float, inicio
             inicio_fonte=ini, dur_fonte=round(d * f * _fator_rampa(pico), 3), dur_saida=round(d, 3), quadros=q,
             inicio_saida=round(ps / fps_v, 3), musica_inicio=round(mc, 3), velocidade=_velocidade(pico, f),
             rampa=pico, gama=round(gamas.get(c["id"], 1.0), 4), batidas=max(1, kb - ka), fator=f,
-            papel=papeis[k - 1]))
+            papel=papeis[k - 1], wb=wbs.get(c["id"])))
     return {
         "versao": projeto.SCHEMA_MONTAGEM, "formato": fmt.nome, "pasta": str(pasta), "musica": str(musica),
         "bpm": round(m.bpm, 2), "musica_inicio": round(m_ini, 3), "musica_fim": round(m_fim, 3),
@@ -1002,12 +1013,20 @@ def trocar(ctx: Contexto, doc: dict, n: int, id_cena: str) -> dict:
         raise midia.ErroMidia(f"a cena {id_cena} tem {_material(c):.1f} s; o plano pede {p['dur_saida']:.1f} s")
     saiu = p["cena"]
     _encaixar(ctx, doc, p, c, refazer_inicio=True)
-    gamas = gamas_normalizacao(ctx.triagem["cenas"]) if doc.get("opcoes", {}).get("normalizar", True) else {}
+    normalizar = doc.get("opcoes", {}).get("normalizar", True)
+    gamas = gamas_normalizacao(ctx.triagem["cenas"]) if normalizar else {}
     p["gama"] = round(gamas.get(c["id"], 1.0), 4)
+    p["wb"] = _wbs(ctx, normalizar).get(c["id"])
     if saiu and saiu != c["id"]:  # a sugestão deste plano não volta para a cena que acabou de sair
         p["evitar"] = [i for i in p.get("evitar", []) if i not in (saiu, c["id"])][-(MAX_EVITAR - 1):] + [saiu]
     doc["editado"] = True
     return doc
+
+
+def _wbs(ctx: Contexto, normalizar: bool) -> dict[str, list[float]]:
+    if not normalizar:
+        return {}
+    return balanco_branco(ctx.triagem["cenas"], Path(ctx.pasta) / midia.PASTA_SAIDA / "triagem" / "cache")
 
 
 def travar(doc: dict, n: int, travado: bool) -> dict:
@@ -1176,12 +1195,14 @@ def regerar(ctx: Contexto, doc: dict, rascunho_atual: dict | None = None) -> dic
     drop = ritmo.drop_em(ctx.m, doc["musica_inicio"], doc["musica_fim"])
     ordem = _atribuir(escolhidas, slots, ctx.m, abre, int(rng.integers(0, 3)), rng, 1.0, adjacente, drop)
     gamas = gamas_normalizacao(ctx.triagem["cenas"]) if op.get("normalizar", True) else {}
+    wbs = _wbs(ctx, op.get("normalizar", True))
     for p in livres:
         p["cena"] = ""  # o encaixe não deve evitar o pedaço da cena que saiu
         p.pop("evitar", None)
     for p, c in zip(livres, ordem):
         _encaixar(ctx, novo, p, c, refazer_inicio=True)
         p["gama"] = round(gamas.get(c["id"], 1.0), 4)
+        p["wb"] = wbs.get(c["id"])
     novo.update(versao_montagem=n_versao, editado=True, usos_evitados=len(usos), postadas_evitadas=len(penal),
                 planejado_em=datetime.now().isoformat(timespec="seconds"))
     for k in ("final", "renderizado_em", "postado"):
@@ -1211,45 +1232,36 @@ def _filtro_16x9(info: midia.InfoVideo, fmt: Formato, metodo: str) -> tuple[list
     return pre, vf
 
 
-TITULO_MEIO = 2.0  # meio do título na tela (s, entre Titulo.inicio e Titulo.fim): a capa usa esse quadro
+TITULO_MEIO = titulo.MEIO  # nome antigo
 
 
 @dataclass
 class Titulo:
-    texto: Path | None       # arquivos de texto (evita escapar acentos e dois-pontos no ffmpeg)
-    subtitulo: Path | None
-    inicio: float = 0.4
-    fim: float = 3.6
-    fade: float = 0.5
+    """Título do vídeo: textos, modelo (titulo.MODELOS) e os arquivos de texto que o drawtext lê."""
+    texto: str | None = None
+    subtitulo: str | None = None
+    modelo: str = "minimo"
+    arquivos: dict | None = None
+
+    def linhas(self, fmt: Formato) -> list[titulo.Linha]:
+        if not self.texto:
+            return []
+        return titulo.layout(self.modelo, fmt.largura, fmt.altura, self.texto, self.subtitulo)
+
+    def preparar(self, dir_trab: Path, fmt: Formato) -> None:
+        """Grava cada linha (já em maiúsculas/espaçada, conforme o modelo) num arquivo de texto."""
+        self.arquivos = {}
+        for ln in self.linhas(fmt):
+            arq = dir_trab / f"{ln.campo}.txt"
+            arq.write_text(ln.texto, encoding="utf-8")
+            self.arquivos[ln.campo] = arq
 
 
 def _drawtext(t: Titulo, fmt: Formato, offset: float, dur: float) -> list[str]:
     """drawtext do título para um plano que começa em `offset` no vídeo final."""
-    if not t.texto or offset >= t.fim or offset + dur <= t.inicio:
+    if not t.texto or not t.arquivos:
         return []
-    T = f"(t+{offset:.4f})"
-    a, b, f = t.inicio, t.fim, t.fade
-    alfa = f"if(lt({T},{a + f:.3f}),({T}-{a:.3f})/{f:.3f},if(gt({T},{b - f:.3f}),({b:.3f}-{T})/{f:.3f},1))"
-    vertical_ = fmt.altura > fmt.largura
-    H = fmt.altura
-    if vertical_:
-        tam, x, y = round(H * 0.042), "(w-text_w)/2", round(H * 0.60)
-        tam2, y2 = round(H * 0.024), round(H * 0.60 + H * 0.058)
-    else:
-        tam, x, y = round(H * 0.065), f"{round(fmt.largura * 0.06)}", round(H * 0.70)
-        tam2, y2 = round(H * 0.035), round(H * 0.70 + H * 0.085)
-    sombra = f"shadowcolor=black@0.55:shadowx={max(2, tam // 28)}:shadowy={max(2, tam // 28)}"
-    comum = f"fontcolor=white:{sombra}:expansion=none:alpha='max(0,min(1,{alfa}))':enable='between({T},{a},{b})'"
-    fonte_b = cor.escapar_caminho(FONTES / "segoeuib.ttf") if (FONTES / "segoeuib.ttf").exists() else None
-    fonte_r = cor.escapar_caminho(FONTES / "segoeui.ttf") if (FONTES / "segoeui.ttf").exists() else None
-    filtros = [f"drawtext=textfile={cor.escapar_caminho(t.texto)}"
-               + (f":fontfile={fonte_b}" if fonte_b else "")
-               + f":fontsize={tam}:x={x}:y={y}:{comum}"]
-    if t.subtitulo:
-        filtros.append(f"drawtext=textfile={cor.escapar_caminho(t.subtitulo)}"
-                       + (f":fontfile={fonte_r}" if fonte_r else "")
-                       + f":fontsize={tam2}:x={x}:y={y2}:{comum}")
-    return filtros
+    return titulo.drawtext(t.modelo, t.linhas(fmt), t.arquivos, offset, dur, cor.escapar_caminho)
 
 
 def _timescale(fps: tuple[int, int]) -> int:
@@ -1266,7 +1278,7 @@ def renderizar_plano(pasta: Path, p: Plano, fmt: Formato, plano_vert: dict | Non
     enc, args, pix = enc_args
     info = midia.probe(pasta / p.arquivo)
     metodo = midia.decodificador_para(info)
-    if fmt.altura > fmt.largura:
+    if fmt.recortado:
         pre, vf = vertical.filtro_vertical(info, plano_vert, p.inicio_fonte, metodo, None, "yuv420p",
                                            (fmt.largura, fmt.altura), lado_maior)
     else:
@@ -1281,15 +1293,11 @@ def renderizar_plano(pasta: Path, p: Plano, fmt: Formato, plano_vert: dict | Non
     vf += f",fps={fps[0]}/{fps[1]}"
     # cor sai em yuv 10 bits planar (drawtext/fade trabalham nele); converte para o encoder no fim
     inter = "yuv420p10le" if pix in ("p010le", "yuv420p10le") else "yuv420p"
-    if trat:
-        vf += "," + cor.cadeia_cor(trat, p.gama, inter)
-    elif abs(p.gama - 1) > 1e-3:
-        vf += f",eq=gamma={p.gama:.4f},format={inter}"
-    else:
-        vf += f",format={inter}"
+    # D-Log M/HLG -> Rec.709 antes de tudo; depois brilho, balanço de branco, LUT e look
+    vf += "," + cor.cadeia_cor(trat, p.gama, inter, perfil_cor.filtro_de(info), p.wb)
 
-    for e in extras:
-        vf += "," + e
+    for e in extras:  # a marca d'água começa com um rótulo ([a];movie=...): sem vírgula antes
+        vf += e if e.startswith("[") else "," + e
     vf += f",format={pix}"
     cmd = ["ffmpeg", "-v", "error", "-y", "-nostdin", *pre, "-ss", f"{p.inicio_fonte:.3f}",
            "-t", f"{p.dur_fonte + 0.4:.3f}", "-i", str(info.caminho), "-vf", vf, "-frames:v", str(p.quadros),
@@ -1303,13 +1311,24 @@ def renderizar_plano(pasta: Path, p: Plano, fmt: Formato, plano_vert: dict | Non
 # --------------------------------------------------------------------------- áudio e junção
 
 def audio_final(musica: Path, m_ini: float, dur: float, destino: Path, lufs: float = -14.0,
-                fade: float | None = None) -> dict:
+                fade: float | None = None, antes: float = 0.0, depois: float = 0.0) -> dict:
     """Trecho da música com fades e loudness normalizado em 2 passadas (padrão Instagram/YouTube). `fade`
-    = fade de saída (s); padrão: o de ritmo.fade_audio (1,5 s)."""
+    = fade de saída (s); padrão: o de ritmo.fade_audio (1,5 s). `antes`/`depois`: segundos de vinheta de
+    abertura/encerramento — a música começa antes (os cortes continuam na batida) e segue por baixo do
+    encerramento, que leva o fade."""
     fade = ritmo.fade_audio(None, dur) if fade is None else max(0.02, min(float(fade), dur / 2))
-    base = f"afade=t=in:d=0.03,afade=t=out:st={dur - fade:.3f}:d={fade:.3f}"
+    total = antes + dur + depois
+    if depois > 0:
+        fade = max(fade, min(depois + 0.5, total / 2))
+    ini = m_ini - antes
+    atraso = max(0.0, -ini)
+    ini = max(0.0, ini)
+    pre = f"adelay={int(round(atraso * 1000))}:all=1," if atraso > 0.001 else ""
+    base = (f"{pre}afade=t=in:st={atraso:.3f}:d=0.03,apad,atrim=0:{total:.3f},"
+            f"afade=t=out:st={total - fade:.3f}:d={fade:.3f}")
     alvo = f"I={lufs}:TP=-1.5:LRA=11"
-    r = subprocess.run(["ffmpeg", "-v", "info", "-nostdin", "-ss", f"{m_ini:.3f}", "-t", f"{dur:.3f}", "-i", str(musica),
+    entrada = ["-ss", f"{ini:.3f}", "-t", f"{total - atraso:.3f}", "-i", str(musica)]
+    r = subprocess.run(["ffmpeg", "-v", "info", "-nostdin", *entrada,
                         "-af", f"{base},loudnorm={alvo}:print_format=json", "-f", "null", "-"],
                        capture_output=True, text=True, encoding="utf-8", errors="replace")
     blocos = re.findall(r"\{[^{}]*\"input_i\"[^{}]*\}", r.stderr)
@@ -1319,9 +1338,8 @@ def audio_final(musica: Path, m_ini: float, dur: float, destino: Path, lufs: flo
     ln = (f"loudnorm={alvo}:measured_I={med['input_i']}:measured_TP={med['input_tp']}:"
           f"measured_LRA={med['input_lra']}:measured_thresh={med['input_thresh']}:"
           f"offset={med['target_offset']}:linear=true")
-    r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-nostdin", "-ss", f"{m_ini:.3f}", "-t", f"{dur:.3f}",
-                        "-i", str(musica), "-af", f"{base},{ln},aresample=48000", "-c:a", "aac", "-b:a", "256k",
-                        "-ac", "2", "-f", "mp4", str(destino)], capture_output=True)
+    r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-nostdin", *entrada, "-af", f"{base},{ln},aresample=48000",
+                        "-c:a", "aac", "-b:a", "256k", "-ac", "2", "-f", "mp4", str(destino)], capture_output=True)
     if r.returncode != 0:
         raise midia.ErroMidia(f"falha no áudio: {r.stderr.decode(errors='replace')[-400:]}")
     return {"lufs_original": float(med["input_i"]), "lufs_final": lufs}
@@ -1348,13 +1366,75 @@ def capa(video: Path, t: float, destino: Path, largura: int) -> None:
                     "-vf", f"scale={largura}:-2:flags=lanczos", "-q:v", "2", str(destino)], capture_output=True)
 
 
+def _quadro_png(video: Path, t: float, largura: int):
+    from PIL import Image
+    r = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{max(0.0, t):.3f}", "-i", str(video),
+                        "-frames:v", "1", "-vf", f"scale={largura}:-2:flags=lanczos", "-f", "image2pipe",
+                        "-c:v", "png", "-"], capture_output=True)
+    if r.returncode != 0 or not r.stdout:
+        return None
+    import io
+    return Image.open(io.BytesIO(r.stdout)).convert("RGB")
+
+
+def plano_da_capa(planos: list[Plano], cenas: list[dict] | None, evitar_ate: float = 0.0) -> int:
+    """Índice do plano que vira capa (EN2): nota, ponto de interesse, foco e cor/contraste da cena, pela
+    posição entre os planos do vídeo. Fora o último (escurece) e, se possível, os que têm título."""
+    if len(planos) == 1:
+        return 0
+    por_id = {c["id"]: c for c in cenas or []}
+    met = [(por_id.get(p.cena) or {}).get("metricas", {}) for p in planos]
+    nota = _rank01([p.nota for p in planos])
+    inter = _rank01([m.get("interesse") or 0 for m in met])
+    foco = _rank01([m.get("foco") or 0 for m in met])
+    cor_ = _rank01([(m.get("cor") or 0) * (m.get("contraste") or 0) for m in met])
+    pont = 0.35 * nota + 0.25 * inter + 0.2 * foco + 0.2 * cor_
+    for k, p in enumerate(planos):
+        if k == len(planos) - 1:
+            pont[k] -= 2
+        if p.inicio_saida < evitar_ate:
+            pont[k] -= 0.5
+        if p.rampa > 1:
+            pont[k] -= 0.1
+    return int(np.argmax(pont))
+
+
+def capa_inteligente(planos: list[Plano], cenas: list[dict] | None, fmt: Formato, video: Path,
+                     limpos: dict[int, Path], tit: Titulo, mc: marca.Marca | None, antes: float,
+                     destino: Path) -> dict:
+    """Capa (EN2): o melhor quadro do vídeo — tirado do plano limpo, sem título nem marca, quando existe —
+    com o título no modelo escolhido e a marca d'água, desenhados por cima."""
+    largura = fmt.largura if fmt.largura <= 1080 else 1280
+    jn = titulo.janela(tit.modelo)
+    k = plano_da_capa(planos, cenas, jn.fim if tit.texto else 0.0)
+    p = planos[k]
+    img, limpo, ja_escrito = None, False, False
+    if k in limpos and limpos[k].exists():
+        img = _quadro_png(limpos[k], p.dur_saida / 2, largura)
+        limpo = img is not None
+    if img is None:  # sem o plano limpo: o quadro do vídeo final (já com a marca d'água)
+        t = p.inicio_saida + p.dur_saida / 2
+        if tit.texto and t < jn.fim:  # o vídeo tem o título aqui: pega depois dele, se o plano deixar
+            t = min(p.inicio_saida + p.dur_saida - 0.05, jn.fim + 0.05)
+        ja_escrito = bool(tit.texto) and t < jn.fim
+        img = _quadro_png(video, antes + t, largura)
+    if img is None:
+        return {}
+    if tit.texto and not ja_escrito:
+        img = titulo.desenhar(img, tit.modelo, tit.texto, tit.subtitulo)
+    if mc and limpo:
+        img = marca.aplicar_pil(img, mc)
+    img.save(destino, quality=92)
+    return {"plano": p.n, "cena": p.cena, "limpo": limpo}
+
+
 def storyboard(planos: list[Plano], video: Path, fmt: Formato, destino: Path, titulo: str) -> None:
     from PIL import Image, ImageDraw
 
     from .contato import BRANCO, CINZA, FUNDO, _fonte, _nome_curto
 
-    vert = fmt.altura > fmt.largura
-    TW, TH = (216, 384) if vert else (384, 216)
+    vert = fmt.recortado
+    TW, TH = (216, round(216 * fmt.altura / fmt.largura / 2) * 2) if vert else (384, 216)
     M, COLS = 12, 6 if vert else 4
     linhas = (len(planos) + COLS - 1) // COLS
     folha = Image.new("RGB", (M + COLS * (TW + M), 70 + linhas * (TH + 64 + M)), FUNDO)
@@ -1410,7 +1490,21 @@ def assinatura(pasta: Path, p: Plano, fmt: Formato, pv: dict | None, trat: cor.T
         "cor": [trat.look, trat.intensidade, lut] if trat else None,
         "enc": [enc_args[0], enc_args[1], enc_args[2]], "extras": extras,
     }
+    perfil = perfil_cor.de(midia.probe(pasta / p.arquivo)) if _dez_bits_ou_hlg(pasta / p.arquivo) else "normal"
+    if perfil != "normal":  # chaves novas só quando valem: o cache dos planos já feitos continua valendo
+        d["perfil"] = [perfil, str(perfil_cor.lut_dlogm()) if perfil == "dlogm" else None]
+    if not cor.neutro(p.wb):
+        d["wb"] = [round(float(v), 4) for v in p.wb]
     return hashlib.sha1(json.dumps(d, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:24]
+
+
+def _dez_bits_ou_hlg(arq: Path) -> bool:
+    try:
+        info = midia.probe(arq)
+    except midia.ErroMidia:
+        return False
+    return perfil_cor.dez_bits(info) or (info.transfer or "").lower() in ("arib-std-b67", "hlg") \
+        or perfil_cor.forcado(arq.parent) is not None
 
 
 def _no_cache(dir_cache: Path, chave: str, ext: str, gerar) -> tuple[Path, bool]:
@@ -1463,7 +1557,7 @@ def podar_cache(pasta: Path, limite: float = LIMITE_CACHE, manter: set[Path] | N
 
 def _enquadramentos(pasta: Path, fmt: Formato, planos: list[Plano], modo: str) -> list[dict | None]:
     """Recorte 9:16 de cada plano, lido na hora do render (um ajuste no passo 3 vale para o rascunho)."""
-    if fmt.altura <= fmt.largura:
+    if not fmt.recortado:
         return [None] * len(planos)
     existentes = vertical.carregar_planos(pasta / midia.PASTA_SAIDA / "vertical" / "enquadramento.json")
     try:
@@ -1484,11 +1578,13 @@ def _enquadramentos(pasta: Path, fmt: Formato, planos: list[Plano], modo: str) -
     return out
 
 
-def renderizar_montagem(pasta: Path, doc: dict, trat: cor.Tratamento | None, titulo: str | None = None,
+def renderizar_montagem(pasta: Path, doc: dict, trat: cor.Tratamento | None, titulo_txt: str | None = None,
                         subtitulo: str | None = None, fade_final: float = 0.6, previa: bool = False,
-                        paralelo: int = PARALELO) -> Path:
-    """Renderiza o plano `doc` (só lê o plano). Final: vídeo em _saida/final, planos limpos, storyboard e
-    montagem.json. `previa`: 540p no modo mais rápido do encoder, em _saida/planos/<formato>_previa.mp4."""
+                        paralelo: int = PARALELO, modelo_titulo: str = "minimo", com_marca: bool = True,
+                        com_vinheta: bool = True) -> Path:
+    """Renderiza o plano `doc` (só lê o plano). Final: vídeo em _saida/final, planos limpos, storyboard,
+    capa e montagem.json. `previa`: 540p no modo mais rápido do encoder, em _saida/planos/<formato>_previa.mp4.
+    `com_marca`/`com_vinheta`: usar a marca d'água e a vinheta das Configurações (se houver)."""
     pasta = pasta.resolve()
     midia.exigir_ffmpeg()
     t0 = time.time()
@@ -1506,10 +1602,12 @@ def renderizar_montagem(pasta: Path, doc: dict, trat: cor.Tratamento | None, tit
     n_versao = int(doc.get("versao_montagem", 1))
     modo = doc.get("opcoes", {}).get("modo", "fixo")
 
-    if previa:
-        fmt_r = replace(fmt, largura=540, altura=960) if fmt.altura > fmt.largura \
-            else replace(fmt, largura=960, altura=540)
-        lado = 1920 if fmt.altura > fmt.largura else None
+    if previa:  # lado menor em 540 (9:16 -> 540x960, 4:5 -> 540x676, 16:9 -> 960x540)
+        if fmt.recortado:
+            fmt_r = replace(fmt, largura=540, altura=int(round(540 * fmt.altura / fmt.largura / 2)) * 2)
+        else:
+            fmt_r = replace(fmt, largura=int(round(540 * fmt.largura / fmt.altura / 2)) * 2, altura=540)
+        lado = 1920 if fmt.recortado else None
         enc = midia.escolher_encoder("h264")
         enc_args = (enc, midia.args_rapido(enc), midia.pix_fmt_encoder(enc))
     else:
@@ -1535,6 +1633,10 @@ def renderizar_montagem(pasta: Path, doc: dict, trat: cor.Tratamento | None, tit
     (trab / "clipes").mkdir(parents=True)
     video.parent.mkdir(parents=True, exist_ok=True)
 
+    marca_ = marca.configurada(pasta / midia.PASTA_SAIDA / "marca") if com_marca else None
+    vinhetas = marca.configuradas(fps_de(doc)) if com_vinheta else {}
+    tit = Titulo(titulo_txt or None, subtitulo or None, modelo_titulo if modelo_titulo in titulo.MODELOS else "minimo")
+
     if not previa:
         cfg = midia.ENTREGA[fmt.perfil]
         estimado = dur * cfg["maximo"] * 1e6 / 8 * 2.2  # planos + final
@@ -1544,8 +1646,8 @@ def renderizar_montagem(pasta: Path, doc: dict, trat: cor.Tratamento | None, tit
             raise midia.ErroMidia(f"espaço insuficiente: ~{estimado / 1e9:.1f} GB necessários, "
                                   f"{livre / 1e9:.1f} GB livres")
     try:
-        usados = _renderizar_tudo(pasta, doc, fmt_r, planos, trat, titulo, subtitulo, fade_final, trab, video_tmp,
-                                  enc_args, lado, previa, modo, paralelo, video, t0)
+        usados, limpos = _renderizar_tudo(pasta, doc, fmt_r, planos, trat, tit, fade_final, trab, video_tmp,
+                                          enc_args, lado, previa, modo, paralelo, video, t0, marca_, vinhetas)
         if previa:
             os.replace(video_tmp, video)
             shutil.rmtree(trab, ignore_errors=True)
@@ -1561,55 +1663,86 @@ def renderizar_montagem(pasta: Path, doc: dict, trat: cor.Tratamento | None, tit
     podar_cache(pasta, manter=usados)
 
     tam = video.stat().st_size / 1e6
+    total = dur + sum(v.duracao for v in vinhetas.values())
     if previa:
-        print(f"\nPRÉVIA: {video}  ({tam:.0f} MB, {dur:.1f}s, {time.time() - t0:.0f}s)")
+        print(f"\nPRÉVIA: {video}  ({tam:.0f} MB, {total:.1f}s, {time.time() - t0:.0f}s)")
         progresso.evento(1.0, "pronto")
         return video
-    t_capa = TITULO_MEIO if titulo else planos[0].dur_saida / 2
-    capa(video, t_capa, dir_final / f"{nome}_capa.jpg", 1080 if fmt.altura > fmt.largura else 1280)
-    print(f"\nFINAL: {video}  ({tam:.0f} MB, {dur:.1f}s, {time.time() - t0:.0f}s)")
-    print(f"capa:  {dir_final / f'{nome}_capa.jpg'}")
-    print(f"planos limpos p/ CapCut: {dir_trab / 'clipes'}")
+    arq_capa = dir_final / f"{nome}_capa.jpg"
+    try:
+        cenas = carregar_triagem(pasta)["cenas"]
+    except midia.ErroMidia:
+        cenas = []
+    info_capa = capa_inteligente(planos, cenas, fmt, video, limpos, tit, marca_,
+                                 vinhetas["abertura"].duracao if "abertura" in vinhetas else 0.0, arq_capa)
+    if not info_capa:  # não conseguiu o quadro bom: a capa de antes
+        antes = vinhetas["abertura"].duracao if "abertura" in vinhetas else 0.0
+        capa(video, antes + (titulo.MEIO if tit.texto else planos[0].dur_saida / 2), arq_capa,
+             1080 if fmt.recortado else 1280)
+    arq_mont = dir_trab / "montagem.json"
+    try:
+        j = json.loads(arq_mont.read_text(encoding="utf-8"))
+        j["capa"] = info_capa or None
+        arq_mont.write_text(json.dumps(j, ensure_ascii=False, indent=2), encoding="utf-8")
+    except (OSError, ValueError):
+        pass
+    print(f"\nFINAL: {video}  ({tam:.0f} MB, {total:.1f}s, {time.time() - t0:.0f}s)")
+    print(f"capa:  {arq_capa}" + (f" (plano {info_capa['plano']:02d})" if info_capa else ""))
+    if limpos:
+        print(f"planos limpos p/ CapCut: {dir_trab / 'clipes'}")
     progresso.evento(1.0, "pronto")
     return video
 
 
-def _renderizar_tudo(pasta, doc, fmt, planos, trat, titulo, subtitulo, fade_final, dir_trab, video, enc_args,
-                     lado, previa, modo, paralelo, video_final, t0) -> set[Path]:
-    """Planos (pelo cache, `paralelo` por vez), áudio e junção dentro de `dir_trab` (temporária); no
-    vídeo final também storyboard e montagem.json. Devolve os arquivos do cache usados."""
+def _renderizar_tudo(pasta, doc, fmt, planos, trat, tit: Titulo, fade_final, dir_trab, video, enc_args,
+                     lado, previa, modo, paralelo, video_final, t0, marca_: marca.Marca | None = None,
+                     vinhetas: dict | None = None) -> tuple[set[Path], dict[int, Path]]:
+    """Planos (pelo cache, `paralelo` por vez), vinhetas, áudio e junção dentro de `dir_trab` (temporária);
+    no vídeo final também storyboard e montagem.json. Devolve (arquivos do cache usados, plano -> plano
+    limpo do cache)."""
     dir_cache = _dir_cache(pasta)
     fps = fps_de(doc)
-    tit = Titulo(None, None)
-    if titulo:
-        (dir_trab / "titulo.txt").write_text(titulo, encoding="utf-8")
-        tit.texto = dir_trab / "titulo.txt"
-        if subtitulo:
-            (dir_trab / "subtitulo.txt").write_text(subtitulo, encoding="utf-8")
-            tit.subtitulo = dir_trab / "subtitulo.txt"
+    vinhetas = vinhetas or {}
+    tit.preparar(dir_trab, fmt)
+    # com marca d'água, cada plano teria duas versões (com e sem): os planos limpos para o CapCut só
+    # saem se as Configurações pedirem
+    clipes_limpos = config.carregar()["clipes_limpos"] or not marca_
 
     enquadramentos = _enquadramentos(pasta, fmt, planos, modo)
     gs = [p.gama for p in planos]
+    n_wb = sum(1 for p in planos if not cor.neutro(p.wb))
+    perfis = {perfil_cor.de(midia.probe(pasta / p.arquivo)) for p in planos}
     print(f"renderizando {len(planos)} planos {fmt.largura}x{fmt.altura} com {enc_args[0]}"
           + (" (prévia rápida)" if previa else "")
-          + (f", cor: {trat.rotulo()}" if trat else "") + (f", título: {titulo!r}" if titulo else "")
-          + (f", brilho igualado (γ {min(gs):.2f}–{max(gs):.2f})" if any(abs(g - 1) > 1e-3 for g in gs) else ""),
+          + (f", cor: {trat.rotulo()}" if trat else "") + (f", título: {tit.texto!r} ({tit.modelo})" if tit.texto else "")
+          + (f", brilho igualado (γ {min(gs):.2f}–{max(gs):.2f})" if any(abs(g - 1) > 1e-3 for g in gs) else "")
+          + (f", balanço de branco igualado em {n_wb}" if n_wb else "")
+          + (f", {'/'.join(perfil_cor.PERFIS[x] for x in sorted(perfis - {'normal'}))} -> Rec.709"
+             if perfis - {"normal"} else "")
+          + (f", marca d'água ({marca_.posicao})" if marca_ else "")
+          + (f", vinheta: {', '.join(vinhetas)}" if vinhetas else ""),
           flush=True)
 
     # tarefas por assinatura: (plano, enquadramento, filtros extras). No final, cada plano tem a versão
-    # limpa (CapCut) e, se tiver título/fade, a versão com eles; na prévia, só a que entra no vídeo.
+    # limpa (CapCut) e, se tiver título/marca/fade, a versão com eles; na prévia, só a que entra no vídeo.
     tarefas: dict[str, tuple] = {}
     limpos, finais = [], []
     for p, pv in zip(planos, enquadramentos):
         extras = _drawtext(tit, fmt, p.inicio_saida, p.dur_saida)
-        desc = {"titulo": titulo, "subtitulo": subtitulo, "offset": p.inicio_saida} if extras else None
+        desc = {"titulo": tit.texto, "subtitulo": tit.subtitulo, "offset": p.inicio_saida,
+                **({"modelo": tit.modelo} if tit.modelo != "minimo" else {})} if extras else None
+        if marca_:
+            extras.append(marca.filtro(marca_, fmt.largura, fmt.altura, cor.escapar_caminho))
+            desc = {**(desc or {}), "marca": marca_.assinatura()}
         if fade_final > 0 and p is planos[-1]:
             extras.append(f"fade=t=out:st={max(0.0, p.dur_saida - fade_final):.3f}:d={fade_final:.3f}")
             desc = {**(desc or {}), "fade": fade_final}
         k_limpo = assinatura(pasta, p, fmt, pv, trat, enc_args, None, lado, fps)
-        if not previa or not extras:
+        if not extras or (not previa and clipes_limpos):
             tarefas.setdefault(k_limpo, (p, pv, []))
-        limpos.append(k_limpo)
+            limpos.append(k_limpo)
+        else:
+            limpos.append(None)
         if extras:
             k = assinatura(pasta, p, fmt, pv, trat, enc_args, desc, lado, fps)
             tarefas.setdefault(k, (p, pv, extras))
@@ -1638,7 +1771,7 @@ def _renderizar_tudo(pasta, doc, fmt, planos, trat, titulo, subtitulo, fade_fina
                 reaproveitados += veio
                 p, _, extras = tarefas[chave]
                 print(f"  {p.n:02d} {p.cena} {Path(p.arquivo).stem[-8:]} @{p.inicio_fonte:6.2f}s  {p.dur_saida:.2f}s  "
-                      f"{p.velocidade}{'  com título/fade' if extras else ''}  "
+                      f"{p.velocidade}{'  com título/marca/fade' if extras else ''}  "
                       f"({'do cache' if veio else f'{seg:.0f}s'})", flush=True)
                 progresso.evento(0.03 + 0.85 * feitos / total, "planos", feitos=feitos, total=total)
         except BaseException:
@@ -1648,6 +1781,17 @@ def _renderizar_tudo(pasta, doc, fmt, planos, trat, titulo, subtitulo, fade_fina
     if reaproveitados:
         print(f"  {reaproveitados} de {total} planos reaproveitados do cache", flush=True)
 
+    # vinhetas: no formato e com o encoder dos planos (juntam sem recodificar), também em cache
+    arq_vinheta: dict[str, Path] = {}
+    for tipo, v in vinhetas.items():
+        k_v = hashlib.sha1(json.dumps(["vinheta", VERSAO_RENDER, marca.assinatura_vinheta(v), fmt.largura,
+                                       fmt.altura, list(fps), list(enc_args)], default=str)
+                           .encode("utf-8")).hexdigest()[:24]
+        arq_vinheta[tipo], _ = _no_cache(dir_cache, k_v, ".mp4", lambda dst, v=v: marca.renderizar_vinheta(
+            v, fmt.largura, fmt.altura, fps, enc_args, _timescale(fps), dst))
+    antes = vinhetas["abertura"].duracao if "abertura" in vinhetas else 0.0
+    depois = vinhetas["encerramento"].duracao if "encerramento" in vinhetas else 0.0
+
     m_ini, dur = float(doc["musica_inicio"]), float(doc["duracao"])
     musica = Path(doc["musica"])
     st = musica.stat()
@@ -1655,35 +1799,48 @@ def _renderizar_tudo(pasta, doc, fmt, planos, trat, titulo, subtitulo, fade_fina
     fade_a = ritmo.fade_audio((doc.get("trecho") or {}).get("final"), dur)
     doc["fade_audio"] = round(fade_a, 3)
     k_audio = hashlib.sha1(json.dumps([str(musica), st.st_size, int(st.st_mtime), round(m_ini, 3),
-                                       round(dur, 3), -14.0, round(fade_a, 3)]).encode("utf-8")).hexdigest()[:24]
+                                       round(dur, 3), -14.0, round(fade_a, 3)]
+                                      + ([round(antes, 3), round(depois, 3), 2] if antes or depois else []))
+                           .encode("utf-8")).hexdigest()[:24]
     info_audio: dict = {}
 
     def gerar_audio(dst):
-        info_audio.update(audio_final(musica, m_ini, dur, dst, fade=fade_a))
+        info_audio.update(audio_final(musica, m_ini, dur, dst, fade=fade_a, antes=antes, depois=depois))
     audio, _ = _no_cache(dir_cache, k_audio, ".m4a", gerar_audio)
     progresso.evento(0.92, "audio")
-    juntar(dir_trab, [arquivos[k] for k in finais], audio, dur, video)
+    sequencia = ([arq_vinheta["abertura"]] if antes else []) + [arquivos[k] for k in finais] \
+        + ([arq_vinheta["encerramento"]] if depois else [])
+    juntar(dir_trab, sequencia, audio, antes + dur + depois, video)
     progresso.evento(0.97, "juntar")
-    usados = set(arquivos.values()) | {audio}
+    usados = set(arquivos.values()) | {audio} | set(arq_vinheta.values())
+    limpos_por_plano = {k: arquivos[c] for k, c in enumerate(limpos) if c and c in arquivos}
     if previa:
-        return usados
+        return usados, limpos_por_plano
 
     for p, k in zip(planos, limpos):  # planos limpos para o CapCut (hardlink do cache: sem gastar disco)
-        _vincular(arquivos[k], dir_trab / "clipes" / f"{p.n:02d}_{p.cena}.mp4")
-    storyboard(planos, video, fmt, dir_trab / "storyboard.jpg",
+        if k:
+            _vincular(arquivos[k], dir_trab / "clipes" / f"{p.n:02d}_{p.cena}.mp4")
+    storyboard([replace(p, inicio_saida=p.inicio_saida + antes) for p in planos] if antes else planos, video, fmt,
+               dir_trab / "storyboard.jpg",
                f"{pasta.name}{' · ' + (doc.get('recorte_nome') or doc['recorte']) if doc.get('recorte') else ''}"
                f" · {musica.stem} · {doc['bpm']:.0f} BPM · {dur:.1f}s · {fmt.nome} · "
                f"versão {doc.get('versao_montagem', 1)}")
     # montagem.json por último: a pasta só "conta" como versão gerada quando ele existe
-    final = {**doc, "cor": trat.rotulo() if trat else None, "titulo": titulo, "subtitulo": subtitulo,
-             "fade_final": fade_final, "audio": info_audio or doc.get("audio"), "encoder": enc_args[0],
-             "final": str(video_final), "renderizado_em": datetime.now().isoformat(timespec="seconds"),
+    final = {**doc, "cor": trat.rotulo() if trat else None, "titulo": tit.texto, "subtitulo": tit.subtitulo,
+             "modelo_titulo": tit.modelo, "fade_final": fade_final, "audio": info_audio or doc.get("audio"),
+             "encoder": enc_args[0], "final": str(video_final),
+             "marca": marca_.assinatura() if marca_ else None,
+             "vinheta": {k: {"arquivo": str(v.arquivo), "duracao": round(v.duracao, 3)} for k, v in vinhetas.items()}
+             or None, "duracao_total": round(antes + dur + depois, 3),
+             "perfis_cor": sorted(perfis),
+             "renderizado_em": datetime.now().isoformat(timespec="seconds"),
              "segundos_render": round(time.time() - t0, 1), "planos_do_cache": reaproveitados,
              "dica_capcut": (f"clipes/ sem título, em ordem; comece a música em "
-                             f"{int(m_ini // 60)}:{m_ini % 60:05.2f} para os cortes caírem na batida"),
+                             f"{int(m_ini // 60)}:{m_ini % 60:05.2f} para os cortes caírem na batida")
+             if any(limpos) else "planos limpos desligados nas Configurações (com marca d'água)",
              "planos": [asdict(p) for p in planos]}
     (dir_trab / "montagem.json").write_text(json.dumps(final, ensure_ascii=False, indent=2), encoding="utf-8")
-    return usados
+    return usados, limpos_por_plano
 
 
 # --------------------------------------------------------------------------- comando
@@ -1691,15 +1848,16 @@ def _renderizar_tudo(pasta, doc, fmt, planos, trat, titulo, subtitulo, fade_fina
 def executar(pasta: Path, formato: str, musica: Path, duracao: float, inicio_musica: float | None,
              trat: cor.Tratamento | None, rampa: float = 1.0, lento: float = 1.0,
              plano_min: float | None = None, plano_max: float | None = None,
-             modo: str = "fixo", titulo: str | None = None, subtitulo: str | None = None,
+             modo: str = "fixo", titulo_txt: str | None = None, subtitulo: str | None = None,
              fade_final: float = 0.6, versao: int | str = 1, ordem_takes: str = "musica",
              normalizar: bool = True, fps: str = "30", conform: bool = False, camera_lenta: bool = True,
-             recorte: str | None = None) -> Path:
+             recorte: str | None = None, modelo_titulo: str = "minimo", com_marca: bool = True,
+             com_vinheta: bool = True) -> Path:
     """Planeja e renderiza de uma vez (o plano também vira o rascunho do storyboard deste formato, ou do
     `recorte`, se for o vídeo de um recorte).
     `versao`: 1 = a montagem padrão (sempre a mesma para as mesmas opções); 2, 3… = alternativas
     sorteadas que evitam as cenas das outras versões; "nova" = próximo número livre. `normalizar`
-    aproxima o brilho das cenas entre si (sem saltos de exposição entre planos)."""
+    aproxima o brilho e o balanço de branco das cenas entre si (sem saltos entre planos)."""
     pasta = pasta.resolve()
     midia.exigir_ffmpeg()
     print(f"analisando {musica.name}...", flush=True)
@@ -1708,15 +1866,17 @@ def executar(pasta: Path, formato: str, musica: Path, duracao: float, inicio_mus
                        conform, camera_lenta, recorte)
     print(resumo_plano(doc), flush=True)
     projeto.salvar_rascunho(pasta, formato, doc)
-    video = renderizar_montagem(pasta, doc, trat, titulo, subtitulo, fade_final)
+    video = renderizar_montagem(pasta, doc, trat, titulo_txt, subtitulo, fade_final,
+                                modelo_titulo=modelo_titulo, com_marca=com_marca, com_vinheta=com_vinheta)
     doc.update(final=str(video), renderizado_em=datetime.now().isoformat(timespec="seconds"))
     projeto.salvar_rascunho(pasta, formato, doc)
     return video
 
 
-def executar_rascunho(pasta: Path, formato: str, trat: cor.Tratamento | None, titulo: str | None = None,
+def executar_rascunho(pasta: Path, formato: str, trat: cor.Tratamento | None, titulo_txt: str | None = None,
                       subtitulo: str | None = None, fade_final: float = 0.6, previa: bool = False,
-                      recorte: str | None = None) -> Path:
+                      recorte: str | None = None, modelo_titulo: str = "minimo", com_marca: bool = True,
+                      com_vinheta: bool = True) -> Path:
     """Renderiza o rascunho do storyboard (o plano editado na interface) — final ou prévia rápida."""
     pasta = pasta.resolve()
     doc = projeto.carregar_rascunho(pasta, formato, recorte)
@@ -1724,8 +1884,8 @@ def executar_rascunho(pasta: Path, formato: str, trat: cor.Tratamento | None, ti
         raise midia.ErroMidia(f"nenhum storyboard de {formato} para "
                               + (f"o recorte '{recorte}'" if recorte else "este voo") + ": monte um antes")
     print(resumo_plano(doc), flush=True)
-    video = renderizar_montagem(pasta, doc, trat, titulo, subtitulo, fade_final, previa,
-                                PARALELO_PREVIA if previa else PARALELO)
+    video = renderizar_montagem(pasta, doc, trat, titulo_txt, subtitulo, fade_final, previa,
+                                PARALELO_PREVIA if previa else PARALELO, modelo_titulo, com_marca, com_vinheta)
     if not previa:  # o rascunho passa a apontar para o vídeo que gerou
         atual = projeto.carregar_rascunho(pasta, formato, recorte) or doc
         if atual.get("planos") == doc.get("planos"):  # não foi editado durante o render

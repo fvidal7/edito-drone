@@ -7,12 +7,15 @@
     python drone.py cor <pasta> [--look quente] [--lut "Colorfull Scape"] [--antes-depois]
     python drone.py vertical <pasta> [--modo fixo|seguir|centro] [--render --look natural]
     python drone.py reels <pasta> --musica x.mp3 --look natural [--titulo "Saquarema"] [--speed-ramp]
-                          [--plano-min 1.5 --plano-max 3.5] [--versao nova]
+                          [--plano-min 1.5 --plano-max 3.5] [--versao nova] [--destino feed45|quadrado]
+                          [--modelo-titulo minimo|cinema|legenda] [--sem-marca] [--sem-vinheta]
     python drone.py youtube <pasta> --musica x.mp3 --look natural [--resolucao 4k|1080] [--duracao 60]
     python drone.py plano <pasta> --formato reels --musica x.mp3 [--versao nova | --regerar]   # só planeja
     python drone.py reels <pasta> --do-storyboard [--previa] --look natural   # renderiza o storyboard
     python drone.py takes <pasta> --look natural [--formato original|vertical|horizontal] [--uhd]
     python drone.py recortes <pasta>       # lista os recortes do voo (criados na aba Triagem)
+    python drone.py config [chave valor]   # mostra/muda as Configurações (pastas, marca d'água, vinheta...)
+    python drone.py local <pasta>          # cidade do voo pelo GPS (para o título)
     ... reels/youtube/plano/takes aceitam --recorte <nome>: só as cenas daquele recorte (ex.: um motoqueiro)
 
 Saídas em <pasta>/_saida/; os vídeos prontos vão para Documents/Drone/videos prontos IA
@@ -150,9 +153,10 @@ def _montar(args, formato: str) -> int:
 
     pasta = Path(args.pasta)
     fade = 0.0 if args.sem_fade else 0.6
+    extras = dict(modelo_titulo=args.modelo_titulo, com_marca=not args.sem_marca, com_vinheta=not args.sem_vinheta)
     if args.do_storyboard or args.previa:
         montagem.executar_rascunho(pasta, formato, _tratamento(args, pasta), args.titulo, args.subtitulo, fade,
-                                   previa=args.previa, recorte=args.recorte)
+                                   previa=args.previa, recorte=args.recorte, **extras)
         return 0
     if not args.musica:
         raise midia.ErroMidia("escolha a música (--musica) ou use --do-storyboard")
@@ -160,7 +164,7 @@ def _montar(args, formato: str) -> int:
     montagem.executar(pasta, formato, Path(args.musica), args.duracao, args.inicio_musica, _tratamento(args, pasta),
                       args.rampa if args.speed_ramp else 1.0, args.lento, p_min, p_max, getattr(args, "modo", "fixo"),
                       args.titulo, args.subtitulo, fade, _versao(args.versao), args.ordem, not args.sem_normalizar,
-                      args.fps, args.conform, not args.sem_camera_lenta, args.recorte)
+                      args.fps, args.conform, not args.sem_camera_lenta, args.recorte, **extras)
     return 0
 
 
@@ -181,7 +185,7 @@ def cmd_plano(args) -> int:
         fmt = montagem.FORMATOS[formato]
         p_min, p_max = (args.plano, args.plano) if args.plano else (args.plano_min or fmt.plano_min,
                                                                    args.plano_max or fmt.plano_max)
-        duracao = args.duracao or (20.0 if formato == "reels" else 60.0)
+        duracao = args.duracao or (20.0 if fmt.recortado else 60.0)
         doc = montagem.montar_plano(pasta, formato, Path(args.musica), duracao, args.inicio_musica,
                                     args.rampa if args.speed_ramp else 1.0, args.lento, p_min, p_max, args.modo,
                                     _versao(args.versao), args.ordem, not args.sem_normalizar, atual, args.fps,
@@ -197,7 +201,7 @@ def cmd_plano(args) -> int:
 
 
 def cmd_reels(args) -> int:
-    return _montar(args, "reels")
+    return _montar(args, args.destino)
 
 
 def cmd_youtube(args) -> int:
@@ -266,6 +270,10 @@ def _args_montagem(p: argparse.ArgumentParser, duracao: float, plano_min: float,
     p.add_argument("--rampa", type=float, default=2.0, help="velocidade de pico da rampa")
     p.add_argument("--lento", type=float, default=1.0, help="take é 'lento' abaixo desse movimento (%% do quadro/s)")
     p.add_argument("--sem-fade", action="store_true", help="sem escurecer no final")
+    p.add_argument("--modelo-titulo", choices=("minimo", "cinema", "legenda"), default="minimo",
+                   help="minimo = negrito com sombra; cinema = maiúsculas espaçadas no meio; legenda = faixa embaixo")
+    p.add_argument("--sem-marca", action="store_true", help="sem a marca d'água das Configurações")
+    p.add_argument("--sem-vinheta", action="store_true", help="sem a vinheta de abertura/encerramento das Configurações")
     _args_velocidade(p)
     _args_cor(p)
     _arg_normalizar(p)
@@ -281,14 +289,46 @@ def _args_velocidade(p: argparse.ArgumentParser) -> None:
                    help="takes de 50 fps ou mais em velocidade normal (por padrão entram em câmera lenta)")
 
 
+def cmd_config(args) -> int:
+    import json
+
+    from dronetools import config
+    if args.chave:
+        if args.valor is None:
+            raise midia.ErroMidia("use: drone.py config <chave> <valor> (ex.: marca.arquivo \"C:\\...\\logo.png\")")
+        partes = args.chave.split(".")
+        mud: dict = {}
+        alvo = mud
+        for k in partes[:-1]:
+            alvo = alvo.setdefault(k, {})
+        try:
+            alvo[partes[-1]] = json.loads(args.valor)
+        except ValueError:
+            alvo[partes[-1]] = args.valor
+        config.salvar(mud)
+    print(f"# {config.arquivo()}")
+    print(json.dumps(config.carregar(), ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_local(args) -> int:
+    from dronetools import local
+    r = local.do_voo(Path(args.pasta).resolve())
+    if not r:
+        print("sem GPS neste voo (material sem telemetria da DJI) ou base de municípios ausente")
+        return 1
+    print(f"{r['titulo']}  ({r['lat']:.5f}, {r['lon']:.5f}; {r['distancia_km']:.1f} km de {r['cidade']})")
+    return 0
+
+
 def cmd_looks(_args) -> int:
     from dronetools import cor
 
     print("looks:")
     for nome, lk in cor.LOOKS.items():
         print(f"  {nome:<10} {lk.descricao}")
-    print(f"\nLUTs em {cor.PASTA_LUTS_PADRAO} (use --lut \"nome\"; mude a pasta com a variável DRONE_LUTS):")
-    for p in sorted(cor.PASTA_LUTS_PADRAO.glob("*.cube")):
+    print(f"\nLUTs em {cor.pasta_luts()} (use --lut \"nome\"; a pasta muda nas Configurações):")
+    for p in sorted(cor.pasta_luts().glob("*.cube")):
         aviso = "  <- conversão D-Log, não use em perfil Normal" if cor.lut_parece_log(p) else ""
         print(f"  {p.stem}{aviso}")
     return 0
@@ -352,6 +392,13 @@ def main(argv: list[str] | None = None) -> int:
     lab.set_defaults(func=cmd_laboratorio)
 
     sub.add_parser("looks", help="lista looks e LUTs disponíveis").set_defaults(func=cmd_looks)
+    cf = sub.add_parser("config", help="mostra ou muda as Configurações (pastas, LUT D-Log M, marca d'água, vinheta)")
+    cf.add_argument("chave", nargs="?", help="ex.: marca.arquivo, marca.posicao, vinheta.encerramento, pasta_luts")
+    cf.add_argument("valor", nargs="?", help="novo valor (texto ou JSON)")
+    cf.set_defaults(func=cmd_config)
+    lc = sub.add_parser("local", help="cidade · UF do voo pelo GPS da telemetria (sem internet)")
+    lc.add_argument("pasta", help="pasta do voo (já triada)")
+    lc.set_defaults(func=cmd_local)
 
     v = sub.add_parser("vertical", help="etapa 3: recorte 9:16 1080x1920 (saliência), verticais passam direto")
     v.add_argument("pasta", help="pasta do voo (já triada)")
@@ -362,8 +409,11 @@ def main(argv: list[str] | None = None) -> int:
     _args_cor(v)
     v.set_defaults(func=cmd_vertical)
 
-    r = sub.add_parser("reels", help="vídeo final 9:16 1080x1920 H.264 com cortes na batida (15-60s)")
+    r = sub.add_parser("reels", help="vídeo final 9:16 1080x1920 H.264 com cortes na batida (até 3 min); "
+                                     "--destino feed45/quadrado = feed do Instagram 4:5 ou 1:1")
     _args_montagem(r, 20.0, 1.5, 3.5)
+    r.add_argument("--destino", choices=("reels", "feed45", "quadrado"), default="reels",
+                   help="reels = 9:16 (Reels/Shorts/TikTok); feed45 = 1080x1350; quadrado = 1080x1080")
     r.add_argument("--modo", choices=("fixo", "seguir", "centro"), default="fixo",
                    help="enquadramento 9:16 das cenas sem plano na etapa 3")
     r.set_defaults(func=cmd_reels)
@@ -375,7 +425,7 @@ def main(argv: list[str] | None = None) -> int:
 
     pl = sub.add_parser("plano", help="só planeja a montagem (storyboard em _saida/planos/<formato>.json)")
     pl.add_argument("pasta", help="pasta do voo (já triada)")
-    pl.add_argument("--formato", choices=("reels", "youtube", "youtube1080"), default="reels")
+    pl.add_argument("--formato", choices=("reels", "feed45", "quadrado", "youtube", "youtube1080"), default="reels")
     pl.add_argument("--musica", help="mp3/m4a/wav")
     pl.add_argument("--duracao", type=float, help="duração alvo em s (padrão 20 no reels, 60 no youtube)")
     pl.add_argument("--inicio-musica", type=float)

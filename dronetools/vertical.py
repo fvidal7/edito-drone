@@ -18,7 +18,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from . import cor, midia, progresso
+from . import cor, midia, perfil_cor, progresso
 
 SAIDA_W, SAIDA_H = 1080, 1920
 ASPECTO = 9 / 16
@@ -232,7 +232,7 @@ def filtro_vertical(info: midia.InfoVideo, plano: dict, t0: float, metodo: str,
         else:
             pre, vf = midia.entrada_completa(info, metodo)
             W, H = info.largura_exib, info.altura_exib
-        w_rec = min(W, int(round(H * ASPECTO / 2)) * 2)
+        w_rec = min(W, int(round(H * sw / sh / 2)) * 2)  # 9:16, 4:5 ou 1:1 (o x é o centro do recorte)
         vf += (f",crop=w={w_rec}:h={H}:x='{_expr_x(plano, t0, W, w_rec)}':y=0,"
                f"scale={sw}:{sh}:flags=lanczos,setsar=1")
     vf += f",{cadeia_cor}" if cadeia_cor else f",format={pix_fmt}"
@@ -247,7 +247,8 @@ def renderizar(pasta: Path, plano: dict, destino: Path, trat: cor.Tratamento | N
     pix = midia.pix_fmt_encoder(enc)
     t0 = plano["inicio"] if inicio is None else inicio
     t1 = plano["fim"] if fim is None else fim
-    cadeia = cor.cadeia_cor(trat, 1.0, pix) if trat else None
+    conv = perfil_cor.filtro_de(info)  # D-Log M/HLG -> Rec.709 (também sem look)
+    cadeia = cor.cadeia_cor(trat, 1.0, pix, conv) if trat or conv else None
     pre, vf = filtro_vertical(info, plano, t0, metodo, cadeia, pix)
     cmd = ["ffmpeg", "-v", "error", "-y", "-nostdin", *pre, "-ss", f"{t0:.3f}", "-t", f"{t1 - t0:.3f}",
            "-i", str(info.caminho), "-vf", vf, "-an",

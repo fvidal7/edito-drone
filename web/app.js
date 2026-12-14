@@ -46,6 +46,10 @@ const curto = a => {
 const stem = a => a.replace(/\.[^.]+$/, "");
 const esc = t => String(t ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 function vazio(el, txt) { el.innerHTML = `<div class="vazio">${txt}</div>`; }
+// formato recortado (9:16, 4:5, 1:1): as cenas horizontais são recortadas; senão é 16:9 (YouTube)
+const infoFmt = f => E.inicio?.formatos?.[f] || { largura: 1080, altura: 1920, recortado: f === "reels" };
+const recortado = f => !!infoFmt(f).recortado;
+const fmtDoNome = nome => (nome.match(/_(reels|feed45|quadrado|youtube1080|youtube)(?:_v\d+)?\.mp4$/) || [])[1];
 
 // miniatura em cache (1 por segundo) mais perto do instante t de um arquivo
 function miniatura(arquivo, t) {
@@ -68,6 +72,7 @@ async function iniciar() {
   $("#encoders").textContent = `vídeo: ${E.inicio.encoder_h264} / ${E.inicio.encoder_hevc}`;
   montarCor();
   montarFormato();
+  montarConfig();
   $("#t-ordem").value = E.ordem;
   if (E.pasta) await escolherVoo(E.pasta);
   const j = await api("/api/job");
@@ -91,6 +96,7 @@ async function carregarVoo() {
   E.recorte = guardado("recorte:" + E.pasta, "");
   renderRecortes();
   renderTriagem(); renderCorRes(); renderFinais();
+  E.perfil = null; if ($("#aba-cor").classList.contains("ativa")) carregarPerfil();
   carregarStoryboard();
   if ($("#aba-vertical").classList.contains("ativa")) carregarVertical();
 }
@@ -101,12 +107,14 @@ function infoVoo() {
 }
 
 // ajustes guardados por voo em _saida/projeto.json (o título de um voo não vaza para outro)
-const CAMPOS_VOO = ["titulo", "subtitulo", "musica", "inicio_musica"];
+const CAMPOS_VOO = ["titulo", "subtitulo", "musica", "inicio_musica", "modelo_titulo"];
 function aplicarProjeto(p) {
   for (const k of CAMPOS_VOO) {
-    const padrao = k === "musica" ? guardado("m-musica", "") : "";  // a última música usada serve de sugestão
+    // a última música usada serve de sugestão
+    const padrao = k === "musica" ? guardado("m-musica", "") : k === "modelo_titulo" ? "minimo" : "";
     $("#m-" + k).value = p[k] ?? padrao;
   }
+  $("#c-perfil").value = p.perfil_cor || "auto";
   if (p.cor) { E.cor = { ...E.cor, ...p.cor }; sincronizarCor(); }
   analisarMusica();
 }
@@ -130,6 +138,8 @@ $$("#passos button").forEach(b => b.onclick = () => {
   if (b.dataset.aba === "vertical") carregarVertical();
   if (b.dataset.aba === "finais") renderFinais();
   if (b.dataset.aba === "montar") carregarStoryboard();
+  if (b.dataset.aba === "cor") carregarPerfil();
+  if (b.dataset.aba === "config") carregarConfig();
 });
 
 $("#sel-voo").onchange = e => e.target.value && escolherVoo(e.target.value);
@@ -303,7 +313,7 @@ function renderRecortes() {
 function infoRecorte() {
   const r = recorteAtual(), el = $("#m-recorte-info");
   if (!r) { el.innerHTML = ""; return; }
-  const horiz = E.formato !== "reels";
+  const horiz = !recortado(E.formato);
   const n = horiz ? r.horizontais : r.cenas, mat = horiz ? r.duracao_horizontais_s : r.duracao_s;
   const dur = +$("#m-duracao").value;
   el.innerHTML = `<b>✂ ${esc(r.nome)}</b>: ${n} cena${n === 1 ? "" : "s"}${horiz ? " horizontais" : ""} · ${fmtS(mat)} de material`
@@ -512,6 +522,28 @@ function atualizarCor() {
   const look = E.cor.look === "neutro" ? "sem look" : `${E.cor.look} ${(+E.cor.intensidade).toFixed(1)}`;
   $("#resumo-cor").innerHTML = `<b>Cor dos vídeos</b><br>${look}${E.cor.lut ? `<br>LUT ${esc(E.cor.lut)} ${(+E.cor.lut_intensidade).toFixed(2)}` : ""}`;
 }
+// perfil de cor do voo (Normal / D-Log M / HLG): detectado por take; dá para forçar no voo
+async function carregarPerfil() {
+  const info = $("#c-perfil-info");
+  if (!E.pasta) { info.textContent = ""; return; }
+  info.textContent = "conferindo os takes…";
+  try {
+    const r = await api(`/api/perfil?pasta=${enc(E.pasta)}`);
+    E.perfil = r;
+    const det = Object.entries(r.detectado).map(([k, n]) => `${n} ${r.nomes[k] || k}`).join(", ") || "nenhum take";
+    const usaLog = r.forcado ? r.forcado === "dlogm" : !!r.detectado.dlogm;
+    info.innerHTML = `detectado: ${esc(det)}`
+      + (usaLog ? (r.lut_dlogm ? ` · LUT D-Log M: ${esc(r.lut_dlogm.split("\\").pop())}`
+        : ` · <span class="alerta">falta a LUT oficial D-Log M → Rec.709 (Configurações)</span>`) : "")
+      + ((r.forcado || r.detectado.dlogm || r.detectado.hlg) ? " · a conversão vem antes do look; LUTs “D-Log” da lista não são necessárias" : "");
+  } catch (e) { info.textContent = e.message; }
+}
+$("#c-perfil").onchange = e => {
+  salvarProjeto({ perfil_cor: e.target.value });
+  aviso("Perfil de cor do voo mudado. Rode a triagem de novo para as notas e miniaturas usarem a imagem convertida "
+    + "(os takes que mudaram são reanalisados; suas escolhas ficam).", "info", 8000);
+  setTimeout(carregarPerfil, 600);
+};
 function opcoesCor() {
   const o = {};
   if (E.cor.look !== "neutro" || E.cor.lut) { o.look = E.cor.look; o.intensidade = E.cor.intensidade; }
@@ -604,7 +636,9 @@ $("#bt-vertical").onclick = () => {
 
 // ------------------------------------------------------------------ 4. gerar vídeo
 const CFG_FMT = {
-  reels: { min: 15, max: 60, dur: 20, pmin: 1.5, pmax: 3.5 },
+  reels: { min: 15, max: 180, dur: 20, pmin: 1.5, pmax: 3.5 },
+  feed45: { min: 10, max: 180, dur: 20, pmin: 1.5, pmax: 3.5 },
+  quadrado: { min: 10, max: 180, dur: 20, pmin: 1.5, pmax: 3.5 },
   youtube: { min: 20, max: 240, dur: 60, pmin: 3, pmax: 6 },
   youtube1080: { min: 20, max: 240, dur: 60, pmin: 3, pmax: 6 },
 };
@@ -630,6 +664,11 @@ function montarFormato() {
     $("#m-" + k).onchange = e => { guardar("m-" + k, e.target.checked); marcarDesatualizado(); };
   }
   $("#m-inicio_musica").addEventListener("change", analisarMusica);
+  for (const k of ["marca", "vinheta"]) {
+    $("#m-" + k).checked = guardado("m-" + k, true);
+    $("#m-" + k).onchange = e => guardar("m-" + k, e.target.checked);
+  }
+  infoMarca();
   montarOnda();
   $("#m-duracao").oninput = e => { $("#o-duracao").textContent = e.target.value; analisarMusica(); infoRecorte(); marcarDesatualizado(); };
   $("#m-plano_min").oninput = () => { ajustarPlanos("min"); marcarDesatualizado(); };
@@ -639,6 +678,7 @@ function montarFormato() {
   if ($("#m-musica").value) analisarMusica();
 }
 function aplicarFormato(reset) {
+  if (!CFG_FMT[E.formato]) E.formato = "reels";
   const c = CFG_FMT[E.formato];
   $$("#formatos button").forEach(b => b.classList.toggle("ativo", b.dataset.fmt === E.formato));
   const d = $("#m-duracao"); d.min = c.min; d.max = c.max;
@@ -660,6 +700,26 @@ $("#bt-musica").onclick = async () => {
   const r = await api("/api/escolher", { tipo: "musica", inicial: $("#m-musica").value });
   if (r.caminho) { $("#m-musica").value = r.caminho; guardar("m-musica", r.caminho); salvarProjeto({ musica: r.caminho }); analisarMusica(); marcarDesatualizado(); }
 };
+$("#bt-local").onclick = async () => {
+  if (!exigeVoo()) return;
+  try {
+    const r = await api(`/api/local?pasta=${enc(E.pasta)}`);
+    const t = $("#m-titulo");
+    if (t.value.trim() && t.value.trim() !== r.titulo && !confirm(`Trocar o título por "${r.titulo}"?`)) return;
+    t.value = r.titulo; salvarProjeto({ titulo: r.titulo }); marcarDesatualizado();
+    aviso(`${r.titulo}: município mais perto do GPS do voo (sede a ${String(r.distancia_km).replace(".", ",")} km). Confira — perto de divisa pode ser o vizinho.`, "info", 7000);
+  } catch (e) { aviso(e.message); }
+};
+// marca d'água e vinheta: só ligáveis se estiverem nas Configurações
+function infoMarca() {
+  const m = E.inicio?.marca || {};
+  const vin = [m.abertura && "abertura", m.encerramento && "encerramento"].filter(Boolean);
+  $("#m-marca").disabled = !m.marca; $("#m-vinheta").disabled = !vin.length;
+  $("#m-marca-info").innerHTML = (!m.marca && !vin.length) ? `Logo e vinheta: escolha os arquivos em <a href="#" data-ir="config">Configurações</a>.`
+    : `${m.marca ? "marca d'água configurada" : "sem marca d'água"} · ${vin.length ? "vinheta de " + vin.join(" e ") : "sem vinheta"}`;
+  const a = $("[data-ir]", $("#m-marca-info"));
+  if (a) a.onclick = ev => { ev.preventDefault(); $(`#passos [data-aba="config"]`).click(); };
+}
 let analiseT, analiseN = 0;
 function analisarMusica() {
   clearTimeout(analiseT);
@@ -789,11 +849,14 @@ function opcoesPlano() {
 }
 function opcoesRender() {
   const o = { ...opcoesCor(), titulo: $("#m-titulo").value.trim(), subtitulo: $("#m-subtitulo").value.trim(),
-    sem_fade: $("#m-sem_fade").checked, do_storyboard: true, recorte: E.recorte };
-  if (E.formato !== "reels") o.resolucao = E.formato === "youtube1080" ? "1080" : "4k";
+    sem_fade: $("#m-sem_fade").checked, do_storyboard: true, recorte: E.recorte,
+    modelo_titulo: $("#m-modelo_titulo").value,
+    marca: $("#m-marca").checked && !$("#m-marca").disabled, vinheta: $("#m-vinheta").checked && !$("#m-vinheta").disabled };
+  if (recortado(E.formato)) o.destino = E.formato;
+  else o.resolucao = E.formato === "youtube1080" ? "1080" : "4k";
   return o;
 }
-const comandoFormato = () => E.formato === "reels" ? "reels" : "youtube";
+const comandoFormato = () => recortado(E.formato) ? "reels" : "youtube";
 
 // o storyboard foi montado com outras opções (música, duração, planos…)?
 function desatualizado() {
@@ -869,9 +932,10 @@ function renderStoryboard() {
     + (p.final ? ` · <span class="ok">gerado</span>` : "")
     + (proibidos ? ` · <span class="alerta" title="cenas marcadas ⛔ na triagem depois de montar: clique ⛔ ou ↻ no plano">${proibidos} plano${proibidos > 1 ? "s" : ""} com cena ⛔</span>` : "")
     + (velho ? ` · <span class="alerta" title="as opções acima mudaram depois de montar">opções mudaram — monte de novo para aplicar</span>` : "");
-  const vert = p.formato === "reels";
-  const frac = (9 / 16) / (16 / 9);  // largura do recorte 9:16 num quadro 16:9
+  const vert = recortado(p.formato), fi = infoFmt(p.formato);
+  const frac = (fi.largura / fi.altura) / (16 / 9);  // largura do recorte (9:16, 4:5, 1:1) num quadro 16:9
   box.className = "sb-planos " + (vert ? "vert" : "horiz");
+  box.style.setProperty("--asp", vert ? `${fi.largura} / ${fi.altura}` : "16 / 9");
   box.innerHTML = "";
   p.planos.forEach((pl, k) => {
     const v = E.sb.visual?.[k] || {};
@@ -911,8 +975,25 @@ function renderStoryboard() {
     box.appendChild(el);
   });
   const pv = E.sb.previa;
-  $("#sb-previa").innerHTML = pv ? `<div class="sb-previa"><div class="mudo">Prévia rápida (540p) · ${new Date(pv.mtime * 1000).toLocaleTimeString()}</div>
-    <video class="${vert ? "v916p" : "v169p"}" src="${arq(pv.rel, pv.mtime)}" controls></video></div>` : "";
+  $("#sb-previa").innerHTML = pv ? `<div class="sb-previa"><div class="mudo">Prévia rápida (540p) · ${new Date(pv.mtime * 1000).toLocaleTimeString()}
+      ${p.formato === "reels" ? `<label class="inline zonas-ctl" title="a área que a interface do Reels/Shorts cobre (topo, legenda embaixo e botões à direita)"><input type="checkbox" class="ver-zonas" ${guardado("zonas", true) ? "checked" : ""}> zonas seguras</label>` : ""}</div>
+    ${comZonas(`<video class="${vert ? "v916p" : "v169p"}" src="${arq(pv.rel, pv.mtime)}" controls></video>`, p.formato)}</div>` : "";
+  ligarZonas($("#sb-previa"));
+}
+// zonas seguras do Reels/Shorts por cima do vídeo (só 9:16): topo, base e coluna de botões
+function comZonas(html, formato) {
+  if (formato !== "reels") return html;
+  const z = E.inicio?.zona_916 || { topo: 0.14, base: 0.35, lados: 0.06, botoes: 0.15 };
+  const on = guardado("zonas", true);
+  return `<div class="com-zonas${on ? " on" : ""}">${html}<div class="zonas" aria-hidden="true">
+    <div class="z topo" style="height:${z.topo * 100}%"></div><div class="z base" style="height:${z.base * 100}%"></div>
+    <div class="z botoes" style="width:${z.botoes * 100}%;top:45%;bottom:${z.base * 100}%"></div></div></div>`;
+}
+function ligarZonas(el) {
+  $$(".ver-zonas", el).forEach(cb => cb.onchange = () => {
+    guardar("zonas", cb.checked);
+    $$(".com-zonas", el).forEach(z => z.classList.toggle("on", cb.checked));
+  });
 }
 // arrastar um plano pela imagem e soltar sobre outro: ele vai para aquela posição (eventos de ponteiro:
 // mouse e toque; um clique simples não arrasta)
@@ -1031,15 +1112,18 @@ $("#bt-abrir-takes").onclick = () => abrir("_saida/takes");
 E.marcados = [];  // nomes dos vídeos marcados para comparar (no máximo 2)
 const fpsTexto = fps => { const [a, b] = String(fps).split("/").map(Number); return (a / (b || 1)).toFixed(3).replace(/\.?0+$/, "").replace(".", ","); };
 function blocoFinal(f, grande = false) {
-  const vert = f.formato ? f.formato === "reels" : f.nome.includes("_reels");
+  const fmt = f.formato || fmtDoNome(f.nome) || "", vert = recortado(fmt);
   const meta = f.formato ? [f.recorte ? `<span class="rec">✂ ${esc(f.recorte)}</span>` : "", f.formato, esc(f.musica), `versão ${f.versao}`, f.duracao ? fmtS(f.duracao) : "",
     f.planos ? `${f.planos} planos` : "", f.fps && f.fps !== "30000/1001" ? `${fpsTexto(f.fps)} fps` : ""].filter(Boolean).join(" · ") : "";
   const marcado = E.marcados.includes(f.nome);
   return `<div class="final${marcado ? " marcado" : ""}${f.postado ? " postado" : ""}" data-nome="${esc(f.nome)}" ${grande ? `style="max-width:${vert ? 420 : 960}px"` : ""}>
-    <video src="${arq(f.rel, f.mtime)}" ${f.capa ? `poster="${arq(f.capa, f.mtime)}"` : ""} controls preload="metadata"></video>
-    <div class="info"><span><b>${esc(f.nome)}</b><br><span class="mudo">${f.mb} MB${f.renderizado_em ? " · " + new Date(f.renderizado_em).toLocaleString() : ""}</span></span></div>
+    ${comZonas(`<video src="${arq(f.rel, f.mtime)}" ${f.capa ? `poster="${arq(f.capa, f.mtime)}"` : ""} controls preload="metadata"></video>`, grande ? fmt : "")}
+    <div class="info"><span><b>${esc(f.nome)}</b><br><span class="mudo">${f.mb} MB${f.renderizado_em ? " · " + new Date(f.renderizado_em).toLocaleString() : ""}</span></span>
+      ${grande && fmt === "reels" ? `<label class="inline zonas-ctl"><input type="checkbox" class="ver-zonas" ${guardado("zonas", true) ? "checked" : ""}> zonas seguras</label>` : ""}</div>
     ${meta || f.postado ? `<div class="meta">${meta}${f.postado ? ` · <span class="postado">★ postado em ${new Date(f.postado).toLocaleDateString()}</span>` : ""}
       ${f.trecho ? `<br>${esc(f.trecho)}` : ""}</div>` : ""}
+    ${f.capa && vert ? `<details class="capa-det"><summary>capa${fmt === "reels" ? " · como fica na grade do perfil (3:4)" : ""}</summary>
+      <div class="capa-box${fmt === "reels" ? " grade34" : ""}"><img src="${arq(f.capa, f.mtime)}" alt="capa" loading="lazy"><div class="corte"></div></div></details>` : ""}
     <div class="acoes">
       ${grande ? "" : `<label><input type="checkbox" data-marcar ${marcado ? "checked" : ""}> comparar</label>`}
       ${f.formato ? `<button class="sec mini${f.postado ? " ativo" : ""}" data-postado title="${f.postado ? "desmarcar" : "marcar como postado: os próximos vídeos deste voo preferem outras cenas"}">★ postado</button>` : ""}
@@ -1048,6 +1132,7 @@ function blocoFinal(f, grande = false) {
     </div></div>`;
 }
 function ligarBotoesFinais(el) {
+  ligarZonas(el);
   $$("[data-abrir]", el).forEach(b => b.onclick = () => abrir(b.dataset.abrir));
   $$(".final", el).forEach(card => {
     const nome = card.dataset.nome, f = (E.voo?.finais || []).find(x => x.nome === nome);
@@ -1145,6 +1230,81 @@ $("#bt-abrir-final").onclick = () => abrir("finais");
 async function abrir(rel) {
   if (!exigeVoo()) return;
   try { await api("/api/abrir", { pasta: E.pasta, rel }); } catch (e) { aviso("Ainda não existe: " + rel); }
+}
+
+// ------------------------------------------------------------------ configurações
+const CF_CAMPOS = ["pasta_voos", "pasta_luts", "pasta_finais", "fonte_titulo", "fonte_texto", "fonte_fina", "lut_dlogm",
+  "marca-arquivo", "marca-posicao", "marca-tamanho", "marca-opacidade", "vinheta-abertura", "vinheta-encerramento", "vinheta-max_s"];
+function montarConfig() {
+  $$("[data-escolher]").forEach(b => b.onclick = async () => {
+    const campo = $("#" + b.dataset.escolher);
+    try {
+      const r = await api("/api/escolher", { tipo: b.dataset.tipo, inicial: campo.value ? campo.value + (b.dataset.tipo === "diretorio" ? "\\x" : "") : "" });
+      if (r.caminho) { campo.value = r.caminho; cfMudou(); }
+    } catch (e) { aviso(e.message); }
+  });
+  for (const id of CF_CAMPOS) $("#cf-" + id).addEventListener("input", cfMudou);
+  $("#cf-pastas_musicas").addEventListener("input", cfMudou);
+  $("#cf-clipes_limpos").addEventListener("change", cfMudou);
+  $("#cf-marca-tamanho").addEventListener("input", e => $("#o-cf-tamanho").textContent = Math.round(e.target.value * 100) + "%");
+  $("#cf-marca-opacidade").addEventListener("input", e => $("#o-cf-opacidade").textContent = Math.round(e.target.value * 100) + "%");
+  $("#bt-cf-salvar").onclick = salvarConfig;
+  $("#bt-cf-abrir").onclick = () => api("/api/abrir", { rel: "config" }).catch(e => aviso(e.message));
+}
+function cfMudou() { $("#cf-status").textContent = "alterações não salvas"; previaMarca(); }
+async function carregarConfig() {
+  try { E.cfg = await api("/api/config"); } catch (e) { aviso(e.message); return; }
+  const c = E.cfg.config;
+  $("#cf-arquivo").textContent = E.cfg.arquivo;
+  for (const k of ["pasta_voos", "pasta_luts", "pasta_finais", "fonte_titulo", "fonte_texto", "fonte_fina", "lut_dlogm"]) $("#cf-" + k).value = c[k] || "";
+  for (const k of ["arquivo", "posicao", "tamanho", "opacidade"]) $("#cf-marca-" + k).value = c.marca[k];
+  for (const k of ["abertura", "encerramento", "max_s"]) $("#cf-vinheta-" + k).value = c.vinheta[k];
+  $("#cf-pastas_musicas").value = c.pastas_musicas.join("\n");
+  $("#cf-clipes_limpos").checked = c.clipes_limpos;
+  $("#o-cf-tamanho").textContent = Math.round(c.marca.tamanho * 100) + "%";
+  $("#o-cf-opacidade").textContent = Math.round(c.marca.opacidade * 100) + "%";
+  $("#cf-lut-info").textContent = E.cfg.lut_dlogm_achada ? `em uso: ${E.cfg.lut_dlogm_achada}` : "nenhuma LUT D-Log M encontrada (só precisa se filmar em D-Log M)";
+  const faltando = Object.entries(E.cfg.existe).filter(([k, ok]) => !ok && (k.startsWith("fonte") || ({ marca: c.marca.arquivo, abertura: c.vinheta.abertura, encerramento: c.vinheta.encerramento, lut_dlogm: c.lut_dlogm })[k])).map(([k]) => k);
+  const pastas = Object.entries(E.cfg.pastas).filter(([, ok]) => !ok).map(([k]) => k);
+  $("#cf-status").innerHTML = (faltando.length || pastas.length)
+    ? `<span class="alerta">não encontrado: ${esc([...faltando, ...pastas].join(", "))}</span>` : "";
+  previaMarca();
+}
+function previaMarca() {
+  const box = $("#cf-previa"), c = E.cfg?.config;
+  if (!c || !c.marca.arquivo) { box.innerHTML = ""; return; }
+  const pos = $("#cf-marca-posicao").value, tam = +$("#cf-marca-tamanho").value, op = +$("#cf-marca-opacidade").value;
+  const salvo = $("#cf-marca-arquivo").value === c.marca.arquivo;
+  const z = E.inicio?.zona_916 || { topo: 0.14, base: 0.35, lados: 0.06, botoes: 0.15 };
+  // mesma regra do vídeo (marca.geometria): no 9:16 o lado menor é a largura; logo largo cresce até 40%
+  const st = [pos.startsWith("sup") ? `top:${z.topo * 100}%` : `bottom:${z.base * 100}%`,
+    pos.endsWith("esq") ? `left:${z.lados * 100}%` : pos.endsWith("dir") ? `right:${(pos.startsWith("inf") ? z.botoes : z.lados) * 100}%` : "left:50%;transform:translateX(-50%)",
+    `opacity:${op}`].join(";");
+  const fundo = (E.voo?.triagem?.cenas || []).find(c => c.selecionada && c.orientacao === "vertical") || E.voo?.triagem?.cenas?.[0];
+  box.innerHTML = salvo ? `<div class="mudo">como fica no Reels (posição e tamanho; o arquivo novo aparece depois de salvar):</div>
+    <div class="cf-quadro">${fundo?.miniatura ? `<img class="fundo" src="${arq("_saida/triagem/" + fundo.miniatura)}">` : ""}
+      <img class="logo" style="${st}" src="/api/config/marca?v=${Date.now()}" onerror="this.remove()"></div>`
+    : `<div class="mudo">salve para ver a prévia da marca nova</div>`;
+  const logo = $(".logo", box);
+  if (logo) logo.onload = () => {
+    const asp = logo.naturalWidth / Math.max(1, logo.naturalHeight);
+    logo.style.width = `${asp <= 1.5 ? tam * 100 : Math.min(tam * Math.sqrt(asp) * 100, 40)}%`;
+  };
+}
+async function salvarConfig() {
+  const v = id => $("#cf-" + id).value.trim();
+  const mud = { pasta_voos: v("pasta_voos"), pasta_luts: v("pasta_luts"), pasta_finais: v("pasta_finais"),
+    fonte_titulo: v("fonte_titulo"), fonte_texto: v("fonte_texto"), fonte_fina: v("fonte_fina"), lut_dlogm: v("lut_dlogm"),
+    pastas_musicas: v("pastas_musicas").split(/\r?\n/).map(x => x.trim()).filter(Boolean),
+    clipes_limpos: $("#cf-clipes_limpos").checked,
+    marca: { arquivo: v("marca-arquivo"), posicao: v("marca-posicao"), tamanho: +v("marca-tamanho"), opacidade: +v("marca-opacidade") },
+    vinheta: { abertura: v("vinheta-abertura"), encerramento: v("vinheta-encerramento"), max_s: +v("vinheta-max_s") || 6 } };
+  try {
+    E.cfg = await api("/api/config", { mudancas: mud });
+    E.inicio.marca = E.cfg.resumo; infoMarca();
+    await carregarConfig();
+    $("#cf-status").innerHTML = `<span class="ok">salvo</span>` + ($("#cf-status").innerHTML ? " · " + $("#cf-status").innerHTML : "");
+  } catch (e) { aviso(e.message); }
 }
 
 // ------------------------------------------------------------------ tarefas

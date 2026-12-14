@@ -1,6 +1,6 @@
 # Edito Drone
 
-Edição automática de vídeos de drone (DJI Mini 4 Pro, perfil Normal) para Reels/Shorts e YouTube.
+Edição automática de vídeos de drone (DJI Mini 4 Pro, perfil Normal, D-Log M ou HLG) para Reels/Shorts e YouTube.
 Roda no Windows com ffmpeg + Python. Os originais **nunca** são alterados: tudo vai para `<pasta>\_saida\`.
 
 **Stack:** Python 3.12 · ffmpeg (NVENC/QuickSync/AMF) · Flask · PySceneDetect · OpenCV · librosa  
@@ -62,6 +62,13 @@ trecho (ou clique em outro ponto) para mudar onde ele começa — ele encaixa no
 fim é recalculado para fechar uma frase; duplo clique ou **automático** volta à escolha sozinha. **▶ ouvir o
 trecho** toca só ele.
 
+**Configurações (⚙).** Logo da marca d'água (posição, tamanho, opacidade, com prévia num quadro 9:16),
+vinheta de abertura/encerramento, LUT D-Log M, pastas (voos, LUTs, músicas, vídeos prontos) e fontes. Valem para
+todos os voos e ficam em `%APPDATA%\Edito Drone\config.json` (`drone.py config` mostra e muda pela linha de
+comando). Em Gerar vídeo, **Marca d'água** e **Vinheta** ligam/desligam o que foi configurado; o **modelo do
+título** (mínimo, cinematográfico ou legenda inferior) e **📍 local** (cidade · UF pelo GPS do voo) ficam junto
+do título.
+
 **Vídeos prontos.** Cada vídeo mostra formato, música, versão, duração, planos e onde o trecho começa e
 termina. Marque dois para **Comparar lado a lado** (tocam juntos; o som vem do lado escolhido) ou para o
 **Teste cego** (a ordem é sorteada e os nomes só aparecem depois do seu voto, que fica no gabarito). **★ postado**
@@ -95,6 +102,12 @@ eels.json, editável) e depois renderizar
 .venv\Scripts\python drone.py reels   $voo --do-storyboard --look natural --titulo "Saquarema · RJ"
 .venv\Scripts\python drone.py youtube $voo --musica $mus --look natural --titulo "Saquarema · RJ" --duracao 60
 .venv\Scripts\python drone.py takes   $voo --look natural
+# feed do Instagram (4:5 ou 1:1), título cinematográfico, sem a vinheta
+.venv\Scripts\python drone.py reels   $voo --destino feed45 --musica $mus --look natural --titulo "Saquarema" --modelo-titulo cinema --sem-vinheta
+# configurações (marca d'água, vinheta…) e local pelo GPS
+.venv\Scripts\python drone.py config marca.arquivo "C:\Users\felipevidal\Documents\Drone\WATERMARK INSTA.mp4"
+.venv\Scripts\python drone.py config vinheta.encerramento "C:\Users\felipevidal\Documents\Drone\WATERMARK INSTA.mp4"
+.venv\Scripts\python drone.py local   $voo
 # recortes (criados na interface): reels/youtube/plano/takes aceitam --recorte <nome>
 .venv\Scripts\python drone.py recortes $voo
 .venv\Scripts\python drone.py plano   $voo --formato reels --musica $mus --recorte motoqueiro-azul
@@ -167,13 +180,16 @@ variável `EDITO_VOOS` (pastas separadas por `;`).
 | `takes\` | takes soltos tratados (os de um recorte em `takes\<recorte>_<formato>_<cor>\`) |
 | `recortes\<recorte>\` | `recorte.json` (as cenas do recorte), `planos\` (storyboard e prévia dele) e as versões geradas em `reels\<musica>\`… |
 | `logs\` | log completo de cada tarefa rodada pela interface |
-| `projeto.json` | título, música e cor deste voo (a interface preenche sozinha) |
+| `projeto.json` | título, música, cor, modelo do título e perfil de cor (se forçado) deste voo (a interface preenche sozinha) |
+| `perfil_cor.json` | perfil de cor detectado de cada take de 10 bits (D-Log M / HLG) |
+| `luts\`, `marca\` | cópias com nome simples da LUT e da marca d'água já preparada (o ffmpeg engasga com acentos) |
 
 ## Entrega
 
 | formato | vídeo | áudio |
 |---|---|---|
 | reels | 1080x1920 H.264 High, 29,97 fps, ~16 Mbit/s | AAC 256k, -14 LUFS |
+| feed45 / quadrado (`reels --destino`) | 1080x1350 / 1080x1080 H.264 High | AAC 256k, -14 LUFS |
 | youtube | 3840x2160 (ou `--resolucao 1080`) H.265 Main10, ~45 Mbit/s | AAC 256k, -14 LUFS |
 
 Cortes na batida da música (BPM via librosa), trecho escolhido pela estrutura da música (ou `--inicio-musica`),
@@ -186,7 +202,7 @@ mudar só o título refaz só os planos com título (um Reels de 20 s: ~14 s em 
 renderizados ao mesmo tempo (três na prévia). Os planos limpos em `clipes\` são hardlinks do cache (não
 ocupam espaço de novo).
 
-Reels de 15 a 60s. Cada plano dura entre `--plano-min` e `--plano-max` (padrão 1,5–3,5s no Reels e 3–6s no
+Reels/Shorts/TikTok e feed de 10–15 s a 3 min. Cada plano dura entre `--plano-min` e `--plano-max` (padrão 1,5–3,5s no Reels e 3–6s no
 YouTube; `--plano 2` fixa): partes fortes da música ganham planos curtos, partes calmas planos longos, e
 nenhum plano passa do trecho bom da sua cena. `--versao nova` (botão **Gerar outra versão**) monta uma
 alternativa com outras cenas e cortes, salva como `..._v2.mp4`, `..._v3.mp4` sem apagar as anteriores
@@ -221,3 +237,33 @@ andam, os calmos as tomadas lentas. `--ordem voo` mantém a ordem cronológica.
 
 A continuidade usa o sentido do movimento na tela, gravado pela triagem: rode a triagem de novo nos voos já
 triados (leva segundos, pelo cache, e mantém as suas escolhas) para ativá-la.
+
+### Cor, marca e entrega
+
+- **D-Log M e HLG:** cada take de 10 bits tem o perfil detectado (HLG pela marcação do arquivo; D-Log M = 10 bits
+  com o histograma comprimido) e é convertido para Rec.709 **antes** do look — D-Log M pela LUT oficial da DJI
+  (`DJI Mini 4 Pro D-Log M to Rec.709`, achada sozinha na pasta de LUTs), HLG por tone mapping. A triagem também
+  mede a imagem convertida, então notas, brilho e miniaturas ficam iguais às de um voo em perfil Normal. Na aba
+  Cor dá para forçar o perfil do voo (rode a triagem de novo depois: só os takes que mudaram são reanalisados).
+  O player da triagem, a comparação de looks, os takes soltos e o recorte 9:16 também convertem.
+- **Balanço de branco igualado:** com a telemetria da DJI (balanço de branco de cada take), cada cena é puxada
+  60% para a mediana do voo — o balanço automático variou de 4.900 K a 9.600 K em Saquarema. Sem telemetria, pelo
+  cinza médio dos pixels quase neutros das miniaturas (50%). Ganhos limitados a ±12%. Vai junto com "Igualar
+  brilho e cor entre as cenas" (`--sem-normalizar` desliga os dois).
+- **Marca d'água:** PNG com transparência, ou imagem/vídeo sobre preto (o preto vira transparente: o
+  `WATERMARK INSTA.mp4` vira o texto branco translúcido); um fundo claro opaco em volta do logo também some.
+  Fica num canto dentro da zona segura. Com marca, cada plano seria renderizado duas vezes (com e sem, para o
+  CapCut): desligue "Planos limpos para o CapCut" nas Configurações para o render sair na metade do tempo.
+- **Vinheta:** abertura e/ou encerramento (vídeo ou imagem), inteira no quadro sobre preto em qualquer formato.
+  A música começa antes da abertura (os cortes continuam na batida) e continua com fade por baixo do encerramento.
+- **Presets de destino:** Reels/Shorts/TikTok 9:16 (até 3 min), Feed 4:5 (1080x1350) e 1:1 — o recorte de cada
+  cena horizontal usa a mesma posição da etapa 3 —, YouTube 4K e 1080p.
+- **Zonas seguras:** no 9:16 a interface do Reels cobre ~14% em cima, ~35% embaixo e a coluna de botões à
+  direita. Título e marca ficam fora dela, e a prévia e os vídeos prontos mostram as zonas (dá para esconder).
+- **Modelos de título:** mínimo (o de antes), cinematográfico (maiúsculas espaçadas, fonte fina, no meio) e
+  legenda inferior (faixa escura à esquerda). O texto é medido com a própria fonte e encolhe para caber.
+- **Capa inteligente:** o melhor quadro do vídeo (nota, ponto de interesse, foco e cor/contraste da cena; nunca o
+  último plano, que escurece), tirado do plano limpo, com o título e a marca desenhados por cima. Em Vídeos
+  prontos a capa do Reels aparece com o recorte 3:4 que a grade do perfil mostra.
+- **Local automático:** "📍 local" (ou `drone.py local`) põe "Cidade · UF" pelo município mais perto do GPS do voo,
+  sem internet, a partir de `dronetools\dados\municipios.csv` (lista do IBGE). Perto de divisa pode dar o vizinho.

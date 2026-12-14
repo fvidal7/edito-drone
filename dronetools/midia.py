@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import functools
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -13,11 +12,14 @@ from pathlib import Path
 
 import numpy as np
 
+from . import config
+
 EXTENSOES_VIDEO = {".mp4", ".mov", ".m4v"}
 PASTA_SAIDA = "_saida"
 # vídeos prontos (e capas) de todos os voos vão para uma pasta só, fora da pasta das imagens;
-# DRONE_PASTA_FINAIS troca o destino. Triagem, caches e prévias continuam em <pasta>/_saida.
-PASTA_FINAIS = Path(os.environ.get("DRONE_PASTA_FINAIS") or Path.home() / "Documents" / "Drone" / "videos prontos IA")
+# a pasta vem das Configurações (DRONE_PASTA_FINAIS ainda tem prioridade). Triagem, caches e prévias
+# continuam em <pasta>/_saida.
+PASTA_FINAIS = config.pasta_finais()
 
 
 def dir_final_antigo(pasta: Path) -> Path:
@@ -121,7 +123,25 @@ def _fracao(txt: str | None) -> float:
     return float(txt)
 
 
+_probes: dict[tuple, InfoVideo] = {}
+
+
 def probe(caminho: Path) -> InfoVideo:
+    """Dimensões, fps, duração, rotação, codec e cor do vídeo (memorizado enquanto o arquivo não mudar)."""
+    try:
+        st = Path(caminho).stat()
+        chave = (str(Path(caminho).resolve()), st.st_size, st.st_mtime_ns)
+    except OSError:
+        chave = None
+    if chave in _probes:
+        return _probes[chave]
+    info = _probe(caminho)
+    if chave is not None:
+        _probes[chave] = info
+    return info
+
+
+def _probe(caminho: Path) -> InfoVideo:
     cmd = [
         "ffprobe", "-v", "error", "-select_streams", "v:0",
         "-show_entries",
@@ -228,9 +248,13 @@ def _pre_entrada(metodo: str) -> list[str]:
 _SEM_ROTACAO = ["-noautorotate", "-display_rotation", "0"]
 
 
-def _filtro_escala(metodo: str, w: int, h: int) -> str:
-    if metodo == "qsv":
-        return f"vpp_qsv=w={w}:h={h},hwdownload,format=nv12"
+def _dez_bits(info: InfoVideo | None) -> bool:
+    return bool(info and re.search(r"10|p010|12", info.pix_fmt or ""))
+
+
+def _filtro_escala(metodo: str, w: int, h: int, dez_bits: bool = False) -> str:
+    if metodo == "qsv":  # superfícies de 10 bits (D-Log M/HLG) só descem como p010
+        return f"vpp_qsv=w={w}:h={h},hwdownload,format={'p010le' if dez_bits else 'nv12'}"
     return f"scale={w}:{h}:flags=area"
 
 
@@ -243,7 +267,7 @@ def entrada_reduzida(info: InfoVideo, lado_maior: int, metodo: str) -> tuple[lis
     escala = min(1.0, lado_maior / max(info.largura, info.altura))
     w = max(2, int(round(info.largura * escala / 2)) * 2)
     h = max(2, int(round(info.altura * escala / 2)) * 2)
-    vf = _filtro_escala(metodo, w, h)
+    vf = _filtro_escala(metodo, w, h, _dez_bits(info))
     if info.rotacao in _FILTRO_ROTACAO:
         vf += "," + _FILTRO_ROTACAO[info.rotacao]
     fw, fh = (h, w) if info.rotacao in (90, 270) else (w, h)
@@ -255,7 +279,7 @@ def entrada_completa(info: InfoVideo, metodo: str) -> tuple[list[str], str]:
     O filtro devolvido termina em quadros de sistema (nv12/yuv420p) prontos para crop/scale."""
     filtros = []
     if metodo == "qsv":
-        filtros.append("hwdownload,format=nv12")
+        filtros.append(f"hwdownload,format={'p010le' if _dez_bits(info) else 'nv12'}")
     if info.rotacao in _FILTRO_ROTACAO:
         filtros.append(_FILTRO_ROTACAO[info.rotacao])
     return [*_SEM_ROTACAO, *_pre_entrada(metodo)], ",".join(filtros) or "null"
@@ -350,14 +374,18 @@ def pix_fmt_encoder(enc: str, bits: int = 8) -> str:
     return "yuv420p10le" if bits == 10 else "yuv420p"
 
 
-def ler_frames(info: InfoVideo, lado_maior: int = 480, metodo: str = "cpu", passo: int = 1):
+def ler_frames(info: InfoVideo, lado_maior: int = 480, metodo: str = "cpu", passo: int = 1,
+               conversao: str | None = None):
     """Gera (indice, frame_bgr) para um a cada `passo` frames (índice no arquivo original), reduzidos e
     já na orientação de exibição. Os frames pulados são descartados dentro do ffmpeg, antes de
     redimensionar e converter — não chegam ao Python.
 
+    `conversao`: filtro para Rec.709 (take em D-Log M/HLG; ver perfil_cor), aplicado depois de reduzir.
     Os originais são só lidos; nada é escrito ao lado deles.
     """
     pre, vf, (fw, fh) = entrada_reduzida(info, lado_maior, metodo)
+    if conversao:
+        vf += "," + conversao
     tamanho = fw * fh * 3
     passo = max(1, int(passo))
     if passo > 1:

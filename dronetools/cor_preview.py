@@ -3,13 +3,15 @@ from __future__ import annotations
 
 import statistics
 import subprocess
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import numpy as np
 from PIL import Image, ImageDraw
 
-from . import cor, midia
+from . import cor, midia, perfil_cor
 from .contato import BRANCO, CINZA, FUNDO, _fonte, _nome_curto
 from .projeto import carregar_triagem  # noqa: F401 — usado por outros módulos daqui
 
@@ -21,6 +23,74 @@ def gamas_normalizacao(cenas: list[dict], forca: float = 0.5) -> dict[str, float
         return {}
     alvo = statistics.median(c["metricas"]["brilho"] for c in sel)
     return {c["id"]: cor.ajuste_exposicao(c["metricas"]["brilho"], alvo, forca) for c in cenas}
+
+
+FORCA_WB = 0.6           # quanto do desvio de balanço de branco é corrigido (telemetria)
+FORCA_WB_CINZA = 0.5     # ...e pelo cinza médio das miniaturas (menos confiável: depende do assunto)
+_cinzas: dict[tuple, tuple | None] = {}
+_trava_cinzas = threading.Lock()
+
+
+def _cinza_miniaturas(dir_thumbs: Path, inicio: float, fim: float) -> tuple[float, float, float] | None:
+    """Cinza médio (RGB linear) dos pixels quase neutros das miniaturas 1/s do trecho, ou None."""
+    if not dir_thumbs.is_dir():
+        return None
+    arqs = [f for f in sorted(dir_thumbs.glob("*.jpg"))
+            if f.stem.isdigit() and inicio - 0.5 <= int(f.stem) <= fim + 0.5]
+    chave = (str(dir_thumbs), tuple((f.name, f.stat().st_mtime_ns) for f in arqs))
+    with _trava_cinzas:
+        if chave in _cinzas:
+            return _cinzas[chave]
+    soma, n = np.zeros(3), 0
+    for f in arqs[:: max(1, len(arqs) // 6)]:
+        try:
+            im = np.asarray(Image.open(f).convert("RGB").reduce(4), np.float32) / 255
+        except OSError:
+            continue
+        px = im.reshape(-1, 3)
+        lum = px @ np.array(cor.LUMA, np.float32)
+        quase_neutro = (lum > 0.25) & (lum < 0.85) & (px.max(1) - px.min(1) < 0.12)
+        if quase_neutro.sum() < 50:
+            continue
+        soma += (px[quase_neutro] ** 2.2).sum(0)
+        n += int(quase_neutro.sum())
+    r = tuple(float(v) for v in soma / n) if n >= 200 else None
+    with _trava_cinzas:
+        _cinzas[chave] = r
+    return r
+
+
+def balanco_branco(cenas: list[dict], dir_cache: Path | None = None) -> dict[str, list[float]]:
+    """Ganhos RGB por cena para igualar o balanço de branco do voo (CO3). Com telemetria (balanço de
+    branco gravado pela DJI), cada cena vai parcialmente para a mediana das selecionadas; sem ela, pelo
+    cinza médio das miniaturas. Cenas já parecidas com o voo ficam sem ajuste."""
+    sel = [c for c in cenas if c.get("selecionada")]
+    ks = [c["metricas"].get("kelvin") for c in sel]
+    out: dict[str, list[float]] = {}
+    if sel and all(k and k > 1000 for k in ks):
+        alvo = statistics.median(ks)
+        for c in cenas:
+            k = c["metricas"].get("kelvin")
+            if k and k > 1000 and abs(k - alvo) > 150:
+                g = cor.ganhos_kelvin(k, alvo, FORCA_WB)
+                if not cor.neutro(g):
+                    out[c["id"]] = list(g)
+        return out
+    if dir_cache is None or not sel:
+        return out
+    cinzas = {c["id"]: _cinza_miniaturas(dir_cache / Path(c["arquivo"]).stem, c["inicio"], c["fim"])
+              for c in cenas}
+    ref = [cinzas[c["id"]] for c in sel if cinzas.get(c["id"])]
+    if len(ref) < 3:
+        return out
+    alvo = tuple(float(np.median([r[i] / r[1] for r in ref])) for i in range(3))
+    for c in cenas:
+        r = cinzas.get(c["id"])
+        if r:
+            g = cor.ganhos_cinza((r[0] / r[1], 1.0, r[2] / r[1]), alvo, FORCA_WB_CINZA)
+            if not cor.neutro(g) and max(abs(v - 1) for v in g) > 0.01:
+                out[c["id"]] = list(g)
+    return out
 
 
 def escolher_amostras(cenas: list[dict], n: int) -> list[dict]:
@@ -44,8 +114,13 @@ def escolher_amostras(cenas: list[dict], n: int) -> list[dict]:
 def _quadro(info: midia.InfoVideo, t: float, cadeia: str | None, altura: int) -> Image.Image:
     w = int(round(info.largura_exib * altura / info.altura_exib / 2)) * 2
     vf = f"scale={w}:{altura}:flags=lanczos"
-    # original pela mesma conversão precisa (a direta yuv420p->rgb24 do swscale escurece ~2 níveis)
-    vf += f",{cadeia}" if cadeia else f",{cor._PARA_RGB},format=rgb24"
+    # original pela mesma conversão precisa (a direta yuv420p->rgb24 do swscale escurece ~2 níveis);
+    # take em D-Log M/HLG: o "original" já é o convertido para Rec.709
+    conv = perfil_cor.filtro_de(info)
+    if cadeia:
+        vf += f",{cadeia}"
+    else:
+        vf += f",{conv},format=rgb24" if conv else f",{cor._PARA_RGB},format=rgb24"
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{t:.3f}", "-i", str(info.caminho),
            "-frames:v", "1", "-vf", vf, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
     r = subprocess.run(cmd, capture_output=True)
@@ -56,13 +131,15 @@ def _quadro(info: midia.InfoVideo, t: float, cadeia: str | None, altura: int) ->
 
 
 def folha_comparativa(pasta: Path, amostras: list[dict], variantes: list[tuple[str, cor.Tratamento | None]],
-                      gamas: dict[str, float], destino: Path) -> None:
+                      gamas: dict[str, float], destino: Path, wbs: dict[str, list] | None = None) -> None:
+    wbs = wbs or {}
     infos = {c["arquivo"]: midia.probe(pasta / c["arquivo"]) for c in amostras}
     tarefas = []
     for c in amostras:
         t = (c["inicio"] + c["fim"]) / 2
         for rotulo, trat in variantes:
-            cadeia = cor.cadeia_cor(trat, gamas.get(c["id"], 1.0), "rgb24") if trat else None
+            cadeia = cor.cadeia_cor(trat, gamas.get(c["id"], 1.0), "rgb24",
+                                    perfil_cor.filtro_de(infos[c["arquivo"]]), wbs.get(c["id"])) if trat else None
             tarefas.append((c["id"], rotulo, infos[c["arquivo"]], t, cadeia))
     with ThreadPoolExecutor(max_workers=4) as ex:
         imgs = list(ex.map(lambda a: _quadro(a[2], a[3], a[4], 540), tarefas))
@@ -98,15 +175,17 @@ def folha_comparativa(pasta: Path, amostras: list[dict], variantes: list[tuple[s
 
 
 def clipe_antes_depois(pasta: Path, cena: dict, trat: cor.Tratamento, gama: float, destino: Path,
-                       segundos: float = 6.0) -> None:
+                       segundos: float = 6.0, wb=None) -> None:
     """Metade esquerda original, direita tratada, 1080p, com o encoder real (NVENC/QSV/x264)."""
     info = midia.probe(pasta / cena["arquivo"])
     metodo = midia.escolher_decodificador(info.caminho)
     pre, vf_in, (w, h) = midia.entrada_reduzida(info, 1920, metodo)
     enc = midia.escolher_encoder("h264")
     pix = midia.pix_fmt_encoder(enc)
-    cadeia = cor.cadeia_cor(trat, gama, "yuv420p")
-    grafo = (f"[0:v]{vf_in},format=yuv420p,split=2[o][g0];[g0]{cadeia}[g];"
+    conv = perfil_cor.filtro_de(info)
+    cadeia = cor.cadeia_cor(trat, gama, "yuv420p", conv, wb)
+    antes = f"{conv},{cor._para_yuv('yuv420p')}" if conv else "format=yuv420p"
+    grafo = (f"[0:v]{vf_in},split=2[o0][g0];[o0]{antes}[o];[g0]{cadeia}[g];"
              f"[o]crop=iw/2:ih:0:0[l];[g]crop=iw/2:ih:iw/2:0[r];[l][r]hstack=inputs=2,"
              f"drawbox=x=iw/2-2:y=0:w=4:h=ih:color=white@0.85:t=fill,format={pix}[v]")
     dur = min(segundos, cena["fim"] - cena["inicio"])
@@ -133,7 +212,9 @@ def executar(pasta: Path, looks: list[str] | None, lut: str | None, lut_intensid
             origem = cor.resolver_lut(lut)
         except ValueError as e:
             raise midia.ErroMidia(str(e))
-        if cor.lut_parece_log(origem):
+        log_no_voo = any(perfil_cor.de(midia.probe(pasta / a["arquivo"])) != "normal"
+                         for a in doc.get("arquivos", [])[:3] if (pasta / a["arquivo"]).is_file())
+        if cor.lut_parece_log(origem) and not log_no_voo:
             print(f"AVISO: '{origem.stem}' parece LUT de conversão Log→Rec.709; seus takes são perfil "
                   f"Normal (já Rec.709) e vão ficar estourados/saturados com ela.")
         lut_pronta = cor.preparar_lut(origem, pasta / midia.PASTA_SAIDA / "luts")
@@ -153,6 +234,7 @@ def executar(pasta: Path, looks: list[str] | None, lut: str | None, lut_intensid
         variantes.append((t.rotulo(), t))
 
     gamas = gamas_normalizacao(doc["cenas"]) if normalizar else {}
+    wbs = balanco_branco(doc["cenas"], pasta / midia.PASTA_SAIDA / "triagem" / "cache") if normalizar else {}
     amostras = escolher_amostras(doc["cenas"], n_cenas)
     if not amostras:
         raise midia.ErroMidia("nenhuma cena selecionada no triagem.json")
@@ -162,7 +244,7 @@ def executar(pasta: Path, looks: list[str] | None, lut: str | None, lut_intensid
     if lut_pronta and not looks:
         sufixo += f"_{lut_pronta.stem}"
     destino = saida / f"comparacao_{sufixo[:80]}.jpg"
-    folha_comparativa(pasta, amostras, variantes, gamas, destino)
+    folha_comparativa(pasta, amostras, variantes, gamas, destino, wbs)
     print(f"{len(amostras)} cenas x {len(variantes)} variantes em {time.time() - t0:.0f}s")
     print(f"comparação: {destino}")
 
@@ -171,4 +253,5 @@ def executar(pasta: Path, looks: list[str] | None, lut: str | None, lut_intensid
         horiz = [c for c in amostras if c["orientacao"] == "horizontal"] or amostras
         cena = max(horiz, key=lambda c: c["nota"])
         nome = cor.slug(rotulo) or "look"
-        clipe_antes_depois(pasta, cena, trat, gamas.get(cena["id"], 1.0), saida / f"antes_depois_{nome}.mp4")
+        clipe_antes_depois(pasta, cena, trat, gamas.get(cena["id"], 1.0), saida / f"antes_depois_{nome}.mp4",
+                           wb=wbs.get(cena["id"]))

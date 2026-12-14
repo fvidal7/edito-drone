@@ -489,6 +489,28 @@ no meio de uma frase musical.
 
 #### Fase E — Cor, marca e entrega · 10–15 dias
 
+> **Status (30/11/2026): implementada**, com 30 testes automáticos novos (112 no total) e renders reais numa
+> cópia de Saquarema (Reels 9:16 e Feed 4:5; os voos reais e a pasta de vídeos prontos não foram tocados).
+> - **CO1:** perfil por take (HLG pela marcação; D-Log M = 10 bits com histograma comprimido; forçável por voo).
+>   Conversão para Rec.709 antes do look em todo lugar que lê o original (triagem, player, looks, takes, 9:16,
+>   montagem): D-Log M pela LUT oficial da DJI, HLG por tone mapping *mobius* (o *hable* escurecia ~1/3).
+>   QuickSync de 10 bits passa a descer como p010. *Sem material D-Log M/HLG seu*, a validação foi com takes
+>   sintéticos: um HLG feito de um take Normal volta com brilho 121 × 123 e erro médio de 4/255.
+> - **CO3:** ganhos RGB por cena pela temperatura de cor da telemetria (Saquarema: balanço automático de 4.900 a
+>   9.600 K), 60% até a mediana do voo; sem telemetria, pelo cinza das miniaturas (Trilhão: ajustes de até ~4%).
+> - **N6 · UI2:** marca d'água (PNG, ou imagem/vídeo sobre preto; fundo claro em volta do logo removido), vinheta
+>   de abertura/encerramento em qualquer formato (música por baixo), aba Configurações + `drone.py config`
+>   (%APPDATA%\Edito Drone\config.json); caminhos fixos saíram do código.
+> - **EN1 · EN3:** presets Reels/Shorts/TikTok (até 3 min), Feed 4:5 e 1:1, YouTube 4K/1080; zonas seguras do
+>   9:16 no posicionamento de título e marca e por cima da prévia/vídeos prontos.
+> - **EN2 · EN4:** capa pelo melhor plano (nota, interesse, foco, cor), do plano limpo, com título e marca; prévia
+>   do recorte 3:4 da grade. Modelos de título mínimo/cinematográfico/legenda. Local pelo GPS (município mais
+>   próximo) — *falta a base de municípios* (`dronetools/dados/municipios.csv`, lista do IBGE), que depende de
+>   download autorizado.
+>
+> *Pronto quando:* o Reels com logo e vinheta sai sem CapCut (feito: 61 s para um Reels de 22 s com marca,
+> título e vinheta). "D-Log M com a mesma cara do Normal" só fica provado com um voo seu em D-Log M.
+
 | Item | Entrega | Esforço |
 |---|---|---|
 | CO1 | D-Log M/HLG com a LUT oficial | M |

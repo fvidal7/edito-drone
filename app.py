@@ -21,16 +21,16 @@ from datetime import datetime
 
 from flask import Flask, abort, jsonify, request, send_file, send_from_directory
 
-from dronetools import cor, gabarito, midia, progresso, projeto
+from dronetools import config, cor, gabarito, midia, progresso, projeto
 
 RAIZ = Path(__file__).resolve().parent
 WEB = RAIZ / "web"
 PYTHON = sys.executable
-PASTA_DRONE = Path.home() / "Documents" / "Drone"
-PASTA_MUSICAS = [Path.home() / "Documents" / "baixarmp3", Path.home() / "Music"]
 EXTENSOES_AUDIO = {".mp3", ".m4a", ".wav", ".flac", ".aac", ".ogg"}
 # ajustes que a interface guarda por voo em <pasta>/_saida/projeto.json
-CHAVES_PROJETO = {"titulo": str, "subtitulo": str, "musica": str, "inicio_musica": str, "cor": dict}
+CHAVES_PROJETO = {"titulo": str, "subtitulo": str, "musica": str, "inicio_musica": str, "cor": dict,
+                  "perfil_cor": str, "modelo_titulo": str}
+PERFIS_COR = ("auto", "normal", "dlogm", "hlg")
 
 app = Flask(__name__, static_folder=None)
 app.json.sort_keys = False  # mantém a ordem dos looks
@@ -222,6 +222,15 @@ def _montar_args(comando: str, o: dict) -> list[str]:
     if comando == "vertical":
         txt("modo", "--modo")
         flag("render", "--render")
+    if comando in ("reels", "youtube"):
+        if o.get("modelo_titulo") in ("minimo", "cinema", "legenda"):
+            a.extend(["--modelo-titulo", o["modelo_titulo"]])
+        if o.get("marca") is False:
+            a.append("--sem-marca")
+        if o.get("vinheta") is False:
+            a.append("--sem-vinheta")
+    if comando == "reels" and o.get("destino") in ("reels", "feed45", "quadrado"):
+        a.extend(["--destino", o["destino"]])
     if comando in ("reels", "youtube") and (o.get("do_storyboard") or o.get("previa")):
         a.append("--do-storyboard")
         flag("previa", "--previa")
@@ -300,14 +309,17 @@ def arquivo():
 
 @app.get("/api/inicio")
 def api_inicio():
-    luts = [p.stem for p in sorted(cor.PASTA_LUTS_PADRAO.glob("*.cube"))] if cor.PASTA_LUTS_PADRAO.is_dir() else []
+    from dronetools import montagem, titulo
+
+    pasta_luts, pasta_voos = cor.pasta_luts(), config.pasta_voos()
+    luts = [p.stem for p in sorted(pasta_luts.glob("*.cube"))] if pasta_luts.is_dir() else []
     voos = []
-    if PASTA_DRONE.is_dir():
-        for d in sorted(PASTA_DRONE.rglob("*")):
+    if pasta_voos.is_dir():
+        for d in sorted(pasta_voos.rglob("*")):
             if d.is_dir() and midia.PASTA_SAIDA not in d.parts and not _dentro(midia.PASTA_FINAIS, d):
                 n = sum(1 for f in d.iterdir() if f.is_file() and f.suffix.lower() in midia.EXTENSOES_VIDEO)
                 if n >= 2:
-                    voos.append({"pasta": str(d), "nome": d.relative_to(PASTA_DRONE).as_posix(), "videos": n,
+                    voos.append({"pasta": str(d), "nome": d.relative_to(pasta_voos).as_posix(), "videos": n,
                                  "triado": (d / midia.PASTA_SAIDA / "triagem" / "triagem.json").exists()})
     return jsonify({
         "looks": {k: v.descricao for k, v in cor.LOOKS.items()},
@@ -315,7 +327,23 @@ def api_inicio():
         "voos": voos,
         "encoder_h264": midia.escolher_encoder("h264"),
         "encoder_hevc": midia.escolher_encoder("hevc"),
+        "formatos": {k: {"rotulo": montagem.ROTULOS.get(k, k), "largura": f.largura, "altura": f.altura,
+                         "dur_min": f.dur_min, "dur_max": f.dur_max, "plano_min": f.plano_min,
+                         "plano_max": f.plano_max, "recortado": f.recortado}
+                     for k, f in montagem.FORMATOS.items()},
+        "modelos_titulo": titulo.MODELOS,
+        "zona_916": titulo.ZONA_916,
+        "marca": _resumo_marca(),
     })
+
+
+def _resumo_marca() -> dict:
+    cfg = config.carregar()
+    v = cfg["vinheta"]
+    return {"marca": bool(config.arquivo_existente(cfg["marca"]["arquivo"])),
+            "posicao": cfg["marca"]["posicao"],
+            "abertura": bool(config.arquivo_existente(v["abertura"])),
+            "encerramento": bool(config.arquivo_existente(v["encerramento"]))}
 
 
 @app.get("/api/voo")
@@ -406,7 +434,11 @@ def api_projeto():
     proj = _ler_projeto(pasta)
     for k, v in (d.get("ajustes") or {}).items():
         if k in CHAVES_PROJETO and isinstance(v, CHAVES_PROJETO[k]):
+            if k == "perfil_cor" and v not in PERFIS_COR:
+                abort(400, "perfil de cor inválido")
             proj[k] = v
+    if proj.get("perfil_cor") == "auto":
+        proj.pop("perfil_cor")
     arq = pasta / midia.PASTA_SAIDA / "projeto.json"
     arq.parent.mkdir(parents=True, exist_ok=True)
     _gravar_json(arq, proj)
@@ -517,7 +549,7 @@ def api_recortes():
 # --------------------------------------------------------------------------- storyboard (plano editável)
 
 _trava_plano = threading.Lock()
-FORMATOS_UI = ("reels", "youtube", "youtube1080")
+FORMATOS_UI = ("reels", "feed45", "quadrado", "youtube", "youtube1080")
 
 
 def _formato(valor: str | None) -> str:
@@ -538,7 +570,7 @@ def _plano_para_tela(pasta: Path, doc: dict | None) -> dict:
         tri = {"cenas": []}
     por_id = {c["id"]: c for c in tri["cenas"]}
     cache = pasta / midia.PASTA_SAIDA / "triagem" / "cache"
-    vert = doc["formato"] == "reels"
+    vert = montagem.FORMATOS[doc["formato"]].recortado
     enq = vertical.carregar_planos(pasta / midia.PASTA_SAIDA / "vertical" / "enquadramento.json") if vert else {}
     visual = []
     for p in doc["planos"]:
@@ -897,10 +929,24 @@ def _dialogo(tipo: str, inicial: Path | None) -> str:
     raiz.withdraw()
     raiz.attributes("-topmost", True)
     try:
+        musicas = config.pastas_musicas()
         if tipo == "pasta":
-            r = filedialog.askdirectory(title="Pasta do voo", initialdir=str(inicial or PASTA_DRONE), parent=raiz)
+            r = filedialog.askdirectory(title="Pasta do voo", initialdir=str(inicial or config.pasta_voos()), parent=raiz)
+        elif tipo == "diretorio":
+            r = filedialog.askdirectory(title="Escolha a pasta", initialdir=str(inicial or Path.home()), parent=raiz)
+        elif tipo == "midia":
+            r = filedialog.askopenfilename(title="Imagem ou vídeo", initialdir=str(inicial or config.pasta_voos()),
+                                           parent=raiz, filetypes=[("Imagem ou vídeo", "*.png *.jpg *.jpeg *.webp *.mp4 *.mov"),
+                                                                   ("Todos", "*.*")])
+        elif tipo == "lut":
+            r = filedialog.askopenfilename(title="LUT .cube", initialdir=str(inicial or cor.pasta_luts()), parent=raiz,
+                                           filetypes=[("LUT", "*.cube")])
+        elif tipo == "fonte":
+            r = filedialog.askopenfilename(title="Fonte", initialdir=str(inicial or "C:/Windows/Fonts"), parent=raiz,
+                                           filetypes=[("Fonte", "*.ttf *.otf")])
         else:
-            r = filedialog.askopenfilename(title="Música", initialdir=str(inicial or PASTA_MUSICAS[0]), parent=raiz,
+            r = filedialog.askopenfilename(title="Música", initialdir=str(inicial or (musicas[0] if musicas else Path.home())),
+                                           parent=raiz,
                                            filetypes=[("Áudio", "*.mp3 *.m4a *.wav *.flac *.aac *.ogg"), ("Todos", "*.*")])
     finally:
         raiz.destroy()
@@ -922,6 +968,10 @@ def api_escolher():
 def api_abrir():
     """Abre no Explorer uma pasta de _saida ou a de vídeos prontos ("finais"), ou seleciona um arquivo."""
     d = request.get_json()
+    if d.get("rel") == "config":
+        config.arquivo().parent.mkdir(parents=True, exist_ok=True)
+        os.startfile(config.arquivo().parent)
+        return jsonify({"ok": True})
     pasta = _pasta(d.get("pasta"))
     if d.get("rel") == "finais":
         midia.PASTA_FINAIS.mkdir(parents=True, exist_ok=True)
@@ -987,6 +1037,80 @@ def api_musica():
 def api_musica_audio():
     """A música, para ouvir o trecho na interface (só arquivos de áudio)."""
     return send_file(_arq_musica(request.args.get("caminho")), conditional=True, max_age=0)
+
+
+# --------------------------------------------------------------------------- configurações, perfil de cor, local
+
+def _dir_config_aux() -> Path:
+    return config.arquivo().parent / "previa"
+
+
+@app.get("/api/config")
+def api_config():
+    from dronetools import perfil_cor
+
+    cfg = config.carregar()
+    lut = perfil_cor.lut_dlogm()
+    return jsonify({"config": cfg, "arquivo": str(config.arquivo()), "posicoes": config.POSICOES_MARCA,
+                    "lut_dlogm_achada": str(lut) if lut else None, "resumo": _resumo_marca(),
+                    "existe": {k: bool(config.arquivo_existente(v)) for k, v in
+                               {"marca": cfg["marca"]["arquivo"], "abertura": cfg["vinheta"]["abertura"],
+                                "encerramento": cfg["vinheta"]["encerramento"], "lut_dlogm": cfg["lut_dlogm"],
+                                "fonte_titulo": cfg["fonte_titulo"], "fonte_texto": cfg["fonte_texto"],
+                                "fonte_fina": cfg["fonte_fina"]}.items()},
+                    "pastas": {k: Path(cfg[k]).is_dir() for k in ("pasta_voos", "pasta_luts", "pasta_finais")}})
+
+
+@app.post("/api/config")
+def api_config_salvar():
+    d = request.get_json() or {}
+    try:
+        config.salvar(d.get("mudancas") or {})
+    except (OSError, ValueError) as e:
+        abort(400, f"não consegui salvar: {e}")
+    midia.PASTA_FINAIS = config.pasta_finais()  # os comandos novos leem o arquivo; o servidor atualiza aqui
+    cor.PASTA_LUTS_PADRAO = cor.pasta_luts()
+    return api_config()
+
+
+@app.get("/api/config/marca")
+def api_config_marca():
+    """A marca d'água como vai para o vídeo (preto/fundo claro já transparentes), para conferir."""
+    from dronetools import marca
+
+    arq = config.arquivo_existente(config.carregar()["marca"]["arquivo"])
+    if not arq:
+        abort(404)
+    try:
+        png = marca.preparar(arq, _dir_config_aux())
+    except midia.ErroMidia as e:
+        abort(422, str(e))
+    return send_file(png, mimetype="image/png", max_age=0)
+
+
+@app.get("/api/perfil")
+def api_perfil():
+    """Perfil de cor dos takes do voo (Normal, D-Log M, HLG), detectado e o escolhido à mão."""
+    from dronetools import perfil_cor
+
+    pasta = _pasta(request.args.get("pasta"))
+    r = perfil_cor.resumo_voo(pasta)
+    lut = perfil_cor.lut_dlogm()
+    return jsonify({**r, "nomes": perfil_cor.PERFIS, "lut_dlogm": str(lut) if lut else None})
+
+
+@app.get("/api/local")
+def api_local():
+    from dronetools import local
+
+    pasta = _pasta(request.args.get("pasta"))
+    r = local.do_voo(pasta)
+    if r is None:
+        tri = _ler_json(pasta / midia.PASTA_SAIDA / "triagem" / "triagem.json") or {}
+        sem_gps = not (tri.get("local") or {}).get("lat")
+        abort(404, "este voo não tem GPS (material sem a telemetria da DJI)" if sem_gps
+              else "a base de municípios não está instalada (dronetools/dados/municipios.csv)")
+    return jsonify(r)
 
 
 @app.errorhandler(400)
