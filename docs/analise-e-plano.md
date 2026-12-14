@@ -347,6 +347,9 @@ Colunas: **Acerto** = quanto melhora a escolha/montagem automática; **Prática*
 
 ### 6.2 Fases
 
+> **Desde 13/12/2026**, o que falta segue [plano-de-acao.md](plano-de-acao.md): as Etapas 1 a 5 substituem as Fases F, G
+> e H abaixo.
+
 #### Fase A — Fundamentos e correções rápidas · 8–11 dias
 
 > **Status (29/11/2026): implementada.** Validada numa cópia de Saquarema (re-triar com outros limites manteve as

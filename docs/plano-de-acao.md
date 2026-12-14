@@ -1,0 +1,317 @@
+# Edito Drone — plano de ação
+
+> 13/12/2026. Reúne num plano só tudo o que a análise de estilo e interface encontrou. Nada daqui foi implementado.
+> A ordem abaixo substitui a das Fases F, G e H de [analise-e-plano.md](analise-e-plano.md); o diagnóstico e o
+> histórico das Fases A a E continuam lá. Os nomes de funções são os da versão da Fase E.
+
+## Resumo
+
+São cinco etapas. A primeira protege o que já existe e corrige os dez problemas confirmados. A segunda põe uma
+prévia ao vivo ao lado do storyboard, e com ela as seguintes ficam mais rápidas de avaliar. Depois vêm a escolha das
+cenas, a edição à mão e, por último, o movimento e o enquadramento.
+
+| Etapa | O que muda para você | Sessões |
+|---|---|---|
+| 1. Base segura | A Fase E fica guardada, os dez problemas somem e o histórico do voo sobrevive à perda da `_saida` | 2 |
+| 2. Ver antes de gerar | O vídeo toca ao lado do storyboard, com música e cor, e muda na hora quando você troca uma cena | 2–3 |
+| 3. Escolher melhor | Sem vista repetida, com plano de fechamento e menos pulos entre lugares | 1–2 |
+| 4. Editar à vontade | Ajustar trecho, tirar, inserir, dividir, desfazer; o seu estilo como padrão; tela enxuta | 2–3 |
+| 5. Movimento e enquadramento | Zoom lento nos planos parados e recorte que segue o assunto (Fase F revista) | 1–2 |
+
+São 8 a 12 sessões no total. Uma sessão é uma conversa de trabalho como as que fizeram as Fases A a E, mais o seu
+teste num vídeo de verdade. É estimativa: as Etapas 2 e 4 têm mais tela do que qualquer fase anterior.
+
+## Decisões
+
+Sigo com a coluna do meio se você não disser o contrário. Só a primeira precisa do seu ok antes de começar.
+
+| Assunto | O que vou fazer | Alternativa |
+|---|---|---|
+| Fase E (21 arquivos sem commit) | Commit na branch dela e entrada na `main` | Nenhuma boa: as etapas partem dessa versão |
+| Vídeo marcado ★ postado | Nunca é sobrescrito; gerar de novo cria a versão seguinte | Perguntar a cada vez |
+| Vídeo não postado | Continua sendo sobrescrito, porque o disco tem só 8,4 GB livres | Guardar todas as versões |
+| Vista repetida | O automático evita; se foi você quem pôs a cena, só aviso | Bloquear sempre |
+| Faltam cenas para a duração pedida | Proponho um vídeo mais curto; repetir cena só se você pedir | Repetir sem avisar, como hoje |
+| Estilo padrão | O que você usa: 35 s, planos de 3 a 8 s, 24 fps, look dramático com a LUT CityScape a 0,7 | Sem a LUT (ela só entrou no vídeo mais recente) |
+| Tamanho do storyboard | Lista fechada: ordem, troca, trava, duração, trecho, tirar, inserir, dividir, desfazer | Editor de linha do tempo completo |
+
+---
+
+## Etapa 1 — Base segura · 2 sessões
+
+**1.0 Guardar a Fase E.** Está pronta e testada (112 testes), mas só existe como arquivos sem commit na worktree
+`fase-d-plano-3f5981`. Rodar os testes, fazer o commit na branch dela, juntar com a `main` (a simulação não deu
+conflito) e enviar. Este plano vai junto, e `analise-e-plano.md` ganha um aviso apontando para cá.
+
+A primeira sessão vai de 1.0 a 1.11; a segunda cuida do resto.
+
+### Os dez problemas
+
+| # | Hoje | Correção | Onde |
+|---|---|---|---|
+| 1.1 | "Gerar vídeo" de novo sobrescreve o vídeo ★ postado e apaga a marca | Versão postada não é refeita: salva como a próxima e avisa | `montagem.renderizar_montagem`, `montagem.proxima_versao` |
+| 1.2 | Com acento na pasta ou no nome do take, não há miniaturas nem comparação entre cenas | Ler e gravar imagens com `np.fromfile` e `tofile`, que aceitam acento; refazer as miniaturas dos voos já triados | `triagem.analisar`, `montagem._hist`, `vertical._quadros_da_cena` |
+| 1.3 | O formulário ignora o storyboard salvo; se ele não tem edição sua, "Gerar vídeo" remonta tudo sem avisar | Ao abrir o voo, o formulário assume música, trecho, duração, planos, fps e rampa do storyboard | `app.js`: `carregarStoryboard`, `aplicarFormato` |
+| 1.4 | "Vídeos prontos" perde o vídeo que você renomeia ou muda de pasta | Identificador dentro do MP4 e no `montagem.json`; os antigos são achados pela data e pela duração | `montagem.juntar`, `app._arqs_finais`, `app._montagens_por_final` |
+| 1.5 | Dois botões com o mesmo `id`: "Comparar todos os looks" não compara os looks e "Comparar lado a lado" não responde | Um `id` para cada; teste que acusa repetição | `index.html`, `app.js` |
+| 1.6 | Speed ramp ligado não faz nada: nenhuma das 44 cenas aprovadas do Paraty passa no limite | Limite relativo ao voo, e o storyboard diz quantos planos ganharam a rampa | `montagem._lenta`, `montagem._pico` |
+| 1.7 | Com o vídeo antigo aberto no player, a troca final falha com a pasta de trabalho já trocada | Trocar o vídeo primeiro, com novas tentativas; se continuar preso, salvar como versão nova. "Apagar" avisa em vez de dar erro | `montagem.renderizar_montagem`, `app.api_final_apagar` |
+| 1.8 | Plano que passa do fim do arquivo sai curto e sem erro | Contar os quadros de cada plano; se faltar, erro com o número do plano e a cena | `montagem.renderizar_plano` |
+| 1.9 | Se o programa fecha no meio de uma tarefa, a página continua mostrando o tempo restante | Depois de três consultas sem resposta, a tarefa aparece como interrompida; quando ele volta, a página se atualiza | `app.js`: `acompanhar` |
+| 1.10 | Um `triagem.json` corrompido derruba a página do voo | Usar o `triagem.anterior.json` e avisar; erro inesperado responde com mensagem legível | `projeto.carregar_triagem`, `app.erro` |
+
+### Também nesta etapa
+
+**1.11 Gabarito que ensina.** Quando você troca uma cena, hoje só fica registrada a que entrou. Passa a registrar
+também a que saiu, a posição, o papel do plano e as duas notas. Vem cedo porque o que não é registrado se perde.
+`app.api_plano_editar`, `gabarito.registrar`.
+
+**1.12 Histórico fora do voo.** Triagem, escolhas, storyboards e montagens ganham cópia em
+`%APPDATA%\Edito Drone\voos`. Dois dos três voos já perderam isso quando a `_saida` foi apagada. No Paraty são 16
+arquivos, 0,03 MB compactados por cópia, mais uns 2 MB de análise uma única vez. O voo é reconhecido pelos nomes e
+tamanhos dos takes, mesmo com a pasta renomeada. Ao abrir um voo sem `_saida`, o programa oferece restaurar, e nunca
+grava por cima de uma que exista. Módulo novo `historico.py`.
+
+**1.13 Testes que faltam.** A interface não tem nenhum. Trazer o modelo de `tests/test_interface.py` do Edito Games
+(rotas com um voo temporário, sem ffmpeg) e conferir `id` repetido ou inexistente na página. O teste com voos reais
+está sendo pulado, porque os dois voos de referência perderam a `_saida`: passa a usar o Paraty.
+
+**1.14 Acertos pequenos.** Enquadramento gravado com segurança (`vertical.salvar_planos`); "Salvar trecho" liberado
+durante o render; abrir o programa duas vezes leva à janela que já existe; Takes soltos não refaz o que já exportou; a
+cor de um voo não vaza para o próximo; o caminho do storyboard, hoje partido em duas linhas, no README.
+
+*Pronto quando:* cada um dos dez problemas tem um teste que falha hoje e passa depois; os vídeos renomeados do Paraty
+aparecem na lista; e uma cópia do voo sem `_saida` volta inteira pelo histórico.
+
+---
+
+## Etapa 2 — Ver antes de gerar · 2 a 3 sessões
+
+Nos quatro últimos vídeos do Paraty você renderizou 20 prévias e esperou mais de 8 minutos por elas. A meta é zero.
+
+**2.1 Prévia ao vivo.** O navegador toca as versões leves dos takes na ordem do storyboard, com a música por cima.
+Mudou um plano, a prévia muda na hora e continua do mesmo ponto.
+
+- O servidor manda a lista pronta (take, início, duração, velocidade, recorte, cor e título), calculada pelas mesmas
+  funções do render. A página só toca, e assim a prévia e o vídeo final não divergem. Rota `/api/previa`, módulo novo
+  `previa.py`.
+- O player vem do Edito Games (`web/app.js`, objeto `PV`): dois vídeos que se revezam, um tocando e o outro já parado
+  no próximo plano. Aqui quem manda no tempo é a música, porque os cortes são na batida.
+- A cor é a do render: uma tabela gerada pela própria `cor.cadeia_cor` em 0,1 s e aplicada por WebGL. No teste, a
+  diferença média ficou abaixo de 1 em 255. O escurecimento das bordas é aplicado à parte.
+- Trocar o look ou a LUT passa a aparecer na hora no vídeo (era o item CO4 do plano antigo).
+- As versões leves são geradas em segundo plano depois da triagem, começando pelos takes do storyboard: cerca de
+  3 min e 0,2 a 0,3 GB num voo como o Paraty. Limite de 2 GB somando os voos, apagando as mais antigas.
+- A abertura e o encerramento em vídeo ficam de fora; a prévia só avisa que eles entram.
+
+**2.2 Fita do vídeo.** Uma faixa com os planos proporcionais à duração. Clicar toca dali; planos travados e planos com
+aviso aparecem marcados.
+
+**2.3 Candidatas à vista.** Ao selecionar um plano, as opções aparecem logo abaixo, com miniatura e motivo. Passar o
+mouse toca, clicar troca. `montagem.sugestoes` já devolve até 24, a melhor primeiro: falta a tela. Hoje a troca é às
+cegas (no último vídeo, seis cliques em ↻ em 14 segundos no mesmo plano).
+
+**2.4 Conferência antes de gerar.** Lista curta em que cada aviso leva ao plano: cena repetida, vista repetida, cena ⛔,
+plano parado, material curto, título fora da área segura, duração além do limite do formato, rampa pedida e não
+aplicada, espaço em disco. Aproveita `gametools/revisao.py` do Edito Games.
+
+**2.5 Conferência depois de gerar.** Duração, quadros, volume, pico de som e trechos pretos ou congelados, com o
+resultado no cartão do vídeo. Corrige também o pico: um dos 14 vídeos passou de 0 dB (+0,8). Entra um limitador em
+`montagem.audio_final`, medido depois da compressão.
+
+**2.6 Storyboard em cima.** A prévia e o storyboard sobem para o topo da aba, e as opções descem para grupos que abrem
+e fecham. O restante da tela fica para a Etapa 4.
+
+**Testes:** as peças de `/api/previa` batem com o plano renderizado; a cor fica a menos de 2 em 255 do render; os
+cortes tocados no navegador ficam a menos de 80 ms da batida; a conferência acusa um vídeo defeituoso de propósito.
+
+*Pronto quando:* você monta, ouve, troca cenas e aprova um vídeo do Paraty sem renderizar nenhuma prévia, e o vídeo
+final sai igual ao que tocou.
+
+---
+
+## Etapa 3 — Escolher melhor · 1 a 2 sessões
+
+A meta é você trocar menos cenas à mão. Os itens 3.1 a 3.5 foram testados no Paraty. Como é um voo só, antes de fixar os
+pesos convém triar de novo Saquarema (34 takes) e Trilhão (33), em cópias.
+
+**3.1 Sem vista repetida.** Hoje a semelhança vem da cor da miniatura e erra para os dois lados. Passa a vir da
+telemetria: posição, altura, direção e inclinação da câmera. Em seis versões de cada recorte, o "cachu" caiu de 5 pares
+repetidos para 2 e o "praia" de 3 para nenhum, com a nota média das cenas praticamente igual. Uma segunda checagem, só
+no pedaço usado de cada cena, cuida dos que sobram. Sem telemetria, como no Trilhão, vale a comparação de hoje. Módulo
+novo `vista.py`, usado por `montagem.ranking`, `montagem.sugestoes` e pela conferência.
+
+**3.2 Poucas cenas, vídeo mais curto.** Quando faltam cenas, `montagem._completar` repete sem avisar. Passa a propor a
+maior duração que não repete. Com a regra nova, o "praia" não enche 35 s sem repetir cena em nenhuma de seis versões;
+perto de 32 s uma repete, e com 23 s nenhuma. Só alongar os planos não basta: no "praia", cinco das seis ainda repetem.
+
+**3.3 Plano de fechamento.** O último plano ganha papel próprio, como o gancho: cena calma, de boa nota e com manobra
+que encerra (recuo, subida, vista de cima). Em três dos quatro vídeos do Paraty que você editou, o final foi mexido à
+mão e terminou na mesma cena, a c056. Com uma nota simples de fechamento, ela fica em 3º entre 43 candidatas. É uma
+cena só: os pesos se confirmam com os seus próximos vídeos. `montagem._papeis`, `montagem._atribuir`.
+
+**3.4 Menos pulos entre lugares.** O GPS separa o Paraty em quatro lugares, e em quatro versões automáticas o vídeo
+muda de lugar em 33 de 53 cortes. Um custo pequeno em `montagem.custo_vizinhos` baixa para 25 quase sem mexer no
+casamento com a música; um custo alto baixa para 16, mas piora esse casamento. Por isso o padrão usa o pequeno, e a
+opção "por lugar" usa o alto, para vídeo de viagem.
+
+**3.5 Recortes sugeridos.** Cada lugar vira uma sugestão de recorte, criada com um clique (`recortes.criar`). O seu
+"cachu" é um dos lugares, e o "praia" são 5 dos 6 takes de outro.
+
+**3.6 Luz entre vizinhos.** Custo pequeno para salto de brilho e de temperatura de cor entre planos seguidos. Ainda não
+foi testado: medir antes de ligar.
+
+**3.7 Laboratório que lê o storyboard.** Com os registros do 1.11, medir quantas das suas trocas cada regra nova teria
+evitado. `laboratorio.confronto_gabarito`.
+
+*Pronto quando:* seis versões do voo inteiro e de cada recorte saem sem vista repetida, ou com aviso; e você mantém o
+último plano sugerido em pelo menos 2 de 3 vídeos.
+
+---
+
+## Etapa 4 — Editar à vontade · 2 a 3 sessões
+
+**4.1 Ajustar o trecho.** Deslizar o pedaço usado dentro da cena, arrastando ou com Alt + setas (0,5 s). A duração e a
+batida não mudam. O início escolhido por você precisa ficar marcado como manual, senão `montagem._encaixar` pode
+desfazê-lo na edição seguinte.
+
+**4.2 Tirar, inserir e dividir.** `montagem.recalcular` já refaz a linha do tempo a partir das batidas de cada plano,
+então são ações novas em `app.api_plano_editar`. Ao tirar, o plano vizinho ocupa o tempo, e o final da música não muda.
+Inserir é dividir um plano em dois e escolher a cena do segundo.
+
+**4.3 Desfazer e refazer.** Ctrl+Z e Ctrl+Y nas últimas 50 edições, guardadas ao lado do storyboard. Continuam valendo
+depois de fechar o programa.
+
+**4.4 Estilos.** Arquivos em `estilos/` com duração, planos, fps, look, LUT, rampa, ordem e modelo de título, conferidos
+na leitura como em `gametools/estilo.py` do Edito Games. Saem três: Cinematográfico (o que você usa), Batida (o padrão
+de hoje) e Viagem (por lugar), além do botão "Salvar como meu padrão". Hoje um voo novo abre com 20 s, planos de 1,5 a
+3,5 s e 30 fps; os seus três últimos vídeos têm 35 a 60 s, planos de 2 a 8 s e 24 fps.
+
+**4.5 Tela enxuta.** A aba tem 31 controles fixos e mais 6 botões por plano: 121 num vídeo de 15 planos. Ficam à vista
+cenas, formato, estilo, música, duração e título; o resto vai para "Mais opções". Os botões do plano ganham nome e
+aparecem só no plano selecionado. As miniaturas seguem a proporção do vídeo.
+
+**4.6 Atalhos.** Espaço toca, setas mudam de plano, + e − mudam as batidas, T trava, Del tira, `?` mostra a lista.
+
+*Pronto quando:* você edita um vídeo inteiro sem sair da aba, qualquer ação volta com Ctrl+Z e um voo novo abre no seu
+estilo.
+
+---
+
+## Etapa 5 — Movimento e enquadramento · 1 a 2 sessões
+
+A Fase F original previa um detector de objetos pesado. Os voos mudaram a conta: 93 dos 110 takes já são verticais, e
+neles não há recorte a seguir. Os 17 horizontais são todos de Saquarema. Se você for continuar filmando na vertical, os
+itens 5.2 e 5.3 podem esperar.
+
+**5.1 Zoom lento nos planos parados.** Cerca de um em cada quatro planos quase não se move. Entra uma aproximação de até
+6% ao longo do plano, sem perda, porque o 4K vertical tem o dobro da resolução do Reels. Das três formas testadas no
+ffmpeg, o filtro `perspective` foi a mais suave e custa uns 4,5 s a mais por plano de 4 s. Liga e desliga por plano, e a
+prévia ao vivo mostra.
+
+**5.2 Seguir o assunto.** Para takes horizontais em formato vertical. Você clica no assunto, o programa acompanha e
+suaviza o caminho. Sem rede neural: aproveita a suavização de `gametools/acompanhar.py` do Edito Games e grava em
+`pontos`, que `vertical._expr_x` já sabe renderizar.
+
+**5.3 Espaço à frente e pontos à mão.** O recorte se desloca para o lado em que a imagem anda (RC2), e você pode marcar
+no player onde fica o centro em cada momento (RC3).
+
+**5.4 Nivelar o horizonte: medir antes.** A telemetria não mostra inclinação em nenhuma das 44 cenas aprovadas (no
+máximo 0,1°), mas ela não enxerga um gimbal descalibrado. Medir a linha do horizonte na imagem de dez cenas; se nenhuma
+passar de 0,5°, o item sai do plano.
+
+*Pronto quando:* um plano parado ganha movimento sem tremor visível, e nos takes horizontais de Saquarema o assunto
+marcado não sai do quadro 9:16.
+
+---
+
+## Depois: Fases G e H
+
+| Item | Começa quando |
+|---|---|
+| Nota personalizada e cenas parecidas por IA (N4, N5) | O gabarito tiver umas 100 trocas com a cena que saiu. Só fica se o laboratório mostrar ganho |
+| Fila de render e pacote de formatos (UI3) | Você gerar o mesmo vídeo em vários formatos com frequência |
+| Importador do cartão SD (N7) | Houver espaço no disco |
+| Legenda e hashtags (N11), relatório do voo (N8), mapa (N9), hyperlapse (N10), exportar a linha do tempo (N12), transições (MO11), sugestão de look (CO5) | Você pedir |
+| Estabilização (N13) | Fora do plano: o gimbal já resolve |
+
+## O que depende de você
+
+- O ok para o commit da Fase E e, no fim de cada etapa, para a entrada na `main`.
+- Editar um vídeo de verdade ao fim de cada etapa.
+- Espaço no disco: restam 8,4 GB de 237. Em 30/11 havia um F: de 2 TB vazio, hoje desconectado; levar os voos antigos
+  para ele resolve.
+- Pendências da Fase E: um voo em D-Log M, para provar a cor, e o ok para baixar a lista de municípios do IBGE (botão
+  📍).
+- O teste cego da Fase D fica mais fácil depois da Etapa 2, porque não precisa renderizar as duas versões.
+
+## Como cada etapa roda
+
+1. Branch nova a partir da `main`.
+2. Primeiro o teste que mostra o problema, depois a correção.
+3. Validação numa cópia do Paraty; o voo real é só leitura.
+4. Números antes e depois, na tabela abaixo.
+5. Você edita um vídeo. Com o seu ok, commit, entrada na `main` e status atualizado aqui.
+
+O padrão é uma etapa por vez. As Etapas 2 e 3 mexem quase só em partes diferentes (tela e motor) e podem andar juntas se
+você tiver pressa.
+
+## Como medir
+
+| Medida | Hoje | Meta |
+|---|---|---|
+| Prévias renderizadas por vídeo pronto | 5 | 0 |
+| Cenas trocadas à mão no storyboard | 18 em 4 vídeos | Metade |
+| Final mexido à mão | 3 de 4 vídeos | 1 de 3 |
+| Pares com a mesma vista em seis versões | 5 no "cachu", 3 no "praia" | 0, ou com aviso |
+| Planos com speed ramp, quando pedido | 0 de 29 | Pelo menos 1 por vídeo, ou aviso do motivo |
+| Controles à vista na aba, com 15 planos | 121 | Até 40 |
+| Vídeos com pico de som acima de 0 dB | 1 de 14 | 0 |
+| Voos sem histórico | 2 de 3 | 0 |
+
+## Riscos
+
+| Risco | O que fazer |
+|---|---|
+| Disco cheio no meio de um render | Limite para as versões leves e checagem de espaço antes de gerar (2.1, 2.4) |
+| Prévia diferente do vídeo final | As mesmas funções alimentam as duas, e um teste compara peça por peça |
+| Pesos ajustados a um voo só | Triar de novo Saquarema e Trilhão antes de fixar os da Etapa 3 |
+| O storyboard virar um editor completo e não terminar | A lista de ações das Decisões é o limite |
+| `app.js` crescer demais (1.363 linhas) | O que é novo vai para arquivos próprios, como `web/previa.js` |
+
+---
+
+## Apêndice A — testes que embasam o plano
+
+Feitos em 13/12/2026 com o código da Fase E, sobre uma cópia dos dados do Paraty; os takes originais só foram lidos.
+
+| Pergunta | Resultado |
+|---|---|
+| A prévia ao vivo consegue mostrar a cor do render? | Sim. Tabela de 25³ em 0,1 s, com diferença média de 0,7 a 0,9 em 255; sem a cor, a diferença é de 10 a 14 |
+| Quanto custam as versões leves? | 34 takes com cena aprovada somam 944 s: cerca de 3 min para gerar. Há um quadro-chave a cada 0,5 s, bom para saltar |
+| A telemetria evita vista repetida? | Em seis versões: "cachu" de 5 para 2 pares, "praia" de 3 para 0, voo inteiro já em 0. Nota média entre −0,10 e +0,05 |
+| Encurtar resolve a falta de cenas? | "Praia": 6 de 6 versões repetem cena com 35 s, 1 de 6 com 32 s e nenhuma com 23 s |
+| Dá para prever o seu fechamento? | A c056 fica em 3º de 43 no voo e em 3º de 10 no recorte |
+| Agrupar por lugar estraga a música? | Custo 0,1: de 33 para 25 trocas, e a correlação entre música e movimento cai no máximo 0,07. Custo 0,3: 16 trocas, e ela cai até 0,32 |
+| Que limite faz o speed ramp funcionar? | Com 1 %/s (hoje), nenhuma cena; com 2, quatro; com 3, seis das 44 |
+| Qual zoom lento é mais suave? | Variação entre quadros: `perspective` 0,04 px, escala por quadro 0,10, `zoompan` 0,21 |
+| Dá para reconhecer vídeos renomeados? | Sim, 3 de 3: mesma duração e até 8 s de diferença na data. O segundo candidato fica a mais de 9 minutos |
+| Quanto pesa o histórico de um voo? | 16 arquivos, 0,31 MB (0,03 compactado), mais 1,8 MB de análise e telemetria |
+| Conferir o render atrasa muito? | Contar os quadros de um plano leva 0,06 s; ler o identificador do MP4, 0,05 s |
+
+## Apêndice B — onde entrou cada ponto da análise
+
+| Ponto | Itens |
+|---|---|
+| Dez problemas confirmados | 1.1 a 1.10 |
+| Histórico, gabarito e testes de interface | 1.11 a 1.13, 3.7 |
+| Prévia ao vivo, candidatas e conferências | 2.1 a 2.6 |
+| Vista repetida | 2.4, 3.1 |
+| Poucas cenas | 3.2 |
+| Fechamento | 3.3 |
+| Ordem por lugar e luz, recortes por GPS | 3.4 a 3.6 |
+| Trecho, tirar, inserir, dividir e desfazer | 4.1 a 4.3 |
+| Padrão diferente do seu estilo | 4.4 |
+| Tela carregada e atalhos | 2.6, 4.5, 4.6 |
+| Planos parados e Fase F | 5.1 a 5.4 |
+| Fases G e H | Depois |
