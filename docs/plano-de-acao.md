@@ -1,7 +1,7 @@
 # Edito Drone — plano de ação
 
 > 13/12/2026. Reúne num plano só tudo o que a análise de estilo e interface encontrou.
-> **Situação (14/12/2026):** Etapa 1 em andamento, com 1.0 a 1.12 prontos e testados; faltam 1.13 e 1.14.
+> **Situação (14/12/2026):** Etapa 1 pronta e testada (1.0 a 1.14). A próxima é a Etapa 2.
 > A ordem abaixo substitui a das Fases F, G e H de [analise-e-plano.md](analise-e-plano.md); o diagnóstico e o
 > histórico das Fases A a E continuam lá. Os nomes de funções são os da versão da Fase E.
 
@@ -89,6 +89,18 @@ está sendo pulado, porque os dois voos de referência perderam a `_saida`: pass
 **1.14 Acertos pequenos.** Enquadramento gravado com segurança (`vertical.salvar_planos`); "Salvar trecho" liberado
 durante o render; abrir o programa duas vezes leva à janela que já existe; Takes soltos não refaz o que já exportou; a
 cor de um voo não vaza para o próximo.
+
+> **Feito em 14/12/2026:** 1.13 e 1.14. O teste com voos reais usa o Paraty e confere que não grava nada nele; os
+> testes de `id` na página já tinham vindo com o 1.5. Testes novos em `tests/test_acertos.py`: os seis falham no código
+> anterior. Ajustes de cada um:
+> - "Salvar trecho": o servidor já aceitava durante o render, mas a página travava o botão. Agora fica livre.
+> - Abrir de novo: em vez de subir outro servidor na porta seguinte, abre a página do que já está rodando.
+> - Takes soltos: guarda a assinatura de cada take em `exportados.json`; um take interrompido não fica pela metade.
+> - Cor: um voo sem cor própria começa com a última cor que você escolheu, e não com a do voo aberto antes. Um ajuste
+>   pendente é gravado no voo de onde saiu.
+>
+> Conferidos no navegador, numa cópia do Paraty: "Salvar trecho" com render rodando, cor ao trocar de voo e a
+> segunda abertura (sai em meio segundo).
 
 *Pronto quando:* cada um dos dez problemas tem um teste que falha hoje e passa depois; os vídeos renomeados do Paraty
 aparecem na lista; e apagar a `_saida` de um voo não perde nenhuma escolha.

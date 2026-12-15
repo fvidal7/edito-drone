@@ -6,6 +6,7 @@ const enc = encodeURIComponent;
 const guardado = (k, padrao) => { try { const v = localStorage.getItem(k); return v === null ? padrao : JSON.parse(v); } catch { return padrao; } };
 const guardar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
 
+const COR_PADRAO = { look: "natural", intensidade: 1, lut: "", lut_intensidade: 0.7 };
 const E = {
   pasta: guardado("pasta", ""),
   voo: null,
@@ -13,7 +14,7 @@ const E = {
   filtro: "todas",
   ordem: guardado("t-ordem", "voo"),
   formato: guardado("formato", "reels"),
-  cor: guardado("cor", { look: "natural", intensidade: 1, lut: "", lut_intensidade: 0.7 }),
+  cor: { ...COR_PADRAO, ...guardado("cor", {}) },
   sb: null,        // storyboard (rascunho do plano) do formato atual (do recorte, se houver um escolhido)
   recorte: "",     // recorte escolhido ("" = triagem geral): vale para Triagem, Gerar vídeo e Takes
   aposJob: null,
@@ -83,6 +84,7 @@ async function iniciar() {
 }
 
 async function escolherVoo(pasta) {
+  enviarProjeto();  // o que ficou pendente é do voo que está saindo
   E.pasta = pasta; guardar("pasta", pasta);
   const sel = $("#sel-voo");
   if (pasta && ![...sel.options].some(o => o.value === pasta)) sel.add(new Option(pasta.split("\\").pop(), pasta));
@@ -122,20 +124,29 @@ function aplicarProjeto(p) {
     $("#m-" + k).value = p[k] ?? padrao;
   }
   $("#c-perfil").value = p.perfil_cor || "auto";
-  if (p.cor) { E.cor = { ...E.cor, ...p.cor }; sincronizarCor(); }
+  // a cor gravada neste voo; num voo sem cor, a última que você escolheu (e não a do voo aberto antes)
+  E.cor = { ...COR_PADRAO, ...(p.cor || guardado("cor", {})) };
+  if ($("#looks").children.length) sincronizarCor();  // antes de montar a aba, montarCor sincroniza
   analisarMusica();
 }
-let projetoT, projetoPend = {};
+// os ajustes esperam 400 ms para irem juntos; cada lote pertence a um voo, e trocar de voo envia o lote na hora
+let projetoT, projetoPend = {}, projetoPasta = null;
+function enviarProjeto() {
+  clearTimeout(projetoT);
+  const pasta = projetoPasta, ajustes = projetoPend;
+  projetoPend = {};
+  if (!pasta || !Object.keys(ajustes).length) return;
+  api("/api/projeto", { pasta, ajustes })
+    .then(p => { if (E.voo && E.pasta === pasta) E.voo.projeto = p; })
+    .catch(e => aviso(e.message));
+}
 function salvarProjeto(ajustes) {
   if (!E.pasta) return;
+  if (projetoPasta !== E.pasta) enviarProjeto();
+  projetoPasta = E.pasta;
   Object.assign(projetoPend, ajustes);
   clearTimeout(projetoT);
-  const pasta = E.pasta;
-  projetoT = setTimeout(async () => {
-    const corpo = { pasta, ajustes: projetoPend }; projetoPend = {};
-    try { const p = await api("/api/projeto", corpo); if (E.voo && E.pasta === pasta) E.voo.projeto = p; }
-    catch (e) { aviso(e.message); }
-  }, 400);
+  projetoT = setTimeout(enviarProjeto, 400);
 }
 
 // ------------------------------------------------------------------ abas
@@ -1381,11 +1392,14 @@ async function rodar(comando, opcoes, depois) {
   } catch (e) { aviso(e.message); }
 }
 let poll;
+// travados durante uma tarefa: o que dispara outra tarefa. Salvar trecho e Liberar espaço têm as regras deles
+const DURANTE_TAREFA = "button.pri:not(#ed-salvar):not(#esp-apagar), #bt-previa, #bt-montar, #bt-regerar";
+const DEPOIS_TAREFA = "button.pri:not(#ed-salvar):not(#esp-apagar), #bt-montar";
 const ETAPAS = { analise: "analisando", planos: "planos", audio: "áudio", juntar: "juntando", takes: "takes" };
 function acompanhar(j) {
   const t = $("#tarefa");
   t.classList.remove("oculto", "ok", "falhou");
-  $$("button.pri, #bt-previa, #bt-montar, #bt-regerar").forEach(b => b.disabled = true);
+  $$(DURANTE_TAREFA).forEach(b => b.disabled = true);
   clearInterval(poll);
   const atualizar = j => {
     const previa = j.log.some(l => l.includes("prévia rápida"));
@@ -1402,7 +1416,7 @@ function acompanhar(j) {
     log.textContent = j.log.join("\n"); if (noFim) log.scrollTop = log.scrollHeight;
     if (!j.rodando && j.codigo !== null) {
       clearInterval(poll);
-      $$("button.pri, #bt-montar").forEach(b => b.disabled = false);
+      $$(DEPOIS_TAREFA).forEach(b => b.disabled = false);
       renderStoryboard();
       $("#bt-cancelar").classList.add("oculto");
       if (j.codigo === 0) {
@@ -1435,7 +1449,7 @@ function acompanhar(j) {
         clearInterval(poll); E.aposJob = null;
         if (r.rodando) return acompanhar(r);
         t.classList.add("oculto"); t.classList.remove("falhou");
-        $$("button.pri, #bt-montar").forEach(b => b.disabled = false);
+        $$(DEPOIS_TAREFA).forEach(b => b.disabled = false);
         aviso(`O Edito Drone foi fechado no meio da tarefa "${nome}". Comece de novo: o que já tinha sido feito é reaproveitado.`, "erro", 12000);
         return carregarVoo();
       }

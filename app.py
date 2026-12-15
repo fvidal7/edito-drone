@@ -6,6 +6,7 @@ Os vídeos originais nunca são escritos.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import socket
@@ -1133,17 +1134,56 @@ def erro(e):
     return jsonify({"erro": f"erro inesperado: {type(e).__name__}: {e}"}), 500
 
 
-def _porta_livre(inicial: int = 8765) -> int:
+@app.get("/api/ola")
+def api_ola():
+    """Resposta que identifica o programa: abrir de novo leva a esta janela em vez de abrir outra."""
+    return jsonify({"programa": NOME_PROGRAMA})
+
+
+NOME_PROGRAMA = "Edito Drone"
+
+
+def _e_o_edito(porta: int) -> bool:
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{porta}/api/ola", timeout=1.5) as r:
+            return json.loads(r.read().decode("utf-8")).get("programa") == NOME_PROGRAMA
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def _porta(inicial: int = 8765) -> tuple[int, bool]:
+    """(porta, já aberto): a do Edito Drone que já está rodando, ou a primeira livre."""
+    livre = None
     for p in range(inicial, inicial + 20):
-        with socket.socket() as s:
-            if s.connect_ex(("127.0.0.1", p)) != 0:
-                return p
-    raise RuntimeError("nenhuma porta livre")
+        with socket.socket() as s:  # reservar é instantâneo; conectar numa porta fechada leva 2 s no Windows
+            try:
+                s.bind(("127.0.0.1", p))
+                ocupada = False
+            except OSError:
+                ocupada = True
+        if ocupada and _e_o_edito(p):
+            return p, True
+        if not ocupada and livre is None:
+            livre = p
+    if livre is None:
+        raise RuntimeError("nenhuma porta livre")
+    return livre, False
 
 
 if __name__ == "__main__":
-    porta = int(sys.argv[sys.argv.index("--porta") + 1]) if "--porta" in sys.argv else _porta_livre()
+    ja_aberto = False
+    if "--porta" in sys.argv:
+        porta = int(sys.argv[sys.argv.index("--porta") + 1])
+    else:
+        porta, ja_aberto = _porta()
     url = f"http://127.0.0.1:{porta}"
+    if ja_aberto:
+        print(f"O Edito Drone já está aberto em {url}: abrindo a mesma página.")
+        if "--sem-navegador" not in sys.argv:
+            webbrowser.open(url)
+        sys.exit(0)
     print(f"Edito Drone em {url}  (feche esta janela para encerrar)")
     if "--sem-navegador" not in sys.argv:
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()

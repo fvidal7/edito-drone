@@ -1,16 +1,19 @@
 """Regressão com voos reais: reavaliar o cache com os parâmetros gravados tem que reproduzir o
 triagem.json (mesmas cenas, mesmos limites, mesma escolha). Só lê; nada é gravado nos voos.
 
-Voos usados: os da variável EDITO_VOOS (pastas separadas por ';'); sem ela, os dois voos de referência
-em Documents\\Drone, se existirem. Sem nenhum voo disponível, o teste é pulado.
+Voos usados: os da variável EDITO_VOOS (pastas separadas por ';'); sem ela, os voos de referência em
+Documents\\Drone que ainda têm a triagem e a análise (o Paraty, desde que os outros dois perderam a _saida). Sem
+nenhum voo disponível, o teste é pulado.
 """
 import os
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from dronetools import laboratorio, midia
+from dronetools import laboratorio, midia, projeto
 
-PADRAO = [Path.home() / "Documents" / "Drone" / "capturas" / "saopedro-saquarema",
+PADRAO = [Path.home() / "Documents" / "Drone" / "CENEGED" / "Paraty",
+          Path.home() / "Documents" / "Drone" / "capturas" / "saopedro-saquarema",
           Path.home() / "Documents" / "Drone" / "trilhao_padroeira"]
 
 
@@ -20,6 +23,12 @@ def _voos() -> list[Path]:
     # só voos já divididos em _edicao e _saida, e com a análise: o teste não mexe em voo antigo
     return [v for v in voos if (v / midia.PASTA_EDICAO / "triagem" / "triagem.json").exists()
             and (v / midia.PASTA_SAIDA / "triagem" / "cache").is_dir()]
+
+
+def _retrato(voo: Path) -> dict[str, tuple]:
+    """Tamanho e data de tudo o que o teste poderia gravar no voo."""
+    return {str(f): (f.stat().st_size, f.stat().st_mtime_ns)
+            for p in (midia.PASTA_EDICAO, midia.PASTA_SAIDA) for f in (voo / p).rglob("*") if f.is_file()}
 
 
 def _assinatura(cenas):
@@ -40,7 +49,10 @@ class RegressaoVoos(unittest.TestCase):
             self.skipTest("nenhum voo triado disponível (defina EDITO_VOOS)")
         for voo in voos:
             with self.subTest(voo=voo.name):
-                r = laboratorio.reavaliar(voo)
+                antes = _retrato(voo)
+                with mock.patch.object(projeto, "preparar", return_value=0):  # nem o LEIA-ME
+                    r = laboratorio.reavaliar(voo)
+                self.assertEqual(_retrato(voo), antes, "o teste gravou no voo")
                 if r["sem_cache"]:
                     self.skipTest(f"{voo.name}: {len(r['sem_cache'])} arquivos sem cache")
                 novo, atual = _assinatura(r["cenas"]), _assinatura(r["doc_atual"]["cenas"])

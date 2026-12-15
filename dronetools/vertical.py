@@ -183,7 +183,7 @@ def salvar_planos(arq: Path, planos: dict) -> None:
                        "ponha 'manual': true para não ser recalculado."),
         "cenas": planos,
     }
-    arq.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+    projeto.gravar_json(arq, doc)  # num temporário e troca: uma queda no meio não estraga os planos manuais
 
 
 def posicao(plano: dict, t: float) -> float:

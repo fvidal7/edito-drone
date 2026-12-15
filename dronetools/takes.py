@@ -7,11 +7,15 @@ formato:
 """
 from __future__ import annotations
 
+import os
 import time
 from pathlib import Path
 
 from . import cor, midia, montagem, progresso, projeto, recortes, vertical
 from .cor_preview import balanco_branco, carregar_triagem, gamas_normalizacao
+
+
+FEITOS = "exportados.json"  # nome do take -> assinatura do que foi renderizado (igual = não refaz)
 
 
 def executar(pasta: Path, formato: str, ids: list[str] | None, trat: cor.Tratamento | None, uhd: bool,
@@ -57,6 +61,9 @@ def executar(pasta: Path, formato: str, ids: list[str] | None, trat: cor.Tratame
     cache = pasta / midia.PASTA_SAIDA / "triagem" / "cache"
     gamas = gamas_normalizacao(doc["cenas"]) if normalizar else {}
     wbs = balanco_branco(doc["cenas"], cache) if normalizar else {}
+    arq_feitos = destino_dir / FEITOS
+    feitos = projeto.ler_json_ou_nada(arq_feitos) or {}
+    pulados = 0
     print(f"exportando {len(cenas)} takes ({total:.0f}s, ~{estimado / 1e9:.1f} GB) em {destino_dir}"
           + (f", cor: {trat.rotulo()}" if trat else ""))
     t0 = time.time()
@@ -72,9 +79,24 @@ def executar(pasta: Path, formato: str, ids: list[str] | None, trat: cor.Tratame
         if em_916:
             pv = vertical.plano_da_cena(planos_v, c) or vertical.planejar(c, midia.probe(pasta / c["arquivo"]), cache, "fixo")
         nome = f"{c['id']}_{Path(c['arquivo']).stem}_{'9x16' if em_916 else '16x9'}.mp4"
-        tp = time.time()
-        montagem.renderizar_plano(pasta, p, fmt, pv, trat, destino_dir / nome, [], q_v if em_916 else q_h)
-        print(f"  [{k:>2}/{len(cenas)}] {nome}  {c['duracao']:5.1f}s  ({time.time() - tp:.0f}s)", flush=True)
+        q = q_v if em_916 else q_h
+        sig = montagem.assinatura(pasta, p, fmt, pv, trat, q, None, None)
+        destino = destino_dir / nome
+        if feitos.get(nome) == sig and destino.is_file() and destino.stat().st_size:
+            pulados += 1
+            print(f"  [{k:>2}/{len(cenas)}] {nome}  já exportado", flush=True)
+        else:
+            tp = time.time()
+            tmp = destino.with_name(destino.stem + montagem.SUFIXO_TMP + ".mp4")
+            try:
+                montagem.renderizar_plano(pasta, p, fmt, pv, trat, tmp, [], q)
+                os.replace(tmp, destino)
+            finally:
+                tmp.unlink(missing_ok=True)
+            feitos[nome] = sig
+            projeto.gravar_json(arq_feitos, feitos)
+            print(f"  [{k:>2}/{len(cenas)}] {nome}  {c['duracao']:5.1f}s  ({time.time() - tp:.0f}s)", flush=True)
         progresso.evento(k / len(cenas), "takes", feitos=k, total=len(cenas))
-    print(f"takes em {destino_dir}  ({time.time() - t0:.0f}s)")
+    print(f"takes em {destino_dir}  ({time.time() - t0:.0f}s"
+          + (f"; {pulados} já estavam prontos e iguais" if pulados else "") + ")")
     return destino_dir

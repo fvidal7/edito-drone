@@ -24,8 +24,9 @@ confere as bibliotecas. `requirements.lock` tem as versões testadas; `requireme
 Dê dois cliques em **`Edito Drone.bat`**. Abre no navegador uma página local (http://127.0.0.1:8765, só
 acessível neste PC) com tudo: escolher o voo, triagem interativa, looks e LUTs, ajuste do recorte 9:16
 arrastando, storyboard da montagem, prévia rápida, gerar Reels/YouTube/takes com barra de progresso e tempo
-restante, e assistir ao resultado. Para encerrar, feche a janela preta do servidor (se ela já estava aberta
-antes de atualizar o código, feche e abra de novo).
+restante, e assistir ao resultado. Abrir de novo com o programa já aberto leva à mesma página, sem abrir outro.
+Para encerrar, feche a janela preta do servidor (se ela já estava aberta antes de atualizar o código, feche e abra
+de novo).
 
 **Triagem interativa.** Clique numa cena para incluir/tirar; passe o mouse sobre a miniatura para percorrer o
 trecho (scrub pelas miniaturas 1/s da triagem); **▶** abre o player (uma versão leve de 540p, gerada na
@@ -166,8 +167,8 @@ escolhas (falsos positivos e negativos, quantas das cenas que você incluiu est�
 .venv\Scripts\python -m unittest discover -s tests -t .
 ```
 
-Inclui uma regressão com os voos reais (reavaliar o cache tem que reproduzir o `triagem.json`); outros voos via
-variável `EDITO_VOOS` (pastas separadas por `;`).
+Inclui uma regressão com o Paraty (reavaliar o cache tem que reproduzir o `triagem.json`, sem gravar nada no voo);
+outros voos via variável `EDITO_VOOS` (pastas separadas por `;`).
 
 ## Onde fica cada coisa
 
@@ -201,7 +202,7 @@ antigas do programa.
 | `planos\` | prévia rápida de cada formato (`reels_previa.mp4`) |
 | `recortes\<recorte>\` | o mesmo, para cada recorte |
 | `cor\`, `vertical\` | comparações de looks, clipe antes/depois e folha do recorte 9:16 |
-| `takes\` | takes soltos tratados (os de um recorte em `takes\<recorte>_<formato>_<cor>\`) |
+| `takes\` | takes soltos tratados (os de um recorte em `takes\<recorte>_<formato>_<cor>\`); exportar de novo só refaz os que mudaram |
 | `logs\` | log completo de cada tarefa rodada pela interface |
 | `perfil_cor.json` | perfil de cor detectado de cada take de 10 bits (D-Log M / HLG) |
 | `luts\`, `marca\` | cópias com nome simples da LUT e da marca d'água já preparada (o ffmpeg engasga com acentos) |
