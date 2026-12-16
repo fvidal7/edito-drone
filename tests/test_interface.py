@@ -12,14 +12,14 @@ from dronetools import gabarito, montagem, projeto
 from tests.test_storyboard import _cenas_voo, _ctx, _doc, _musica
 
 WEB = Path(interface.__file__).parent / "web"
-# criados pelo próprio app.js dentro do elemento da comparação
-CRIADOS_NO_JS = {"comp-fechar", "comp-play", "comp-som"}
+# criados pelo próprio app.js (ou previa.js) dentro do elemento da comparação
+CRIADOS_NO_JS = {"comp-fechar", "comp-play", "comp-som", "cand-fechar"}
 
 
 class Pagina(unittest.TestCase):
     def setUp(self):
         self.html = (WEB / "index.html").read_text(encoding="utf-8")
-        self.js = (WEB / "app.js").read_text(encoding="utf-8")
+        self.js = "\n".join((WEB / f).read_text(encoding="utf-8") for f in ("app.js", "previa.js"))
         self.ids = Counter(re.findall(r'\bid="([^"]+)"', self.html))
 
     def test_ids_sem_repeticao(self):

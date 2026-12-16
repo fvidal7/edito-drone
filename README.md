@@ -50,13 +50,25 @@ pelo trecho do arquivo.
 
 **Storyboard (Gerar vídeo).** "Montar storyboard" planeja em segundos, sem renderizar, e mostra os planos
 na ordem (com o recorte 9:16 de cada um no Reels). Arraste um plano pela imagem para mudar a ordem; **−/+**
-muda a duração em batidas da música; **⇄** troca a cena (sugestões com material para a duração, pela nota);
+muda a duração em batidas da música; clicar no plano (ou **⇄**) mostra logo abaixo as cenas que cabem nele, com
+o motivo da sugerida: passar o mouse toca a cena, clicar troca, ⛔ tira a cena de todas as gerações;
 **🔓/🔒** trava o plano. "Outra versão" sorteia de novo só os planos não travados (com nenhum travado, é uma
-versão nova inteira) sem apagar os vídeos já gerados. "Prévia rápida" renderiza em 540p com a música em
-~15–25 s; "Gerar vídeo" renderiza o storyboard em qualidade final. Se você mudar música, duração ou planos
+versão nova inteira) sem apagar os vídeos já gerados. "prévia em arquivo" ainda renderiza em 540p com a
+música em ~15–25 s, para quem quiser o arquivo; "Gerar vídeo" renderiza o storyboard em qualidade final. Se você mudar música, duração ou planos
 depois de montar, o storyboard avisa; sem edições suas, ele é montado de novo sozinho ao gerar. O plano que
 abre o vídeo leva a etiqueta **gancho**, o que entra no salto de energia da música leva **drop**, e os planos
 em câmera lenta mostram a velocidade (0,8x, 0,5x…).
+
+**Prévia ao vivo.** Ao lado do storyboard o vídeo toca na hora, sem renderizar: as versões leves dos takes na
+ordem dos planos, com a música, a cor (look e LUT, aplicados pela mesma conta do render), o recorte 9:16, o
+título, a marca d'água e o escurecimento do fim. Trocar uma cena, mudar a ordem ou o look na aba Cor muda a
+prévia e ela continua do mesmo ponto (ou do plano que você mexeu). **Espaço** toca/pausa. A fita embaixo mostra
+os planos proporcionais à duração (clicar toca dali; travados e planos com aviso aparecem marcados) e a
+**conferência** lista o que costuma estragar um vídeo — cena ou vista repetida, cena ⛔, material que acaba antes
+do plano, título fora da área livre, duração além do formato, speed ramp que não entrou, disco —, cada aviso
+levando ao plano. A abertura e o encerramento em vídeo não tocam na prévia (ela avisa que entram). As versões
+leves são feitas em segundo plano depois da triagem, começando pelos takes do storyboard (uns 3 min num voo como o
+Paraty); somando os voos, ficam até 2 GB, e as usadas há mais tempo saem primeiro.
 
 **Música.** Abaixo da música aparece a forma de onda com as seções (letras iguais = partes que se repetem, como
 o refrão; a cor indica a energia), as marcas de frase e os acentos, e o trecho que vai para o vídeo. Arraste o
@@ -196,7 +208,8 @@ antigas do programa.
 
 | pasta | conteúdo |
 |---|---|
-| `triagem\` | `contact_sheet.jpg`, miniaturas, medições (`cache\`) e versões leves (540p) dos takes para o player (`proxy\`) |
+| `triagem\` | `contact_sheet.jpg`, miniaturas, medições (`cache\`) e versões leves (960 px no lado maior) dos takes para o player e a prévia ao vivo (`proxy\`) |
+| `previa\` | imagem do título para a prévia ao vivo |
 | `cache_planos\` | planos já renderizados, reaproveitados quando nada mudou (até ~3 GB; os mais antigos saem primeiro) |
 | `reels\<musica>\`, `youtube\<musica>\` | folha do storyboard de cada versão; `clipes\` com os planos soltos para o CapCut, só se ligados nas Configurações |
 | `planos\` | prévia rápida de cada formato (`reels_previa.mp4`) |
@@ -222,6 +235,9 @@ gancho com a cena de mais impacto, `--speed-ramp` para rampa 1x→2x→1x em tak
 fade, escurecer no final (`--sem-fade` desliga). O brilho das cenas é aproximado da mediana do
 voo para não haver saltos de exposição entre planos (`--sem-normalizar` desliga; vale também para `takes`).
 Um render que falha ou é cancelado não apaga a versão anterior: tudo é feito numa pasta temporária.
+O volume é medido depois da compressão do áudio e, se o pico passar de -1 dB, o áudio é refeito com um limitador.
+No fim, o vídeo pronto é conferido (duração, quadros, volume, pico, trechos pretos ou congelados) e o resultado
+aparece no cartão dele em Vídeos prontos.
 Cada plano renderizado fica em cache pela sua assinatura (arquivo, trecho, recorte, cor, formato, título):
 mudar só o título refaz só os planos com título (um Reels de 20 s: ~14 s em vez de ~40 s); dois planos são
 renderizados ao mesmo tempo (três na prévia). Os planos soltos para o CapCut ficam

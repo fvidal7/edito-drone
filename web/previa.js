@@ -1,0 +1,686 @@
+// Edito Drone — prévia ao vivo (Etapa 2): o storyboard tocando ao lado dele, sem renderizar nada.
+//
+// O servidor (/api/previa, dronetools/previa.py) manda os planos com os números do render: trecho do take,
+// velocidade (câmera lenta, conform, speed ramp), recorte, a tabela de cor de cada plano, título, marca e o
+// escurecimento do fim. A página só toca: dois <video> com as versões leves dos takes se revezam (um toca, o
+// outro já espera parado no começo do próximo plano), e quem manda no tempo é a música, porque os cortes caem na
+// batida. A cor é aplicada por WebGL com a tabela 3D, e o escurecimento das bordas do look, à parte.
+// Usa de app.js: $, $$, E, api, arq, enc, esc, fmtS, fmtT, curto, guardado, guardar, opcoesCor, recortado,
+// infoFmt, miniatura, aviso, editarPlano.
+
+const PV = {
+  d: null, vids: [], ativo: 0, k: -1, tocando: false, t: 0, raf: 0, pedido: 0, tAtualizar: 0,
+  gl: null, luts: new Map(), lutPedidas: new Set(), mus: new Audio(), musUrl: "", relogio0: 0, semMusica: false,
+  sel: null, alvo: null, poll: 0, escala: 1,
+};
+PV.mus.preload = "auto";
+
+function pvVideo() {
+  const v = document.createElement("video");
+  v.preload = "auto"; v.muted = true; v.playsInline = true; v.crossOrigin = "anonymous";
+  v.addEventListener("seeked", () => { if (!PV.tocando) pvDesenhar(); });
+  v.addEventListener("loadeddata", () => { if (!PV.tocando) pvDesenhar(); });
+  $("#pv-videos").appendChild(v);
+  return v;
+}
+PV.vids = [pvVideo(), pvVideo()];
+
+// ------------------------------------------------------------------ WebGL: recorte, tabela de cor, vinheta, fade
+const PV_VS = `#version 300 es
+in vec2 p; out vec2 uv;
+void main() { uv = vec2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5); gl_Position = vec4(p, 0.0, 1.0); }`;
+const PV_FS = `#version 300 es
+precision highp float; precision highp sampler3D;
+in vec2 uv; out vec4 cor;
+uniform sampler2D video; uniform sampler3D tabela;
+uniform sampler2D ajuste; // desfaz a conversão de cor do navegador (calibração), por canal
+uniform vec4 fonte;      // x, y, largura, altura do pedaço do take (0-1)
+uniform vec2 tela;       // largura e altura da saída (px), para a vinheta
+uniform float n, vinheta, fade;
+void main() {
+  vec3 c = texture(video, fonte.xy + uv * fonte.zw).rgb;
+  vec3 a = c * (255.0 / 256.0) + 0.5 / 256.0;
+  c = vec3(texture(ajuste, vec2(a.r, 0.5)).r, texture(ajuste, vec2(a.g, 0.5)).g, texture(ajuste, vec2(a.b, 0.5)).b);
+  c = texture(tabela, c * ((n - 1.0) / n) + 0.5 / n).rgb;
+  if (vinheta > 0.0) {   // ffmpeg vignette: cos(ângulo * d)^4, d = distância ao centro / meia diagonal
+    float d = length((uv - 0.5) * tela) / length(tela * 0.5);
+    float k = d > 1.0 ? 0.0 : pow(cos(vinheta * d), 4.0);
+    c *= k;
+  }
+  cor = vec4(c * fade, 1.0);
+}`;
+
+function pvGl() {
+  if (PV.gl !== null) return PV.gl;
+  const cv = $("#pv-canvas");
+  const gl = cv.getContext("webgl2", { alpha: false, antialias: false, premultipliedAlpha: false });
+  if (!gl) { PV.gl = false; return false; }
+  const sh = (tipo, src) => {
+    const s = gl.createShader(tipo); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    return s;
+  };
+  try {
+    const pr = gl.createProgram();
+    gl.attachShader(pr, sh(gl.VERTEX_SHADER, PV_VS)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, PV_FS));
+    gl.linkProgram(pr);
+    if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr));
+    gl.useProgram(pr);
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(pr, "p");
+    gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    const u = {};
+    for (const k of ["video", "tabela", "ajuste", "fonte", "tela", "n", "vinheta", "fade"]) u[k] = gl.getUniformLocation(pr, k);
+    gl.uniform1i(u.video, 0); gl.uniform1i(u.tabela, 1); gl.uniform1i(u.ajuste, 2);
+    const tex = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR],
+      [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    PV.gl = { gl, u, tex };
+    PV.identidade = null;
+    pvAjuste(null);
+  } catch (e) { console.error("prévia: WebGL", e); PV.gl = false; }
+  return PV.gl;
+}
+// tabela 3D (n³ RGB) numa textura; a "identidade" serve enquanto a do plano não chega
+function pvTextura3D(dados, n) {
+  const { gl } = PV.gl;
+  const t = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_3D, t);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGB8, n, n, n, 0, gl.RGB, gl.UNSIGNED_BYTE, dados);
+  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR],
+    [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE]])
+    gl.texParameteri(gl.TEXTURE_3D, k, v);
+  gl.activeTexture(gl.TEXTURE0);
+  return t;
+}
+function pvIdentidade(n) {
+  if (PV.identidade?.n === n) return PV.identidade.t;
+  const a = new Uint8Array(n * n * n * 3);
+  let i = 0;
+  for (let b = 0; b < n; b++) for (let g = 0; g < n; g++) for (let r = 0; r < n; r++) {
+    a[i++] = Math.round(r * 255 / (n - 1)); a[i++] = Math.round(g * 255 / (n - 1)); a[i++] = Math.round(b * 255 / (n - 1));
+  }
+  PV.identidade = { n, t: pvTextura3D(a, n) };
+  return PV.identidade.t;
+}
+async function pvTabela(chave) {
+  if (!PV.gl || PV.luts.has(chave) || PV.lutPedidas.has(chave)) return;
+  PV.lutPedidas.add(chave);
+  try {
+    const r = await fetch(`/api/previa/cor?chave=${enc(chave)}`);
+    if (!r.ok) throw new Error(`erro ${r.status}`);
+    const dados = new Uint8Array(await r.arrayBuffer());
+    const n = PV.d?.tabela_n || 25;
+    if (dados.length !== n * n * n * 3) throw new Error("tabela de cor com tamanho errado");
+    PV.luts.set(chave, pvTextura3D(dados, n));
+    if (!PV.tocando) pvDesenhar();
+  } catch (e) { console.warn("prévia: tabela de cor", e); }
+  finally { PV.lutPedidas.delete(chave); }
+}
+
+// calibração: a curva (256 valores por canal) que leva o que o navegador mostra ao que o ffmpeg decodifica
+function pvAjuste(inv) {
+  const { gl } = PV.gl;
+  const dados = new Uint8Array(256 * 3);
+  for (let x = 0; x < 256; x++) for (let ch = 0; ch < 3; ch++) dados[x * 3 + ch] = inv ? inv[ch][x] : x;
+  if (!PV.texAjuste) PV.texAjuste = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, PV.texAjuste);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB8, 256, 1, 0, gl.RGB, gl.UNSIGNED_BYTE, dados);
+  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR],
+    [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+  gl.activeTexture(gl.TEXTURE0);
+}
+// mede num quadro de verdade: o mesmo quadro de um proxy no navegador e no ffmpeg; a curva vai para PV.calibracao
+async function pvCalibrar() {
+  const p = PV.d?.pecas.find(x => x.proxy);
+  if (!p || !PV.gl || PV.calibrando || PV.calibrado) return;
+  PV.calibrando = true;
+  const v = document.createElement("video");
+  try {
+    Object.assign(v, { muted: true, playsInline: true, preload: "auto", src: pvUrl(p) });
+    const espera = (ev, ms = 8000) => Promise.race([new Promise(ok => v.addEventListener(ev, ok, { once: true })),
+      new Promise((_, erro) => setTimeout(() => erro(new Error("tempo esgotado")), ms))]);
+    await espera("loadeddata");
+    const quadro = Promise.race([new Promise(ok => v.requestVideoFrameCallback((n, m) => ok(m.mediaTime))),
+      new Promise((_, erro) => setTimeout(() => erro(new Error("tempo esgotado")), 8000))]);
+    v.currentTime = p.inicio + Math.min(1, p.dur_fonte / 2);
+    const t = await quadro;
+    const r = await fetch(`/api/previa/quadro?pasta=${enc(E.pasta)}&arquivo=${enc(p.arquivo)}&t=${t}`);
+    if (!r.ok) throw new Error(`erro ${r.status}`);
+    const [w, h] = (r.headers.get("X-Tamanho") || "0x0").split("x").map(Number);
+    const ref = new Uint8Array(await r.arrayBuffer());
+    if (ref.length !== w * h * 3 || v.videoWidth !== w || v.videoHeight !== h) throw new Error("quadro de tamanho diferente");
+    // o mesmo caminho do desenho: o quadro vira textura WebGL e é lido de volta como veio
+    const gl = document.createElement("canvas").getContext("webgl2");
+    const tx = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tx);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, v);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tx, 0);
+    const px = new Uint8Array(w * h * 4);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    // valor no navegador -> média do valor no ffmpeg; onde faltam pixels, interpola; depois, nunca descendo
+    const inv = [0, 1, 2].map(ch => {
+      const soma = new Float64Array(256), n = new Float64Array(256);
+      for (let i = 0, j = 0; j < ref.length; i += 4, j += 3) { soma[px[i + ch]] += ref[j + ch]; n[px[i + ch]]++; }
+      const pts = [];
+      for (let x = 0; x < 256; x++) if (n[x] >= 8) pts.push([x, soma[x] / n[x]]);
+      if (pts.length < 8) return null;
+      if (pts[0][0] > 0) pts.unshift([0, Math.max(0, pts[0][1] - pts[0][0])]);
+      if (pts.at(-1)[0] < 255) pts.push([255, Math.min(255, pts.at(-1)[1] + 255 - pts.at(-1)[0])]);
+      const t8 = new Uint8Array(256);
+      let j = 1, ant = 0;
+      for (let x = 0; x < 256; x++) {
+        while (j < pts.length - 1 && pts[j][0] < x) j++;
+        const [x0, y0] = pts[j - 1], [x1, y1] = pts[j];
+        const y = x1 > x0 ? y0 + (y1 - y0) * (x - x0) / (x1 - x0) : y0;
+        ant = Math.max(ant, Math.round(y));
+        t8[x] = Math.min(255, ant);
+      }
+      return t8;
+    });
+    if (inv.some(x => !x)) throw new Error("quadro sem variedade de tons");
+    let antes = 0, depois = 0;
+    for (let i = 0, j = 0; j < ref.length; i += 4, j += 3) for (let ch = 0; ch < 3; ch++) {
+      antes += Math.abs(px[i + ch] - ref[j + ch]); depois += Math.abs(inv[ch][px[i + ch]] - ref[j + ch]);
+    }
+    PV.calibracao = { arquivo: p.arquivo, t, antes: +(antes / ref.length).toFixed(2), depois: +(depois / ref.length).toFixed(2),
+      curva: [0, 10, 20, 40, 80, 120, 160, 200, 240, 255].map(x => [x, inv[1][x]]) };
+    PV.calibrado = true;
+    pvAjuste(inv);
+    if (!PV.tocando) pvDesenhar();
+  } catch (e) { console.warn("prévia: calibração de cor", e); }
+  finally { PV.calibrando = false; v.removeAttribute("src"); v.load(); }
+}
+
+// ------------------------------------------------------------------ tempo: plano, trecho do take, velocidade
+function pvPeca(t) {
+  const ps = PV.d.pecas;
+  for (let k = 0; k < ps.length; k++) if (t < ps[k].no_video + ps[k].duracao) return k;
+  return ps.length - 1;
+}
+// segundo do take mostrado `tau` s depois do começo do plano (montagem._expr_rampa: velocidade linear no tempo
+// do take, 1x → pico no meio → 1x)
+function pvSrc(p, tau) {
+  tau = Math.max(0, Math.min(tau, p.duracao));
+  if (p.rampa > 1) {
+    const H = p.dur_fonte / 2, a = p.rampa - 1, tH = H / a * Math.log(p.rampa);
+    const u = tau < tH ? H / a * (Math.exp(tau * a / H) - 1)
+      : H + H / a * (p.rampa - p.rampa * Math.exp(-(tau - tH) * a / H));
+    return p.inicio + Math.min(u, p.dur_fonte);
+  }
+  return p.inicio + tau * (p.fator || 1);
+}
+function pvTaxa(p, s) {
+  if (p.rampa > 1) {
+    const H = p.dur_fonte / 2, a = p.rampa - 1, u = s - p.inicio;
+    return Math.max(0.25, u < H ? 1 + a * u / H : p.rampa - a * (u - H) / H);
+  }
+  return Math.max(0.0625, p.fator || 1);
+}
+function pvTempo() {
+  if (!PV.tocando) return PV.t;
+  const M = PV.mus, ini = PV.d.musica.inicio;
+  if (!PV.semMusica && !M.paused && !M.ended && M.readyState >= 2) {
+    const t = M.currentTime - ini;
+    PV.relogio0 = performance.now() - t * 1000;
+    return t;
+  }
+  return (performance.now() - PV.relogio0) / 1000;
+}
+const pvUrl = p => p.proxy ? arq(p.proxy.rel, p.proxy.v) : "";
+
+// o próximo plano começa a rodar escondido um pouco antes do corte: um <video> parado leva até 0,25 s para arrancar
+const PV_ANTES = 0.35;
+// põe o <video> v no plano k, `tau` s depois do começo dele (parado). `adiantar`: alguns décimos antes do começo,
+// para arrancar antes do corte
+function pvPreparar(v, k, tau = 0, adiantar = false) {
+  const p = PV.d?.pecas[k];
+  v.dataset.adiantado = "";
+  if (!p) { v.dataset.k = ""; return; }
+  v.dataset.k = k;
+  const url = pvUrl(p);
+  if (!url) return;
+  if (v.dataset.url !== url) { v.src = url; v.dataset.url = url; }
+  let s = pvSrc(p, tau);
+  v.playbackRate = pvTaxa(p, s);
+  if (adiantar) s = Math.max(0, s - PV_ANTES * v.playbackRate);
+  if (Math.abs(v.currentTime - s) > 0.02) v.currentTime = s;
+}
+
+function pvIr(t, tocar = PV.tocando) {
+  const d = PV.d; if (!d) return;
+  t = Math.max(0, Math.min(t, d.duracao - 0.04));
+  PV.t = t;
+  const k = pvPeca(t);
+  PV.k = k;
+  const [a, b] = [PV.vids[PV.ativo], PV.vids[1 - PV.ativo]];
+  a.pause(); b.pause();
+  pvPreparar(a, k, t - d.pecas[k].no_video);
+  pvPreparar(b, k + 1, 0);
+  if (tocar) pvTocar(true, true);
+  else { PV.mus.pause(); pvDesenhar(); }
+  pvControles();
+}
+
+function pvTocar(sim = !PV.tocando, ja = false) {
+  const d = PV.d; if (!d) return;
+  if (sim) {
+    if (!ja && PV.t >= d.duracao - 0.1) { pvIr(0, false); }
+    const t = PV.t;
+    PV.tocando = true;
+    PV.relogio0 = performance.now() - t * 1000;
+    const M = PV.mus;
+    if (!PV.semMusica && PV.musUrl) {
+      try { M.currentTime = d.musica.inicio + t; } catch {}
+      M.volume = 1;
+      M.play().catch(() => { PV.semMusica = true; });
+    }
+    const v = PV.vids[PV.ativo];
+    if (v.dataset.url) v.play().catch(() => {});
+    cancelAnimationFrame(PV.raf);
+    PV.raf = requestAnimationFrame(pvQuadro);
+  } else {
+    PV.t = pvTempo();
+    PV.tocando = false;
+    PV.mus.pause();
+    PV.vids.forEach(v => v.pause());
+    pvIr(PV.t, false);
+  }
+  pvControles();
+}
+
+function pvQuadro() {
+  const d = PV.d;
+  if (!d || !PV.tocando) return;
+  PV.raf = requestAnimationFrame(pvQuadro);
+  if (!$("#aba-montar").classList.contains("ativa")) { pvTocar(false); return; }
+  let t = pvTempo();
+  if (t >= d.duracao) { PV.t = d.duracao - 0.04; pvTocar(false); return; }
+  const k = pvPeca(t);
+  if (k !== PV.k) {     // corte: o outro <video> já está parado no começo do próximo plano
+    const velho = PV.vids[PV.ativo];
+    const outro = PV.vids[1 - PV.ativo];
+    if (+outro.dataset.k === k && outro.dataset.url) PV.ativo = 1 - PV.ativo;
+    else pvPreparar(velho, k, t - d.pecas[k].no_video);
+    const v = PV.vids[PV.ativo];
+    if (v.dataset.url) v.play().catch(() => {});
+    const resto = PV.vids[1 - PV.ativo];
+    resto.pause();
+    pvPreparar(resto, k + 1, 0, true);
+    PV.k = k;
+    pvControles();
+  }
+  const p = d.pecas[k], v = PV.vids[PV.ativo];
+  const s = pvSrc(p, t - p.no_video);
+  if (v.dataset.url) {
+    // a música manda: pouca diferença se corrige acelerando ou freando de leve; muita, com um salto
+    const taxa = pvTaxa(p, s), dif = s - v.currentTime;
+    if (!v.seeking && Math.abs(dif) > 0.35) v.currentTime = s;
+    const alvo = Math.abs(dif) > 0.02 ? taxa * (1 + Math.max(-0.25, Math.min(0.25, dif * 1.5))) : taxa;
+    if (Math.abs(v.playbackRate - alvo) > 0.005) v.playbackRate = Math.max(0.0625, alvo);
+    if (v.paused && !v.seeking) v.play().catch(() => {});
+  }
+  // o próximo plano arranca escondido, para estar rodando no corte
+  const prox = PV.vids[1 - PV.ativo], pn = d.pecas[k + 1];
+  if (pn && +prox.dataset.k === k + 1 && prox.dataset.url && !prox.dataset.adiantado) {
+    const resta = p.no_video + p.duracao - t;
+    if (resta < PV_ANTES) {
+      const s0 = pvSrc(pn, 0), r = pvTaxa(pn, s0), quer = s0 - resta * r;
+      if (quer >= 0) {
+        if (Math.abs(prox.currentTime - quer) > 0.04) prox.currentTime = quer;
+        prox.playbackRate = r;
+        prox.play().catch(() => {});
+        prox.dataset.adiantado = "1";
+      }
+    }
+  }
+  // fim da música: o mesmo fade do áudio final
+  const resta = d.duracao - t;
+  if (!PV.semMusica) PV.mus.volume = resta < d.musica.fade ? Math.max(0, resta / d.musica.fade) : 1;
+  PV.t = t;
+  pvDesenhar(t);
+  pvRelogio(t);
+}
+
+// pedaço do take que vai para a tela (0-1): o recorte 9:16 que anda com a cena ou "cobrir" centrado
+function pvFonte(p, s, vw, vh) {
+  const [W, H] = PV.d.saida;
+  const A = W / H;
+  if (p.recorte.tipo === "faixa") {
+    const pts = p.recorte.pontos, w = p.recorte.w;
+    let x = pts[0][1];
+    for (let i = 1; i < pts.length; i++) {
+      if (s <= pts[i][0]) {
+        const [t0, x0] = pts[i - 1], [t1, x1] = pts[i];
+        x = t1 > t0 ? x0 + (x1 - x0) * Math.max(0, Math.min(1, (s - t0) / (t1 - t0))) : x1;
+        break;
+      }
+      x = pts[i][1];
+    }
+    return [Math.max(0, Math.min(1 - w, x - w / 2)), 0, w, 1];
+  }
+  const a = vw / vh;
+  if (a > A) { const w = A / a; return [(1 - w) / 2, 0, w, 1]; }
+  const h = a / A; return [0, (1 - h) / 2, 1, h];
+}
+
+function pvFade(t) {
+  const d = PV.d, f = d.fade_final;
+  return f > 0 && t > d.duracao - f ? Math.max(0, (d.duracao - t) / f) : 1;
+}
+
+function pvDesenhar(t = PV.t) {
+  const d = PV.d; if (!d) return;
+  const k = pvPeca(t), p = d.pecas[k], v = PV.vids[PV.ativo];
+  const fade = pvFade(t);
+  // título e marca por cima (como no render: depois da cor, antes do fade)
+  if (d.titulo) {
+    const j = d.titulo;
+    let a = 0;
+    if (t >= j.inicio && t <= j.fim) a = Math.min(1, (t - j.inicio) / j.fade, (j.fim - t) / j.fade);
+    $("#pv-titulo").style.opacity = Math.max(0, a) * fade;
+  }
+  if (d.marca) $("#pv-marca").style.opacity = d.marca.opacidade * fade;
+  const msg = $("#pv-msg");
+  if (!p.proxy) {
+    msg.hidden = false; msg.textContent = `versão leve do ${p.curto} sendo preparada…`;
+    pvLimpar(); return;
+  }
+  if (+v.dataset.k !== k || v.readyState < 2 || !v.videoWidth) return;   // ainda abrindo: fica o último quadro
+  if (msg.dataset.tipo !== "fixo") msg.hidden = true;
+  const s = pvSrc(p, t - p.no_video);
+  const fonte = pvFonte(p, s, v.videoWidth, v.videoHeight);
+  const G = pvGl();
+  const cv = $("#pv-canvas");
+  if (!G) {   // sem WebGL: sem a cor (o aviso aparece em pv-info)
+    const ctx = cv.getContext("2d");
+    ctx.globalAlpha = 1;
+    ctx.drawImage(v, fonte[0] * v.videoWidth, fonte[1] * v.videoHeight, fonte[2] * v.videoWidth,
+      fonte[3] * v.videoHeight, 0, 0, cv.width, cv.height);
+    if (fade < 1) { ctx.fillStyle = `rgba(0,0,0,${1 - fade})`; ctx.fillRect(0, 0, cv.width, cv.height); }
+    return;
+  }
+  const { gl, u, tex } = G;
+  gl.viewport(0, 0, cv.width, cv.height);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, v);
+  const n = d.tabela_n;
+  let lut = PV.luts.get(p.cor);
+  if (!lut) { pvTabela(p.cor); lut = pvIdentidade(n); }
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_3D, lut);
+  gl.uniform4f(u.fonte, ...fonte);
+  gl.uniform2f(u.tela, d.saida[0], d.saida[1]);
+  gl.uniform1f(u.n, n); gl.uniform1f(u.vinheta, d.vinheta_look); gl.uniform1f(u.fade, fade);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+}
+function pvLimpar() {
+  const G = pvGl();
+  if (G) { G.gl.clearColor(0.06, 0.06, 0.07, 1); G.gl.clear(G.gl.COLOR_BUFFER_BIT); }
+  else { const c = $("#pv-canvas").getContext("2d"); c.fillStyle = "#101012"; c.fillRect(0, 0, 9999, 9999); }
+}
+
+// ------------------------------------------------------------------ montar e atualizar
+function pvParametros() {
+  const o = { pasta: E.pasta, formato: E.formato, recorte: E.recorte || "", ...opcoesCor(),
+    titulo: $("#m-titulo").value.trim(), subtitulo: $("#m-subtitulo").value.trim(), modelo_titulo: $("#m-modelo_titulo").value,
+    marca: $("#m-marca").checked && !$("#m-marca").disabled ? 1 : 0,
+    vinheta: $("#m-vinheta").checked && !$("#m-vinheta").disabled ? 1 : 0, sem_fade: $("#m-sem_fade").checked ? 1 : 0 };
+  return new URLSearchParams(o).toString();
+}
+// pede a prévia de novo (storyboard, cor, título…) e continua do mesmo ponto, ou de PV.alvo ({n: plano})
+function pvAtualizar({ atraso = 120 } = {}) {
+  clearTimeout(PV.tAtualizar);
+  PV.tAtualizar = setTimeout(async () => {
+    const p = E.sb?.plano;
+    if (!p || !E.pasta) { pvFechar(); return; }
+    const n = ++PV.pedido;
+    $("#pv-col").classList.add("atualizando");
+    try {
+      const d = await api(`/api/previa?${pvParametros()}`);
+      if (n !== PV.pedido) return;
+      pvAbrir(d);
+    } catch (e) {
+      if (n !== PV.pedido) return;
+      pvMensagem(e.message, true);
+    } finally { if (n === PV.pedido) $("#pv-col").classList.remove("atualizando"); }
+  }, atraso);
+}
+function pvMensagem(txt, fixo = false) {
+  const m = $("#pv-msg");
+  m.hidden = !txt; m.textContent = txt || ""; m.dataset.tipo = fixo ? "fixo" : "";
+}
+function pvFechar() {
+  PV.pedido++;
+  if (PV.tocando) pvTocar(false);
+  PV.d = null; PV.sel = null;
+  $("#pv-col").hidden = true;
+  $("#sb-fita").hidden = $("#sb-conferencia").hidden = $("#sb-candidatas").hidden = true;
+  clearTimeout(PV.poll);
+}
+
+function pvAbrir(d) {
+  const antes = PV.d, eraTocando = PV.tocando;
+  if (eraTocando) { PV.t = pvTempo(); PV.tocando = false; PV.mus.pause(); PV.vids.forEach(v => v.pause()); }
+  PV.d = d;
+  const [W, H] = d.saida;
+  PV.escala = Math.min(1, 960 / Math.max(W, H));
+  const cv = $("#pv-canvas"), col = $("#pv-col");
+  col.hidden = false;
+  col.classList.toggle("horiz", W > H);
+  $("#pv").style.aspectRatio = `${W} / ${H}`;
+  const cw = Math.round(W * PV.escala), ch = Math.round(H * PV.escala);
+  if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; }
+  // camadas: título (PNG do tamanho do vídeo) e marca, na posição do render
+  const ti = $("#pv-titulo"), ma = $("#pv-marca");
+  ti.hidden = !d.titulo; if (d.titulo) ti.src = arq(d.titulo.rel);
+  ma.hidden = !d.marca;
+  if (d.marca) {
+    ma.src = arq(d.marca.rel);
+    Object.assign(ma.style, { left: `${d.marca.x / W * 100}%`, top: `${d.marca.y / H * 100}%`, width: `${d.marca.w / W * 100}%` });
+  }
+  // zonas seguras (só 9:16)
+  const z = E.inicio?.zona_916 || { topo: 0.14, base: 0.35, lados: 0.06, botoes: 0.15 };
+  const so916 = H / W > 1.6;
+  $("#pv-zonas-ctl").hidden = !so916;
+  $("#pv").classList.toggle("on", so916 && $("#pv-zonas").checked);
+  Object.assign($("#pv .z.topo").style, { height: `${z.topo * 100}%` });
+  Object.assign($("#pv .z.base").style, { height: `${z.base * 100}%` });
+  Object.assign($("#pv .z.botoes").style, { width: `${z.botoes * 100}%`, top: "45%", bottom: `${z.base * 100}%` });
+  // música
+  const url = `/api/musica/audio?caminho=${enc(d.musica.caminho)}`;
+  if (PV.musUrl !== url) { PV.musUrl = url; PV.semMusica = false; PV.mus.src = url; }
+  // tabelas de cor que mudaram
+  if (PV.gl === null) pvGl();
+  const usadas = new Set(d.pecas.map(p => p.cor));
+  if (PV.gl) for (const [k, t] of PV.luts) if (!usadas.has(k)) { PV.gl.gl.deleteTexture(t); PV.luts.delete(k); }
+  for (const c of usadas) pvTabela(c);
+  pvInfo();
+  pvCalibrar();
+  renderFita(); renderConferencia();
+  // continua do mesmo ponto; depois de mexer num plano, mostra ele (1 s antes, para ver o corte)
+  let t = antes ? PV.t : 0;
+  if (PV.alvo) {
+    const p = d.pecas.find(x => x.n === PV.alvo.n);
+    if (p && !(t >= p.no_video && t < p.no_video + p.duracao)) t = Math.max(0, p.no_video - (p.n > 1 ? 1 : 0));
+    PV.alvo = null;
+  }
+  pvMensagem("");
+  pvIr(Math.min(t, d.duracao - 0.05), eraTocando);
+  if (d.faltam.length) pvAcompanharProxies();
+  if (PV.sel && !d.pecas.some(p => p.n === PV.sel)) pvSelecionar(null);
+}
+
+function pvInfo() {
+  const d = PV.d, info = [];
+  if (PV.gl === false) info.push("⚠ este navegador não tem WebGL 2: a prévia mostra sem a cor do vídeo.");
+  const v = Object.entries(d.vinhetas || {});
+  if (v.length) info.push(`A ${v.map(([k, s]) => `${k} (${fmtS(s)})`).join(" e o ")} entra${v.length > 1 ? "m" : ""} no vídeo gerado; a prévia não mostra.`);
+  if (d.faltam.length) info.push(`<span class="alerta">Preparando as versões leves: faltam ${d.faltam.length} de ${new Set(d.pecas.map(p => p.arquivo)).size} takes.</span>`);
+  $("#pv-info").innerHTML = info.join("<br>");
+}
+// takes sem versão leve: a fila do servidor faz, os do storyboard primeiro; a prévia se completa sozinha
+function pvAcompanharProxies() {
+  clearTimeout(PV.poll);
+  PV.poll = setTimeout(async () => {
+    const d = PV.d; if (!d || !d.faltam.length) return;
+    try {
+      const r = await api("/api/previa/proxies", { pasta: E.pasta, arquivos: d.faltam, pedir: false });
+      if (PV.d !== d) return;
+      let mudou = false;
+      for (const p of d.pecas) if (!p.proxy && r.prontos[p.arquivo]) { p.proxy = r.prontos[p.arquivo]; mudou = true; }
+      d.faltam = d.faltam.filter(a => !r.prontos[a]);
+      pvInfo();
+      if (r.pausada && d.faltam.length) $("#pv-info").innerHTML += "<br>(a fila espera a tarefa atual terminar)";
+      if (r.erros?.length) $("#pv-info").innerHTML += `<br><span class="alerta">${esc(r.erros[0])}</span>`;
+      if (mudou) pvCalibrar();
+      if (mudou && !PV.tocando) pvIr(PV.t, false);
+      if (d.faltam.length) pvAcompanharProxies();
+    } catch { pvAcompanharProxies(); }
+  }, 1500);
+}
+
+// ------------------------------------------------------------------ controles, fita e storyboard
+function pvRelogio(t) {
+  $("#pv-tempo").textContent = `${fmtT(t)} / ${fmtT(PV.d.duracao)}`;
+  const c = $("#sb-fita .cursor");
+  if (c) c.style.left = `${t / PV.d.duracao * 100}%`;
+}
+function pvControles() {
+  const d = PV.d; if (!d) return;
+  const p = d.pecas[PV.k] || d.pecas[0];
+  $("#pv-play").textContent = PV.tocando ? "❚❚ pausar" : "▶ tocar";
+  $("#pv-peca").textContent = `plano ${String(p.n).padStart(2, "0")} de ${d.pecas.length} · ${p.cena} · ${p.curto}`
+    + ` · ${fmtS(p.duracao)}` + (p.rampa > 1 ? " · speed ramp" : (p.fator < 0.999 ? ` · ${p.fator.toFixed(2).replace(".", ",")}x` : ""));
+  $$("#sb-planos .sb-plano").forEach(el => el.classList.toggle("atual", +el.dataset.n === p.n));
+  $$("#sb-fita .ft").forEach(el => el.classList.toggle("atual", +el.dataset.n === p.n));
+  pvRelogio(PV.t);
+}
+// a fita: os planos na proporção da duração; clicar toca dali
+function renderFita() {
+  const d = PV.d, f = $("#sb-fita");
+  const ruins = new Set((d.conferencia || []).filter(c => c.ok === false && c.n != null).map(c => c.n));
+  f.hidden = false;
+  f.innerHTML = d.pecas.map(p => {
+    const img = miniatura(p.arquivo, p.inicio + p.dur_fonte / 2);
+    return `<button class="ft${p.travado ? " travado" : ""}${ruins.has(p.n) ? " ruim" : ""}${p.papel ? " " + p.papel : ""}" data-n="${p.n}"
+      style="flex-grow:${p.duracao.toFixed(3)};${img ? `background-image:url('${img}')` : ""}"
+      title="plano ${String(p.n).padStart(2, "0")} · ${p.cena} · ${fmtS(p.duracao)}${p.travado ? " · travado" : ""}${ruins.has(p.n) ? " · tem aviso" : ""}"><span>${p.n}</span></button>`;
+  }).join("") + '<div class="cursor"></div>';
+  f.onclick = ev => {
+    const r = f.getBoundingClientRect();
+    pvIr((ev.clientX - r.left) / r.width * PV.d.duracao, true);
+  };
+  pvControles();
+}
+// o que conferir antes de gerar (dronetools/revisao.py): o que vale arrumar leva ao plano
+function renderConferencia() {
+  const el = $("#sb-conferencia"), lista = PV.d.conferencia || [];
+  const ruins = lista.filter(c => c.ok === false), info = lista.filter(c => c.ok === null), bons = lista.filter(c => c.ok === true);
+  el.hidden = !lista.length;
+  el.classList.toggle("tem-ruim", !!ruins.length);
+  const item = (c, cls) => `<li class="${cls}">${c.n != null ? `<button data-n="${c.n}" title="ver na prévia e escolher outra cena">${esc(c.texto)}</button>` : esc(c.texto)}</li>`;
+  el.innerHTML = `<b>${ruins.length ? `Antes de gerar: ${ruins.length} ponto${ruins.length > 1 ? "s" : ""} para olhar` : "Conferência: pode gerar"}</b>
+    <ul>${ruins.map(c => item(c, "ruim")).join("")}${info.map(c => item(c, "info")).join("")}${bons.filter(c => c.tipo !== "geral").map(c => item(c, "bom")).join("")}</ul>`;
+  $$("button[data-n]", el).forEach(b => b.onclick = () => { const n = +b.dataset.n; pvSelecionar(n); pvIrPlano(n, true); });
+}
+function pvIrPlano(n, tocar = false) {
+  const p = PV.d?.pecas.find(x => x.n === n);
+  if (p) pvIr(p.no_video + 0.01, tocar);
+}
+
+// ------------------------------------------------------------------ candidatas à vista (2.3)
+// selecionar um plano mostra as cenas que cabem nele logo abaixo: passar o mouse toca, clicar troca
+async function pvSelecionar(n) {
+  PV.sel = n;
+  $$("#sb-planos .sb-plano").forEach(el => el.classList.toggle("sel", +el.dataset.n === n));
+  const box = $("#sb-candidatas");
+  if (n == null || !E.sb?.plano) { box.hidden = true; box.innerHTML = ""; return; }
+  const pl = E.sb.plano.planos.find(x => x.n === n);
+  if (!pl) { box.hidden = true; return; }
+  box.hidden = false;
+  box.innerHTML = `<div class="cand-topo"><b>Plano ${String(n).padStart(2, "0")}</b> <span class="mudo">${fmtS(pl.dur_saida)} · trocar por:</span>
+    <span class="espaco"></span><button class="sec mini" id="cand-fechar" title="fechar">✕</button></div><div class="cand-lista"><div class="mudo">carregando…</div></div>`;
+  $("#cand-fechar").onclick = () => pvSelecionar(null);
+  let r;
+  try { r = await api(`/api/plano/sugestoes?pasta=${enc(E.pasta)}&formato=${E.formato}&recorte=${enc(E.recorte)}&n=${n}`); }
+  catch (e) { $(".cand-lista", box).innerHTML = `<div class="vazio">${esc(e.message)}</div>`; return; }
+  if (PV.sel !== n) return;
+  const lista = $(".cand-lista", box);
+  lista.innerHTML = r.cenas.length ? "" : '<div class="vazio">Nenhuma outra cena tem material para esta duração.</div>';
+  const vert = recortado(E.formato);
+  for (const c of r.cenas) {
+    const b = document.createElement("button");
+    b.className = "tr-cena" + (c.selecionada ? "" : " fora") + (c.usada ? " usada" : "") + (c.sugerida ? " sugerida" : "");
+    const img = c.miniatura ? arq("_saida/triagem/" + c.miniatura) : "";
+    b.innerHTML = `<div class="img${vert && c.orientacao === "vertical" ? " vert" : ""}" style="background-image:url('${img}')">
+        <span class="nota">${c.nota.toFixed(1)}</span>${c.estrela ? '<span class="tag">★</span>' : ""}
+        ${c.sugerida ? '<span class="sug">sugerida</span>' : ""}
+        <span class="ic proibe" role="button" title="não usar esta cena: marca ⛔ na triagem (fica fora de todas as gerações)">⛔</span></div>
+      <div><b>${c.id}</b> <span class="mudo">${curto(c.arquivo)} · ${c.duracao.toFixed(1)}s</span></div>
+      <div class="mudo">${esc(c.manobra || "")}${c.usada ? " · já no vídeo" : ""}${c.selecionada ? "" : (E.sb?.plano?.recorte ? " · fora do recorte" : " · fora da seleção")}${c.saiu ? " · já passou por este plano" : ""}</div>
+      ${c.sugerida ? `<div class="motivo">${esc(c.motivo)}</div>` : ""}`;
+    b.onclick = async () => {
+      if (PV.tocando) pvTocar(false);
+      PV.alvo = { n };
+      await editarPlano({ acao: "trocar", n, cena: c.id });
+    };
+    $(".proibe", b).onclick = async ev => {
+      ev.stopPropagation();
+      const cena = E.voo?.triagem?.cenas?.find(x => x.id === c.id);
+      const ok = cena ? await editarCena(cena, { nunca: true })
+        : await api("/api/triagem/cena", { pasta: E.pasta, id: c.id, nunca: true }).then(() => true, e => { aviso(e.message); return false; });
+      if (ok) { b.remove(); aviso(`${c.id} marcada ⛔: não entra mais em nenhuma geração (libere na Triagem).`, "info", 4000); }
+    };
+    pvPassarMouse(b, c, pl);
+    lista.appendChild(b);
+  }
+}
+// passar o mouse toca a cena: a versão leve, se já existe; senão as miniaturas de 1 em 1 s
+function pvPassarMouse(b, c, pl) {
+  const box = $(".img", b);
+  let timer = 0, vid = null;
+  const ini = c.inicio, fim = Math.min(c.fim, c.inicio + Math.max(pl.dur_saida, 2));
+  b.onmouseenter = () => {
+    if (c.proxy) {
+      vid = document.createElement("video");
+      Object.assign(vid, { muted: true, playsInline: true, src: arq(c.proxy.rel, c.proxy.v) });
+      vid.className = "cand-video";
+      vid.addEventListener("loadedmetadata", () => { vid.currentTime = ini; vid.play().catch(() => {}); });
+      vid.addEventListener("timeupdate", () => { if (vid.currentTime >= fim) vid.currentTime = ini; });
+      box.appendChild(vid);
+      return;
+    }
+    let t = ini;
+    timer = setInterval(() => {
+      const m = miniatura(c.arquivo, t);
+      if (m) box.style.backgroundImage = `url('${m}')`;
+      t = t + 1 > fim ? ini : t + 1;
+    }, 350);
+  };
+  b.onmouseleave = () => {
+    clearInterval(timer);
+    if (vid) { vid.pause(); vid.removeAttribute("src"); vid.load(); vid.remove(); vid = null; }
+    if (c.miniatura) box.style.backgroundImage = `url('${arq("_saida/triagem/" + c.miniatura)}')`;
+  };
+}
+
+// ------------------------------------------------------------------ ligações
+$("#pv-play").onclick = () => pvTocar();
+$("#pv").onclick = () => pvTocar();
+$("#pv-zonas").checked = guardado("zonas", true);
+$("#pv-zonas").onchange = e => { guardar("zonas", e.target.checked); $("#pv").classList.toggle("on", e.target.checked); };
+document.addEventListener("keydown", ev => {
+  if (ev.code !== "Space" || !PV.d || !$("#aba-montar").classList.contains("ativa")) return;
+  if (ev.target.closest("input, select, textarea, button, dialog")) return;
+  ev.preventDefault(); pvTocar();
+});
+// título, marca, vinheta e fade mudam a prévia na hora
+for (const id of ["m-titulo", "m-subtitulo"]) $("#" + id).addEventListener("input", () => PV.d && pvAtualizar({ atraso: 500 }));
+for (const id of ["m-modelo_titulo", "m-marca", "m-vinheta", "m-sem_fade"]) $("#" + id).addEventListener("change", () => PV.d && pvAtualizar({ atraso: 0 }));

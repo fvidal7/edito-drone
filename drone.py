@@ -117,19 +117,11 @@ def _tratamento(args, pasta: Path):
     """Tratamento de cor a partir de --look/--lut (None = sem cor)."""
     from dronetools import cor
 
-    if not args.look and not args.lut:
-        return None
-    look = args.look or "neutro"
-    if look not in cor.LOOKS:
-        raise midia.ErroMidia(f"look '{look}' não existe. Opções: {', '.join(cor.LOOKS)}")
-    lut = None
-    if args.lut:
-        try:
-            origem = cor.resolver_lut(args.lut)
-        except ValueError as e:
-            raise midia.ErroMidia(str(e))
-        lut = cor.preparar_lut(origem, pasta.resolve() / midia.PASTA_SAIDA / "luts")
-    return cor.Tratamento(look, args.intensidade, lut, args.lut_intensidade)
+    try:
+        return cor.tratamento(args.look, args.intensidade, args.lut, args.lut_intensidade,
+                              pasta.resolve() / midia.PASTA_SAIDA / "luts")
+    except ValueError as e:
+        raise midia.ErroMidia(str(e))
 
 
 def cmd_vertical(args) -> int:

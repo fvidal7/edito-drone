@@ -1,7 +1,8 @@
 # Edito Drone — plano de ação
 
 > 13/12/2026. Reúne num plano só tudo o que a análise de estilo e interface encontrou.
-> **Situação (14/12/2026):** Etapa 1 pronta e testada (1.0 a 1.14). A próxima é a Etapa 2.
+> **Situação (14/12/2026):** Etapa 1 pronta e testada (1.0 a 1.14). Etapa 2 feita e medida na cópia do Paraty
+> (2.1 a 2.6, resultados no fim dela); falta o seu teste num vídeo de verdade. A próxima é a Etapa 3.
 > A ordem abaixo substitui a das Fases F, G e H de [analise-e-plano.md](analise-e-plano.md); o diagnóstico e o
 > histórico das Fases A a E continuam lá. Os nomes de funções são os da versão da Fase E.
 
@@ -149,6 +150,30 @@ cortes tocados no navegador ficam a menos de 80 ms da batida; a conferência acu
 
 *Pronto quando:* você monta, ouve, troca cenas e aprova um vídeo do Paraty sem renderizar nenhuma prévia, e o vídeo
 final sai igual ao que tocou.
+
+**Feito (14/12/2026), medido numa cópia do Paraty:**
+
+- `previa.py` monta a lista em 1,3 s (14 planos), com `montagem._enquadramentos` e a chave da tabela de cor de cada
+  plano; `/api/previa`, `/api/previa/cor` e `/api/previa/quadro`. As 14 versões leves saíram em ~1,5 min em segundo
+  plano (`proxy.Fila`, pausa durante um render; `proxy.podar` com limite de 2 GB).
+- Cor: tabela 25³ contra a cadeia do render num take real, sem cor 0,0; natural 0,8; dramático + CityScape 0,7 com
+  brilho e balanço igualados 0,7; quente 0,9 (em 255). No navegador, o WebGL contra o mesmo quadro decodificado
+  pelo ffmpeg + tabela: 0,3. Contra o vídeo final gerado, a média de cada canal ficou a até 1,1 de diferença em três
+  pontos; o erro por pixel (6 a 13) é de quadro e detalhe, do mesmo tamanho que entre dois renders do mesmo plano.
+  A página confere a decodificação do navegador num quadro de verdade ao abrir e corrige se precisar (aqui, 0,07).
+- Tempo: medido a cada quadro mostrado (913 quadros), o vídeo fica a 12 ms da música na mediana, 33 ms no p95 e
+  65 ms no pior caso; o plano seguinte começa a tocar escondido 0,35 s antes do corte. No plano com speed ramp, pior
+  caso 126 ms (o navegador demora a mudar a velocidade).
+- Conferência antes (`revisao.antes`) e depois (`revisao.depois`, guardada no `montagem.json` e mostrada no cartão).
+  No Paraty, trocar o plano 06 pela c003 acusou "vista parecida com a do plano 09". O vídeo gerado na cópia: duração
+  57,1 s, -13,9 LUFS, pico -5,7 dB, tudo certo. Limitador em `audio_final`: mede o pico depois do AAC e refaz com
+  `alimiter` se passar de -1 dB.
+- A troca de cena (`<dialog id="trocar">`) virou a lista de candidatas embaixo do storyboard; música, título, planos
+  e fps foram para grupos que abrem e fecham.
+- 13 testes novos (`tests/test_etapa2.py`): tabela contra a cadeia de cor, peças contra o plano, rota, conferência
+  antes e depois (vídeo com trecho preto, congelado e pico), vídeo gerado com a conferência, limitador e fila.
+- "Plano parado" usa `velocidade_pct_s` < 1 e não acusou nenhum plano no Paraty: o limite certo fica para a Etapa 5,
+  junto com o zoom lento.
 
 ---
 

@@ -1,0 +1,227 @@
+"""Prévia ao vivo: o storyboard como dados para o navegador tocar as versões leves dos takes (proxy.py) na
+ordem, com a música por cima, sem renderizar nada (web/previa.js).
+
+Tudo sai das mesmas funções e números do render (montagem.renderizar_montagem): o trecho de cada take, a
+velocidade (câmera lenta, conform, speed ramp), o recorte 9:16 que anda com a cena, o título, a marca d'água e o
+escurecimento do fim. A cor vai como uma tabela 3D por plano, feita passando uma imagem com todas as cores pela
+própria `cor.cadeia_cor` (brilho e balanço de branco do plano, LUT e look); o escurecimento das bordas do look
+dramático depende da posição no quadro e é aplicado à parte pela página. As vinhetas de abertura e encerramento
+não tocam: a prévia só avisa que elas entram.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import subprocess
+import threading
+from collections import OrderedDict
+from dataclasses import asdict
+from pathlib import Path
+
+import numpy as np
+
+from . import config, cor, marca, midia, montagem, proxy, revisao, ritmo, titulo, vertical
+
+TAM_TABELA = 25           # pontos por canal da tabela de cor (25³ ≈ 15 mil cores: 0,1 s para gerar)
+
+
+# --------------------------------------------------------------------------- tabela de cor
+
+def _cadeia_tabela(trat: cor.Tratamento | None, gama: float, wb) -> str:
+    """RGB (como o navegador decodifica o proxy, BT.709 faixa limitada) -> YUV -> a cadeia do render sem a
+    vinheta -> RGB de novo."""
+    ida = "scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv444p"
+    volta = "scale=in_color_matrix=bt709:in_range=tv:out_range=pc:flags=accurate_rnd+full_chroma_int,format=rgb24"
+    return f"{ida},{cor.cadeia_cor(trat, gama, 'yuv444p', None, wb, vinheta=False)},{volta}"
+
+
+def identidade(n: int = TAM_TABELA) -> np.ndarray:
+    """Todas as cores da grade n³, na ordem da textura 3D (r varia mais rápido, depois g, depois b)."""
+    v = np.round(np.arange(n) * 255 / (n - 1)).astype(np.uint8)
+    b, g, r = np.meshgrid(v, v, v, indexing="ij")
+    return np.stack([r, g, b], -1).reshape(-1, 3)
+
+
+def tabela(trat: cor.Tratamento | None, gama: float = 1.0, wb=None, n: int = TAM_TABELA) -> bytes:
+    """A tabela de cor (n³ x RGB, 8 bits) que leva a cor do proxy à cor do vídeo final."""
+    ident = identidade(n)
+    if trat is None and abs(gama - 1) < 1e-3 and cor.neutro(wb):
+        return ident.tobytes()
+    w, h = n * n, n
+    r = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}",
+                        "-i", "-", "-vf", _cadeia_tabela(trat, gama, wb), "-frames:v", "1", "-f", "rawvideo",
+                        "-pix_fmt", "rgb24", "-"], input=ident.tobytes(), capture_output=True)
+    if r.returncode != 0 or len(r.stdout) != w * h * 3:
+        raise midia.ErroMidia(f"falha na tabela de cor da prévia: {r.stderr.decode(errors='replace')[-300:]}")
+    return r.stdout
+
+
+def aplicar_tabela(rgb: np.ndarray, tab: bytes, n: int = TAM_TABELA) -> np.ndarray:
+    """A tabela aplicada a uma imagem RGB 8 bits com interpolação trilinear (o que a placa de vídeo faz na
+    página). Para os testes compararem a prévia com o render."""
+    t = np.frombuffer(tab, np.uint8).reshape(n, n, n, 3).astype(np.float32)   # [b][g][r]
+    x = rgb.astype(np.float32) * (n - 1) / 255
+    i0 = np.clip(np.floor(x).astype(int), 0, n - 2)
+    f = x - i0
+    r0, g0, b0 = i0[..., 0], i0[..., 1], i0[..., 2]
+    fr, fg, fb = f[..., 0:1], f[..., 1:2], f[..., 2:3]
+    out = 0
+    for db, wb_ in ((0, 1 - fb), (1, fb)):
+        for dg, wg in ((0, 1 - fg), (1, fg)):
+            for dr, wr in ((0, 1 - fr), (1, fr)):
+                out = out + t[b0 + db, g0 + dg, r0 + dr] * wb_ * wg * wr
+    return np.clip(np.round(out), 0, 255).astype(np.uint8)
+
+
+# --------------------------------------------------------------------------- calibração do navegador
+
+# O navegador não entrega o vídeo com os mesmos valores do ffmpeg: no Chrome desta máquina as sombras dos proxies
+# saem clareadas (1 vira 10, 28 vira 40), sempre do mesmo jeito para cada valor. A página compara um quadro de
+# um proxy com o mesmo quadro decodificado aqui e desfaz a diferença, por canal, antes da tabela de cor.
+
+def quadro_rgb(video: Path, t: float) -> tuple[int, int, bytes]:
+    """(largura, altura, RGB 8 bits) do quadro que está na tela no instante `t` (como o navegador escolhe: o
+    último que começou até `t`), na conversão BT.709 do render."""
+    info = midia.probe(video)
+    r = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{max(0.0, t - 0.002):.4f}", "-i", str(video),
+                        "-vf", "scale=in_color_matrix=bt709:in_range=tv:out_range=pc:flags=accurate_rnd+full_chroma_int,"
+                        "format=rgb24", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True)
+    w, h = info.largura_exib, info.altura_exib
+    if r.returncode != 0 or len(r.stdout) != w * h * 3:
+        raise midia.ErroMidia(f"falha ao ler o quadro de {video.name}: {r.stderr.decode(errors='replace')[-200:]}")
+    return w, h, r.stdout
+
+
+class _Tabelas:
+    """As tabelas pedidas pela página, por chave (o servidor guarda as receitas; a tabela sai na hora)."""
+
+    def __init__(self, maximo: int = 256):
+        self._receitas: OrderedDict[str, tuple] = OrderedDict()
+        self._prontas: OrderedDict[str, bytes] = OrderedDict()
+        self._trava = threading.Lock()
+        self.maximo = maximo
+
+    def chave(self, trat: cor.Tratamento | None, gama: float, wb) -> str:
+        lut = None
+        if trat and trat.lut:
+            st = trat.lut.stat()
+            lut = [str(trat.lut), st.st_size, st.st_mtime_ns]
+        desc = [asdict(trat) | {"lut": lut} if trat else None, round(float(gama), 4),
+                [round(float(v), 4) for v in wb] if not cor.neutro(wb) else None, TAM_TABELA]
+        k = hashlib.sha1(json.dumps(desc, default=str).encode()).hexdigest()[:20]
+        with self._trava:
+            self._receitas[k] = (trat, gama, wb)
+            self._receitas.move_to_end(k)
+            while len(self._receitas) > self.maximo:
+                self._receitas.popitem(last=False)
+        return k
+
+    def bytes(self, k: str) -> bytes | None:
+        with self._trava:
+            if k in self._prontas:
+                self._prontas.move_to_end(k)
+                return self._prontas[k]
+            receita = self._receitas.get(k)
+        if receita is None:
+            return None
+        dados = tabela(*receita)
+        with self._trava:
+            self._prontas[k] = dados
+            while len(self._prontas) > 64:
+                self._prontas.popitem(last=False)
+        return dados
+
+
+TABELAS = _Tabelas()
+
+
+# --------------------------------------------------------------------------- título e marca
+
+def _png_titulo(pasta: Path, modelo: str, w: int, h: int, texto: str, sub: str | None) -> Path:
+    """O título num PNG transparente do tamanho do vídeo (_saida/previa), igual ao da capa."""
+    fontes = [str(config.fonte(t)) for t in ("titulo", "texto", "fina")]
+    k = hashlib.sha1(json.dumps([modelo, w, h, texto, sub, fontes]).encode()).hexdigest()[:16]
+    destino = pasta / midia.PASTA_SAIDA / "previa" / f"titulo_{k}.png"
+    if not destino.exists():
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        for velho in destino.parent.glob("titulo_*.png"):   # um título por vez basta
+            velho.unlink(missing_ok=True)
+        tmp = destino.with_suffix(".tmp.png")
+        titulo.camada(modelo, w, h, texto, sub).save(tmp)
+        tmp.replace(destino)
+    return destino
+
+
+def _rel(pasta: Path, arq: Path) -> str:
+    return arq.resolve().relative_to(pasta).as_posix()
+
+
+# --------------------------------------------------------------------------- as peças
+
+def _recorte(fmt: montagem.Formato, info: midia.InfoVideo, pv: dict | None, p: montagem.Plano) -> dict:
+    """Que pedaço do quadro do take vai para a tela, como em vertical.filtro_vertical e montagem._filtro_16x9:
+    "faixa" = faixa vertical de largura `w` (fração) com o centro em `pontos` [[s do arquivo, x]]; "cobrir" =
+    ampliar até cobrir o quadro e cortar o que sobra, centrado."""
+    if fmt.recortado and not info.vertical:
+        W, H = info.largura_exib, info.altura_exib
+        w_rec = min(W, int(round(H * fmt.largura / fmt.altura / 2)) * 2)
+        pts = (pv or {}).get("pontos") or []
+        if len(pts) < 2:
+            pts = [[p.inicio_fonte, vertical.posicao(pv or {}, p.inicio_fonte)]]
+        return {"tipo": "faixa", "w": round(w_rec / W, 5), "pontos": [[round(t, 3), round(x, 4)] for t, x in pts]}
+    return {"tipo": "cobrir"}
+
+
+def montar(pasta: Path, doc: dict, trat: cor.Tratamento | None, titulo_txt: str | None = None,
+           subtitulo: str | None = None, modelo_titulo: str = "minimo", com_marca: bool = True,
+           com_vinheta: bool = True, fade_final: float = 0.6) -> dict:
+    """O que a página precisa para tocar o storyboard `doc` como o vídeo final vai sair."""
+    pasta = pasta.resolve()
+    fmt = montagem.FORMATOS[doc["formato"]]
+    planos = [montagem.plano_de(p) for p in doc["planos"]]
+    modo = doc.get("opcoes", {}).get("modo", "fixo")
+    enq = montagem._enquadramentos(pasta, fmt, planos, modo)
+    vig = cor.vinheta_de(trat)
+    pecas, arquivos = [], []
+    for p, pv in zip(planos, enq):
+        info = midia.probe(pasta / p.arquivo)
+        arquivos.append(p.arquivo)
+        px = proxy.pronto(pasta, p.arquivo)
+        pecas.append({
+            "n": p.n, "cena": p.cena, "arquivo": p.arquivo, "curto": midia.nome_curto(p.arquivo),
+            "inicio": round(p.inicio_fonte, 4), "dur_fonte": round(p.dur_fonte, 4),
+            "duracao": round(p.dur_saida, 4), "no_video": round(p.inicio_saida, 4),
+            "fator": p.fator, "rampa": p.rampa, "papel": p.papel, "travado": p.travado,
+            "orientacao": p.orientacao, "largura": info.largura_exib, "altura": info.altura_exib,
+            "dur_arquivo": round(info.duracao, 3),
+            "recorte": _recorte(fmt, info, pv, p),
+            "cor": TABELAS.chave(trat, p.gama, p.wb),
+            "proxy": {"rel": _rel(pasta, px), "v": int(px.stat().st_mtime)} if px else None,
+        })
+        if px:
+            proxy._usado(px)
+    dur = float(doc["duracao"])
+    W, H = fmt.largura, fmt.altura
+    tit = None
+    if titulo_txt:
+        modelo = modelo_titulo if modelo_titulo in titulo.MODELOS else "minimo"
+        jn = titulo.janela(modelo)
+        png = _png_titulo(pasta, modelo, W, H, titulo_txt, subtitulo or None)
+        tit = {"rel": _rel(pasta, png), "inicio": jn.inicio, "fim": jn.fim, "fade": jn.fade}
+    mc = None
+    m_ = marca.configurada(pasta / midia.PASTA_SAIDA / "marca") if com_marca else None
+    if m_:
+        x, y, w, h = marca.geometria(m_, W, H)
+        mc = {"rel": _rel(pasta, m_.png), "x": x, "y": y, "w": w, "h": h, "opacidade": m_.opacidade}
+    vinhetas = {k: round(v.duracao, 2) for k, v in marca.configuradas(montagem.fps_de(doc)).items()} \
+        if com_vinheta else {}
+    fade_a = ritmo.fade_audio((doc.get("trecho") or {}).get("final"), dur)
+    return {
+        "formato": fmt.nome, "saida": [W, H], "duracao": round(dur, 3), "fps": doc.get("fps"),
+        "versao": doc.get("versao_montagem", 1), "planejado_em": doc.get("planejado_em"),
+        "musica": {"caminho": doc["musica"], "inicio": float(doc["musica_inicio"]), "fade": round(fade_a, 3)},
+        "pecas": pecas, "faltam": [a for a in dict.fromkeys(arquivos) if proxy.pronto(pasta, a) is None],
+        "tabela_n": TAM_TABELA, "vinheta_look": round(vig, 4), "fade_final": float(fade_final),
+        "titulo": tit, "marca": mc, "vinhetas": vinhetas,
+        "conferencia": revisao.antes(pasta, doc, titulo_txt, subtitulo, modelo_titulo, vinhetas),
+    }

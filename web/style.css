@@ -360,3 +360,64 @@ h2.sub { font-size: 15px; margin: 22px 0 8px; color: var(--texto); }
   overflow: hidden; margin-top: 6px; }
 .cf-quadro .fundo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .cf-quadro .logo { position: absolute; height: auto; }
+
+/* Etapa 2: prévia ao vivo ao lado do storyboard */
+.cartoes.compactos button { padding: 8px 12px; }
+.cartoes.compactos button span { font-size: 11.5px; }
+.sb-grade { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 16px; align-items: start; }
+.pv-col { position: sticky; top: 10px; width: min(380px, calc((100vh - 170px) * 9 / 16)); }
+.pv-col.horiz { width: min(560px, 48vw); }
+.pv-col[hidden] { display: none; }
+.pv-col.atualizando .pv { opacity: .75; }
+.pv { position: relative; width: 100%; background: #000; border-radius: 8px; overflow: hidden; cursor: pointer; }
+.pv canvas { display: block; width: 100%; height: 100%; }
+.pv-camada { position: absolute; left: 0; top: 0; width: 100%; pointer-events: none; }
+.pv-msg { position: absolute; left: 8px; right: 8px; bottom: 10px; background: rgba(0,0,0,.7); border-radius: 6px;
+  padding: 6px 9px; font-size: 12.5px; text-align: center; }
+.pv-videos { position: absolute; width: 2px; height: 2px; overflow: hidden; opacity: 0; pointer-events: none; }
+.pv-videos video { width: 2px; height: 2px; }
+.pv-ctl { display: flex; align-items: center; gap: 10px; margin-top: 6px; font-size: 12.5px; }
+.pv-ctl .espaco { flex: 1; }
+.pv-peca, .pv-info { font-size: 12px; margin-top: 4px; }
+.pv-info .alerta { color: #e6b43c; }
+.sb-col { min-width: 0; }
+.sb-plano.atual { border-color: #7bb8ff; }
+.sb-plano.sel { box-shadow: 0 0 0 2px var(--verde); }
+.sb-plano.travado.atual { border-color: var(--pri); }
+/* fita: os planos na proporção da duração */
+.fita { position: relative; display: flex; gap: 2px; height: 46px; margin-bottom: 10px; cursor: pointer; }
+.fita .ft { flex: 1 1 0; min-width: 6px; border: 0; border-radius: 4px; padding: 0; background: #333 center/cover no-repeat;
+  position: relative; cursor: pointer; outline: 2px solid transparent; outline-offset: -2px; }
+.fita .ft span { position: absolute; top: 2px; left: 3px; font-size: 10.5px; background: rgba(0,0,0,.65); border-radius: 3px; padding: 0 4px; }
+.fita .ft.travado { outline-color: var(--pri); }
+.fita .ft.ruim::after { content: "⚠"; position: absolute; bottom: 1px; right: 3px; font-size: 11px; color: #e6b43c; text-shadow: 0 0 2px #000; }
+.fita .ft.atual { outline-color: #7bb8ff; }
+.fita .cursor { position: absolute; top: -3px; bottom: -3px; width: 2px; background: #fff; pointer-events: none; box-shadow: 0 0 3px #000; }
+/* conferência antes de gerar */
+.conferencia { background: var(--painel2); border-radius: 8px; padding: 8px 12px; margin-bottom: 10px; font-size: 12.5px; }
+.conferencia ul { margin: 4px 0 0; padding-left: 18px; }
+.conferencia li.ruim { color: #e6b43c; }
+.conferencia li.bom { color: var(--mudo); }
+.conferencia li.info { color: var(--texto); }
+.conferencia button { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline dotted; cursor: pointer; text-align: left; }
+.conferencia.tem-ruim { border-left: 3px solid #e6b43c; }
+/* candidatas à vista */
+.candidatas { margin-top: 12px; background: var(--painel2); border-radius: 8px; padding: 8px 10px; }
+.cand-topo { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.cand-topo .espaco { flex: 1; }
+.cand-lista { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 6px; }
+.cand-lista .tr-cena { flex: 0 0 170px; }
+.tr-cena .img.vert { aspect-ratio: 9/16; max-height: 220px; }
+.tr-cena .img video.cand-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+/* opções em grupos */
+details.grupo { margin: 10px 0; padding: 8px 14px; }
+details.grupo > summary { font-weight: 600; color: var(--texto); padding: 2px 0; }
+details.grupo > summary .resumo-grupo { font-weight: 400; margin-left: 6px; }
+details.grupo[open] > summary { margin-bottom: 10px; }
+details.sb-previa { margin-top: 12px; background: none; border: 0; padding: 0; }
+/* conferência depois de gerar, no cartão do vídeo */
+.final .conferido { font-size: 12px; padding: 4px 10px; }
+.final .conferido.ok { color: var(--verde); }
+.final .conferido.ruim { color: #e6b43c; }
+@media (max-width: 1100px) { .sb-grade { grid-template-columns: 1fr; } .pv-col { position: static; margin: 0 auto; } }
+.pv.com-zonas { display: block; }

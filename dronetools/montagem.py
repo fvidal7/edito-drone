@@ -39,7 +39,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from . import config, cor, finais, marca, midia, perfil_cor, progresso, projeto, recortes, ritmo, titulo, vertical
+from . import config, cor, finais, marca, midia, perfil_cor, progresso, projeto, recortes, revisao, ritmo, titulo, vertical
 from .cor_preview import balanco_branco, gamas_normalizacao
 from .projeto import carregar_triagem
 
@@ -1386,11 +1386,26 @@ def audio_final(musica: Path, m_ini: float, dur: float, destino: Path, lufs: flo
     ln = (f"loudnorm={alvo}:measured_I={med['input_i']}:measured_TP={med['input_tp']}:"
           f"measured_LRA={med['input_lra']}:measured_thresh={med['input_thresh']}:"
           f"offset={med['target_offset']}:linear=true")
-    r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-nostdin", *entrada, "-af", f"{base},{ln},aresample=48000",
-                        "-c:a", "aac", "-b:a", "256k", "-ac", "2", "-f", "mp4", str(destino)], capture_output=True)
-    if r.returncode != 0:
-        raise midia.ErroMidia(f"falha no áudio: {r.stderr.decode(errors='replace')[-400:]}")
-    return {"lufs_original": float(med["input_i"]), "lufs_final": lufs}
+    # o AAC cria picos acima do que o loudnorm entregou (um dos vídeos saiu com +0,8 dB): mede depois de
+    # comprimir e, se passou do limite, refaz com um limitador abaixo dele
+    teto, medido = None, {}
+    for _ in range(4):
+        lim = "" if teto is None else (f",alimiter=limit={10 ** (teto / 20):.4f}:attack=5:release=60:"
+                                       f"level=0:asc=1")
+        r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-nostdin", *entrada, "-af",
+                            f"{base},{ln}{lim},aresample=48000", "-c:a", "aac", "-b:a", "256k", "-ac", "2",
+                            "-f", "mp4", str(destino)], capture_output=True)
+        if r.returncode != 0:
+            raise midia.ErroMidia(f"falha no áudio: {r.stderr.decode(errors='replace')[-400:]}")
+        medido = revisao.medir_audio(destino)
+        pico = medido.get("pico")
+        if pico is None or pico <= revisao.PICO_MAX:
+            break
+        teto = (revisao.PICO_MAX - 0.5 if teto is None else teto) - (pico - revisao.PICO_MAX) - 0.2
+        teto = max(teto, -12.0)
+    return {"lufs_original": float(med["input_i"]), "lufs_final": lufs,
+            "lufs_medido": medido.get("lufs"), "pico": medido.get("pico"),
+            "limitador_db": round(teto, 2) if teto is not None else None}
 
 
 def _linha_concat(c: Path) -> str:
@@ -1924,7 +1939,7 @@ def _renderizar_tudo(pasta, doc, fmt, planos, trat, tit: Titulo, fade_final, dir
     fade_a = ritmo.fade_audio((doc.get("trecho") or {}).get("final"), dur)
     doc["fade_audio"] = round(fade_a, 3)
     k_audio = hashlib.sha1(json.dumps([str(musica), st.st_size, int(st.st_mtime), round(m_ini, 3),
-                                       round(dur, 3), -14.0, round(fade_a, 3)]
+                                       round(dur, 3), -14.0, round(fade_a, 3), "limitador1"]
                                       + ([round(antes, 3), round(depois, 3), 2] if antes or depois else []))
                            .encode("utf-8")).hexdigest()[:24]
     info_audio: dict = {}
@@ -1948,6 +1963,14 @@ def _renderizar_tudo(pasta, doc, fmt, planos, trat, tit: Titulo, fade_final, dir
             (dir_trab / "clipes").mkdir(exist_ok=True)
             _vincular(arquivos[k], dir_trab / "clipes" / f"{p.n:02d}_{p.cena}.mp4")
     _folha_da_versao(pasta, doc, planos, video, fmt, dir_trab, antes)
+    progresso.evento(0.98, "conferir")
+    try:
+        conf = revisao.depois(video, dur, fps, antes, depois, fade_final)
+    except (OSError, subprocess.SubprocessError) as e:
+        conf = [{"ok": None, "texto": f"não deu para conferir o vídeo: {e}", "n": None, "tipo": "arquivo"}]
+    ruins = [c["texto"] for c in conf if c["ok"] is False]
+    print("conferência: " + ("; ".join(ruins) if ruins else "tudo certo (" + ", ".join(
+        c["texto"] for c in conf if c["tipo"] in ("duracao", "volume", "pico")) + ")"), flush=True)
     # montagem.json por último: a pasta só "conta" como versão gerada quando ele existe
     final = {**doc, "id": id_video, "cor": trat.rotulo() if trat else None,
              "titulo": tit.texto, "subtitulo": tit.subtitulo,
@@ -1957,7 +1980,7 @@ def _renderizar_tudo(pasta, doc, fmt, planos, trat, tit: Titulo, fade_final, dir
              "vinheta": {k: {"arquivo": str(v.arquivo), "duracao": round(v.duracao, 3)} for k, v in vinhetas.items()}
              or None, "duracao_total": round(antes + dur + depois, 3),
              "perfis_cor": sorted(perfis),
-             "renderizado_em": datetime.now().isoformat(timespec="seconds"),
+             "renderizado_em": datetime.now().isoformat(timespec="seconds"), "conferencia": conf,
              "segundos_render": round(time.time() - t0, 1), "planos_do_cache": reaproveitados,
              "dica_capcut": (f"clipes/ sem título, em ordem; comece a música em "
                              f"{int(m_ini // 60)}:{m_ini % 60:05.2f} para os cortes caírem na batida")

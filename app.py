@@ -129,6 +129,8 @@ class Job:
         proc.wait()
         self.codigo, self.fim = proc.returncode, time.time()
         self._anotar(f"[fim: código {self.codigo}, {self.fim - self.inicio:.0f}s]", so_arquivo=True)
+        if self.comando == "triagem" and self.codigo == 0:
+            _proxies_depois_da_triagem(Path(self.pasta))
 
     def _anotar(self, linha: str, so_arquivo: bool = False) -> None:
         if not so_arquivo:
@@ -180,6 +182,38 @@ def _progresso(linhas: list[str]) -> float | None:
 
 
 JOB = Job()
+
+
+def _fila_proxies():
+    from dronetools import proxy
+
+    global FILA
+    if FILA is None:
+        FILA = proxy.Fila(pausar=lambda: JOB.rodando)   # durante um render, a fila espera
+    return FILA
+
+
+FILA = None
+
+
+def _proxies_depois_da_triagem(pasta: Path) -> None:
+    """As versões leves da prévia ao vivo, em segundo plano: primeiro os takes dos storyboards do voo,
+    depois os das cenas aprovadas."""
+    try:
+        tri = projeto.ler_triagem(pasta) or {}
+        sb = []
+        for arq in (pasta / midia.PASTA_EDICAO).rglob("planos/*.json"):
+            try:
+                sb += [p["arquivo"] for p in projeto.ler_json(arq).get("planos", [])]
+            except (ValueError, OSError, AttributeError):
+                pass
+        cenas = sorted(tri.get("cenas", []), key=lambda c: -float(c.get("nota", 0)))
+        resto = [c["arquivo"] for c in cenas if c.get("selecionada") and not c.get("nunca")]
+        fila = _fila_proxies()
+        fila.pedir(pasta, sb, frente=True)
+        fila.pedir(pasta, resto)
+    except Exception:  # noqa: BLE001 — a fila é um extra: nunca derruba a tarefa
+        traceback.print_exc()
 
 COMANDOS = {"triagem", "cor", "vertical", "reels", "youtube", "takes"}
 
@@ -431,7 +465,8 @@ def _finais(pasta: Path) -> list[dict]:
                         versao=j.get("versao_montagem"), duracao=j.get("duracao"), planos=len(j.get("planos", [])),
                         bpm=j.get("bpm"), postado=j.get("postado"), renderizado_em=j.get("renderizado_em"),
                         fps=j.get("fps"), trecho=(j.get("trecho") or {}).get("descricao"), cor=j.get("cor"),
-                        titulo=j.get("titulo"), recorte=j.get("recorte_nome") or j.get("recorte"))
+                        titulo=j.get("titulo"), recorte=j.get("recorte_nome") or j.get("recorte"),
+                        conferencia=j.get("conferencia"), audio=j.get("audio"))
         out.append(item)
     return out
 
@@ -738,6 +773,8 @@ def api_plano_sugestoes():
     formato = _formato(request.args.get("formato"))
     recorte = _recorte(request.args.get("recorte"))
     doc = projeto.carregar_rascunho(pasta, formato, recorte) or abort(404, "monte o storyboard primeiro")
+    from dronetools import proxy
+
     try:
         ctx = montagem.contexto(pasta, doc)
         lista = montagem.sugestoes(ctx, doc, int(request.args.get("n", 1)))
@@ -745,7 +782,90 @@ def api_plano_sugestoes():
         abort(400, "plano inválido")
     except midia.ErroMidia as e:
         abort(422, str(e))
+    for c in lista:   # a versão leve, se já existe: a página toca a cena ao passar o mouse
+        px = proxy.pronto(pasta, c["arquivo"])
+        c["proxy"] = {"rel": _rel(pasta, px), "v": int(px.stat().st_mtime)} if px else None
     return jsonify({"cenas": lista})
+
+
+# --------------------------------------------------------------------------- prévia ao vivo
+
+def _tratamento_da_tela(pasta: Path, a) -> "cor.Tratamento | None":
+    try:
+        return cor.tratamento(a.get("look") or None, float(a.get("intensidade") or 1.0), a.get("lut") or None,
+                              float(a.get("lut_intensidade") or 0.7), pasta / midia.PASTA_SAIDA / "luts")
+    except ValueError as e:
+        abort(422, str(e))
+
+
+@app.get("/api/previa")
+def api_previa():
+    """O storyboard pronto para tocar na página (dronetools/previa.py), com a cor, o título e a marca da tela,
+    e a conferência antes de gerar. Os takes sem versão leve entram na fila (os do storyboard primeiro)."""
+    from dronetools import previa
+
+    a = request.args
+    pasta = _pasta(a.get("pasta"))
+    formato = _formato(a.get("formato"))
+    recorte = _recorte(a.get("recorte"))
+    doc = projeto.carregar_rascunho(pasta, formato, recorte) or abort(404, "monte o storyboard primeiro")
+    trat = _tratamento_da_tela(pasta, a)
+    try:
+        d = previa.montar(pasta, doc, trat, a.get("titulo") or None, a.get("subtitulo") or None,
+                          a.get("modelo_titulo") or "minimo", a.get("marca") != "0", a.get("vinheta") != "0",
+                          0.0 if a.get("sem_fade") == "1" else 0.6)
+    except midia.ErroMidia as e:
+        abort(422, str(e))
+    if d["faltam"]:
+        _fila_proxies().pedir(pasta, d["faltam"], frente=True)
+    return jsonify(d)
+
+
+@app.get("/api/previa/cor")
+def api_previa_cor():
+    """A tabela de cor de um plano (bytes RGB, 25³), pela chave que veio em /api/previa."""
+    from dronetools import previa
+
+    dados = previa.TABELAS.bytes(str(request.args.get("chave", "")))
+    if dados is None:
+        abort(404, "tabela de cor desconhecida: abra a prévia de novo")
+    r = app.response_class(dados, mimetype="application/octet-stream")
+    r.headers["Cache-Control"] = "private, max-age=3600"
+    return r
+
+
+@app.get("/api/previa/quadro")
+def api_previa_quadro():
+    """Um quadro da versão leve de um take, decodificado pelo ffmpeg (bytes RGB): a página compara com o que o
+    navegador mostra e calibra a cor da prévia."""
+    from dronetools import previa, proxy
+
+    pasta = _pasta(request.args.get("pasta"))
+    arq = proxy.pronto(pasta, Path(request.args.get("arquivo", "")).name) or abort(404, "versão leve não encontrada")
+    try:
+        w, h, dados = previa.quadro_rgb(arq, float(request.args.get("t", 0)))
+    except (ValueError, midia.ErroMidia) as e:
+        abort(422, str(e))
+    r = app.response_class(dados, mimetype="application/octet-stream")
+    r.headers["X-Tamanho"] = f"{w}x{h}"
+    return r
+
+
+@app.post("/api/previa/proxies")
+def api_previa_proxies():
+    """Como vão as versões leves dos takes pedidos; os que faltam vão para a frente da fila."""
+    from dronetools import proxy
+
+    d = request.get_json()
+    pasta = _pasta(d.get("pasta"))
+    arqs = [Path(str(x)).name for x in d.get("arquivos") or []]
+    fila = _fila_proxies()
+    if d.get("pedir", True):
+        fila.pedir(pasta, arqs, frente=True)
+    est = fila.estado(pasta, arqs)
+    est["prontos"] = {a: {"rel": _rel(pasta, px), "v": int(px.stat().st_mtime)}
+                      for a in arqs if (px := proxy.pronto(pasta, a))}
+    return jsonify(est)
 
 
 # --------------------------------------------------------------------------- vídeos prontos

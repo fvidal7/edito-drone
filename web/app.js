@@ -49,6 +49,8 @@ const curto = a => {
 };
 const stem = a => a.replace(/\.[^.]+$/, "");
 const esc = t => String(t ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+// funções da prévia ao vivo (web/previa.js, carregado depois deste arquivo)
+const pv = (nome, ...a) => typeof window[nome] === "function" ? window[nome](...a) : undefined;
 function vazio(el, txt) { el.innerHTML = `<div class="vazio">${txt}</div>`; }
 // formato recortado (9:16, 4:5, 1:1): as cenas horizontais são recortadas; senão é 16:9 (YouTube)
 const infoFmt = f => E.inicio?.formatos?.[f] || { largura: 1080, altura: 1920, recortado: f === "reels" };
@@ -531,6 +533,7 @@ function salvarCor() {
   guardar("cor", E.cor);
   salvarProjeto({ cor: { ...E.cor } });
   atualizarCor();
+  pv("pvAtualizar", { atraso: 250 });   // o look e a LUT aparecem na hora na prévia
 }
 function atualizarCor() {
   $$("#looks button").forEach(b => b.classList.toggle("ativo", b.dataset.look === E.cor.look));
@@ -915,6 +918,25 @@ function preferencias() {
 const desatualizado = () => !!E.sb?.plano && E.sbOpcoes !== JSON.stringify(opcoesPlano());
 function marcarDesatualizado() { if (E.sb?.plano) renderStoryboard(); }
 
+// grupos de opções (abrem e fecham; lembram o estado) com um resumo do que está escolhido
+for (const g of $$("#aba-montar details.grupo")) {
+  g.open = guardado("grupo:" + g.id, g.id === "g-musica");
+  g.addEventListener("toggle", () => guardar("grupo:" + g.id, g.open));
+}
+function resumoGrupos() {
+  const m = $("#m-musica").value.trim();
+  $("#g-musica-resumo").textContent = m ? `· ${m.split(/[\\/]/).pop()} · ${$("#m-duracao").value} s` : "· escolha a música";
+  const tit = $("#m-titulo").value.trim();
+  const partes = [tit ? `“${tit}”` : "sem título", $("#m-marca").checked && !$("#m-marca").disabled ? "marca" : "",
+    $("#m-vinheta").checked && !$("#m-vinheta").disabled ? "vinheta" : ""].filter(Boolean);
+  $("#g-titulo-resumo").textContent = "· " + partes.join(" · ");
+  $("#g-planos-resumo").textContent = `· ${$("#m-plano_min").value.replace(".", ",")}–${$("#m-plano_max").value.replace(".", ",")} s`
+    + ($("#m-speed_ramp").checked ? " · speed ramp" : "");
+  $("#g-fps-resumo").textContent = `· ${$("#m-fps").value} fps` + ($("#m-conform").checked ? " · conform" : "");
+  if (!m) $("#g-musica").open = true;
+}
+$("#aba-montar").addEventListener("change", resumoGrupos);
+
 // ------------------------------------------------------------------ storyboard
 async function carregarStoryboard() {
   if (!E.pasta || !E.voo?.triagem) { E.sb = null; preencherOpcoes(); renderStoryboard(); return; }
@@ -930,6 +952,7 @@ async function carregarStoryboard() {
 const ocupado = { v: false };
 async function editarPlano(corpo, msg) {
   if (ocupado.v) return;
+  if (corpo.n && typeof PV !== "undefined" && !PV.alvo) PV.alvo = { n: corpo.para || corpo.n };
   ocupado.v = true; $("#storyboard").classList.add("ocupado");
   try {
     const r = await api("/api/plano/editar", { pasta: E.pasta, formato: E.formato, recorte: E.recorte, ...corpo });
@@ -965,6 +988,8 @@ function renderStoryboard() {
       + "Clique em <b>Montar storyboard</b> para ver o plano antes de renderizar (leva segundos)."
       : "Rode a triagem primeiro.");
     $("#sb-previa").innerHTML = "";
+    pv("pvFechar");
+    resumoGrupos();
     return;
   }
   const trav = p.planos.filter(x => x.travado).length;
@@ -1008,25 +1033,28 @@ function renderStoryboard() {
         <span class="bat" title="duração em batidas da música">${pl.batidas}</span>
         <button class="ic mais" title="uma batida a mais">+</button>
         <button class="ic trava" title="${pl.travado ? "destravar" : "travar: Outra versão não mexe neste plano"}">${pl.travado ? "🔒" : "🔓"}</button>
-        <button class="ic troca" title="escolher outra cena para este plano">⇄</button>
+        <button class="ic troca" title="ver as cenas que cabem neste plano (logo abaixo do storyboard)">⇄</button>
         <button class="ic sugere" title="trocar pela cena sugerida (clique de novo para outra)">↻</button>
         <button class="ic proibe" title="não usar esta cena: marca ⛔ na triagem (fica fora de todas as gerações) e troca este plano pela sugerida">⛔</button>
       </div>`;
     $(".menos", el).onclick = () => pl.batidas > 1 && editarPlano({ acao: "batidas", n: pl.n, batidas: pl.batidas - 1 });
     $(".mais", el).onclick = () => editarPlano({ acao: "batidas", n: pl.n, batidas: pl.batidas + 1 });
     $(".trava", el).onclick = () => editarPlano({ acao: "travar", n: pl.n, travado: !pl.travado });
-    $(".troca", el).onclick = () => abrirTroca(pl);
+    $(".troca", el).onclick = () => { pv("pvSelecionar", pl.n); pv("pvIrPlano", pl.n); };
     $(".sugere", el).onclick = () => editarPlano({ acao: "sugerir", n: pl.n }, r =>
       `Plano ${String(pl.n).padStart(2, "0")}: ${r.sugerida.saiu} → ${r.sugerida.entrou} (${r.sugerida.motivo}). ↻ de novo para outra.`);
     $(".proibe", el).onclick = () => proibirDoPlano(pl);
-    arrastavel(el, $(".sb-img", el), pl.n);
+    arrastavel(el, $(".sb-img", el), pl.n, () => { pv("pvSelecionar", pl.n); pv("pvIrPlano", pl.n); });
+    if (typeof PV !== "undefined") el.classList.toggle("sel", PV.sel === pl.n);
     box.appendChild(el);
   });
-  const pv = E.sb.previa;
-  $("#sb-previa").innerHTML = pv ? `<div class="sb-previa"><div class="mudo">Prévia rápida (540p) · ${new Date(pv.mtime * 1000).toLocaleTimeString()}
-      ${p.formato === "reels" ? `<label class="inline zonas-ctl" title="a área que a interface do Reels/Shorts cobre (topo, legenda embaixo e botões à direita)"><input type="checkbox" class="ver-zonas" ${guardado("zonas", true) ? "checked" : ""}> zonas seguras</label>` : ""}</div>
-    ${comZonas(`<video class="${vert ? "v916p" : "v169p"}" src="${arq(pv.rel, pv.mtime)}" controls></video>`, p.formato)}</div>` : "";
+  const pr = E.sb.previa;
+  $("#sb-previa").innerHTML = pr ? `<details class="sb-previa"><summary class="mudo">Prévia em arquivo (540p) · ${new Date(pr.mtime * 1000).toLocaleTimeString()}</summary>
+    ${comZonas(`<video class="${vert ? "v916p" : "v169p"}" src="${arq(pr.rel, pr.mtime)}" controls preload="none"></video>`, p.formato)}</details>` : "";
   ligarZonas($("#sb-previa"));
+  resumoGrupos();
+  pv("pvAtualizar");
+  if (typeof PV !== "undefined" && PV.sel) pv("pvSelecionar", PV.sel);
 }
 // zonas seguras do Reels/Shorts por cima do vídeo (só 9:16): topo, base e coluna de botões
 function comZonas(html, formato) {
@@ -1045,7 +1073,7 @@ function ligarZonas(el) {
 }
 // arrastar um plano pela imagem e soltar sobre outro: ele vai para aquela posição (eventos de ponteiro:
 // mouse e toque; um clique simples não arrasta)
-function arrastavel(el, alca, n) {
+function arrastavel(el, alca, n, aoClicar) {
   let ini = null, alvo = null;
   const plano = ev => document.elementFromPoint(ev.clientX, ev.clientY)?.closest("#sb-planos .sb-plano");
   alca.onpointerdown = ev => { if (ev.button === 0) { ini = [ev.clientX, ev.clientY]; alca.setPointerCapture(ev.pointerId); } };
@@ -1062,8 +1090,10 @@ function arrastavel(el, alca, n) {
     const arrastou = el.classList.contains("arrastando");
     el.classList.remove("arrastando"); alvo?.classList.remove("alvo");
     const para = arrastou && ev.type === "pointerup" ? +plano(ev)?.dataset.n : 0;
+    const clicou = !!ini && !arrastou && ev.type === "pointerup";
     ini = alvo = null;
     if (para && para !== n) editarPlano({ acao: "mover", n, para });
+    else if (clicou && aoClicar) aoClicar();
   };
 }
 // mantém a aba Triagem igual ao que o servidor gravou depois de marcar ⛔ pelo storyboard
@@ -1082,37 +1112,6 @@ async function proibirDoPlano(pl) {
   });
   if (r?.triagem) sincronizarCena(r.triagem.cena, r.triagem.resumo);
 }
-async function abrirTroca(pl) {
-  $("#tr-titulo").textContent = `Trocar a cena do plano ${String(pl.n).padStart(2, "0")} (${fmtS(pl.dur_saida)})`;
-  const box = $("#tr-lista");
-  box.innerHTML = '<div class="mudo">carregando…</div>';
-  $("#trocar").showModal();
-  try {
-    const r = await api(`/api/plano/sugestoes?pasta=${enc(E.pasta)}&formato=${E.formato}&recorte=${enc(E.recorte)}&n=${pl.n}`);
-    box.innerHTML = r.cenas.length ? "" : '<div class="vazio">Nenhuma outra cena tem material para esta duração.</div>';
-    for (const c of r.cenas) {
-      const b = document.createElement("button");
-      b.className = "tr-cena" + (c.selecionada ? "" : " fora") + (c.usada ? " usada" : "") + (c.sugerida ? " sugerida" : "");
-      b.innerHTML = `<div class="img" style="background-image:url('${c.miniatura ? arq("_saida/triagem/" + c.miniatura) : ""}')">
-          <span class="nota">${c.nota.toFixed(1)}</span>${c.estrela ? '<span class="tag">★</span>' : ""}
-          ${c.sugerida ? '<span class="sug">sugerida</span>' : ""}
-          <span class="ic proibe" role="button" title="não usar esta cena: marca ⛔ na triagem (fica fora de todas as gerações)">⛔</span></div>
-        <div><b>${c.id}</b> <span class="mudo">${curto(c.arquivo)} · ${c.duracao.toFixed(1)}s</span></div>
-        <div class="mudo">${esc(c.manobra || "")}${c.usada ? " · já no vídeo" : ""}${c.selecionada ? "" : (E.sb?.plano?.recorte ? " · fora do recorte" : " · fora da seleção")}${c.saiu ? " · já passou por este plano" : ""}</div>
-        ${c.sugerida ? `<div class="motivo">${esc(c.motivo)}</div>` : ""}`;
-      b.onclick = () => { $("#trocar").close(); editarPlano({ acao: "trocar", n: pl.n, cena: c.id }); };
-      $(".proibe", b).onclick = async ev => {
-        ev.stopPropagation();
-        const cena = E.voo?.triagem?.cenas?.find(x => x.id === c.id);
-        const ok = cena ? await editarCena(cena, { nunca: true })
-          : await api("/api/triagem/cena", { pasta: E.pasta, id: c.id, nunca: true }).then(() => true, e => { aviso(e.message); return false; });
-        if (ok) { b.remove(); aviso(`${c.id} marcada ⛔: não entra mais em nenhuma geração (libere na Triagem).`, "info", 4000); }
-      };
-      box.appendChild(b);
-    }
-  } catch (e) { box.innerHTML = `<div class="vazio">${esc(e.message)}</div>`; }
-}
-$("#tr-fechar").onclick = () => $("#trocar").close();
 $("#bt-montar").onclick = async () => {
   const p = E.sb?.plano;
   if (p && (p.editado || p.planos.some(x => x.travado))
@@ -1173,6 +1172,7 @@ function blocoFinal(f, grande = false) {
       ${grande && fmt === "reels" ? `<label class="inline zonas-ctl"><input type="checkbox" class="ver-zonas" ${guardado("zonas", true) ? "checked" : ""}> zonas seguras</label>` : ""}</div>
     ${meta || f.postado ? `<div class="meta">${meta}${f.postado ? ` · <span class="postado">★ postado em ${new Date(f.postado).toLocaleDateString()}</span>` : ""}
       ${f.trecho ? `<br>${esc(f.trecho)}` : ""}</div>` : ""}
+    ${conferido(f)}
     ${f.capa && vert ? `<details class="capa-det"><summary>capa${fmt === "reels" ? " · como fica na grade do perfil (3:4)" : ""}</summary>
       <div class="capa-box${fmt === "reels" ? " grade34" : ""}"><img src="${arq(f.capa, f.mtime)}" alt="capa" loading="lazy"><div class="corte"></div></div></details>` : ""}
     <div class="acoes">
@@ -1181,6 +1181,15 @@ function blocoFinal(f, grande = false) {
       <button class="sec mini" data-abrir="${esc(f.rel)}">mostrar na pasta</button>
       ${grande ? "" : `<button class="perigo mini" data-apagar title="apaga o vídeo, a capa e os planos desta versão">apagar</button>`}
     </div></div>`;
+}
+// conferência depois de gerar (dronetools/revisao.depois): duração, quadros, volume, pico, preto, congelado
+function conferido(f) {
+  const c = f.conferencia;
+  if (!c?.length) return "";
+  const ruins = c.filter(x => x.ok === false);
+  const resumo = c.filter(x => ["volume", "pico"].includes(x.tipo)).map(x => x.texto).join(" · ");
+  return `<div class="conferido ${ruins.length ? "ruim" : "ok"}" title="${esc(c.map(x => (x.ok === false ? "⚠ " : "✓ ") + x.texto).join("\n"))}">`
+    + (ruins.length ? `⚠ ${ruins.map(x => esc(x.texto)).join(" · ")}` : `✓ conferido${resumo ? ` · ${esc(resumo)}` : ""}`) + "</div>";
 }
 function ligarBotoesFinais(el) {
   ligarZonas(el);
@@ -1395,7 +1404,7 @@ let poll;
 // travados durante uma tarefa: o que dispara outra tarefa. Salvar trecho e Liberar espaço têm as regras deles
 const DURANTE_TAREFA = "button.pri:not(#ed-salvar):not(#esp-apagar), #bt-previa, #bt-montar, #bt-regerar";
 const DEPOIS_TAREFA = "button.pri:not(#ed-salvar):not(#esp-apagar), #bt-montar";
-const ETAPAS = { analise: "analisando", planos: "planos", audio: "áudio", juntar: "juntando", takes: "takes" };
+const ETAPAS = { analise: "analisando", planos: "planos", audio: "áudio", juntar: "juntando", conferir: "conferindo", takes: "takes" };
 function acompanhar(j) {
   const t = $("#tarefa");
   t.classList.remove("oculto", "ok", "falhou");

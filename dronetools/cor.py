@@ -64,8 +64,9 @@ def _f(x: float) -> str:
     return f"{x:.4f}".rstrip("0").rstrip(".")
 
 
-def _filtros_look(look: Look, k: float) -> tuple[list[str], list[str]]:
-    """(filtros em YUV, filtros em RGB) com intensidade k (0 = nada, 1 = preset)."""
+def _filtros_look(look: Look, k: float, vinheta: bool = True) -> tuple[list[str], list[str]]:
+    """(filtros em YUV, filtros em RGB) com intensidade k (0 = nada, 1 = preset). `vinheta` False deixa o
+    escurecimento das bordas de fora (a prévia ao vivo aplica à parte: ele depende da posição no quadro)."""
     yuv, rgb = [], []
     c, s, g = 1 + (look.contraste - 1) * k, 1 + (look.saturacao - 1) * k, 1 + (look.gama - 1) * k
     if (c, s, g) != (1, 1, 1):
@@ -75,7 +76,7 @@ def _filtros_look(look: Look, k: float) -> tuple[list[str], list[str]]:
         rgb.append(f"curves=master='{pts}'")
     if look.balanco and k:
         rgb.append("colorbalance=" + ":".join(f"{n}={_f(v * k)}" for n, v in look.balanco.items()))
-    if look.vinheta and k:
+    if look.vinheta and k and vinheta:
         rgb.append(f"vignette=angle={_f(look.vinheta * k)}")
     return yuv, rgb
 
@@ -207,18 +208,42 @@ class Tratamento:
         return " + ".join(partes)
 
 
+def tratamento(look: str | None, intensidade: float = 1.0, lut: str | None = None, lut_intensidade: float = 0.7,
+               dir_luts: Path | None = None) -> Tratamento | None:
+    """O tratamento das opções da tela/linha de comando (None = sem cor). A LUT é procurada por nome e
+    copiada para `dir_luts` com nome simples (o ffmpeg engasga com acentos). Erro em ValueError."""
+    if not look and not lut:
+        return None
+    look = look or "neutro"
+    if look not in LOOKS:
+        raise ValueError(f"look '{look}' não existe. Opções: {', '.join(LOOKS)}")
+    pronta = None
+    if lut:
+        origem = resolver_lut(lut)
+        pronta = preparar_lut(origem, dir_luts) if dir_luts is not None else origem
+    return Tratamento(look, float(intensidade), pronta, float(lut_intensidade))
+
+
 _contador = 0
 
 
+def vinheta_de(t: Tratamento | None) -> float:
+    """Ângulo do filtro vignette do look (0 = sem), já com a intensidade."""
+    if t is None or t.look not in LOOKS:
+        return 0.0
+    return LOOKS[t.look].vinheta * t.intensidade
+
+
 def cadeia_cor(t: Tratamento | None, gama_cena: float = 1.0, pix_fmt: str = "yuv420p",
-               conversao: str | None = None, wb=None) -> str:
+               conversao: str | None = None, wb=None, vinheta: bool = True) -> str:
     """Filtergraph (1 entrada -> 1 saída): conversão D-Log M/HLG -> Rec.709 (`conversao`, de perfil_cor),
     normalização de brilho (`gama_cena`) e de balanço de branco (`wb` = ganhos R, G, B), LUT e look.
-    Entrada em YUV (do arquivo), saída em `pix_fmt` BT.709. `t` None = sem look nem LUT."""
+    Entrada em YUV (do arquivo), saída em `pix_fmt` BT.709. `t` None = sem look nem LUT. `vinheta` False: sem
+    o escurecimento das bordas (a tabela de cor da prévia ao vivo)."""
     global _contador
     if t is not None and t.look not in LOOKS:
         raise ValueError(f"look '{t.look}' não existe. Opções: {', '.join(LOOKS)}")
-    yuv, rgb = _filtros_look(LOOKS[t.look], t.intensidade) if t else ([], [])
+    yuv, rgb = _filtros_look(LOOKS[t.look], t.intensidade, vinheta) if t else ([], [])
     if abs(gama_cena - 1) > 1e-3:
         yuv.insert(0, f"eq=gamma={_f(gama_cena)}")
     lut = t.lut if t and t.lut and t.lut_intensidade > 0 else None

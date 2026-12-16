@@ -175,15 +175,15 @@ def drawtext(modelo: str, linhas: list[Linha], arquivos: dict[str, Path], offset
 
 # --------------------------------------------------------------------------- na capa (Pillow)
 
-def desenhar(img: Image.Image, modelo: str, titulo: str | None, subtitulo: str | None = None) -> Image.Image:
-    """Desenha o título (mesmo modelo do vídeo) sobre `img` (RGB). Devolve a imagem nova."""
+def camada(modelo: str, w: int, h: int, titulo: str | None, subtitulo: str | None = None) -> Image.Image:
+    """O título (sombra e faixa incluídas) sobre um quadro transparente w x h: a capa cola sobre a imagem e a
+    prévia ao vivo põe por cima do vídeo."""
+    out = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     if not titulo:
-        return img
-    w, h = img.size
-    base = img.convert("RGBA")
-    camada = Image.new("RGBA", base.size, (0, 0, 0, 0))
-    sombra = Image.new("RGBA", base.size, (0, 0, 0, 0))
-    d, ds = ImageDraw.Draw(camada), ImageDraw.Draw(sombra)
+        return out
+    camada_ = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    sombra = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d, ds = ImageDraw.Draw(camada_), ImageDraw.Draw(sombra)
     for ln in layout(modelo, w, h, titulo, subtitulo):
         try:
             f = ImageFont.truetype(str(ln.fonte), ln.tam) if ln.fonte else ImageFont.load_default(size=ln.tam)
@@ -199,5 +199,13 @@ def desenhar(img: Image.Image, modelo: str, titulo: str | None, subtitulo: str |
             sh = max(2, ln.tam // 28)
             ds.text((x + sh, ln.y + sh), ln.texto, font=f, fill=(0, 0, 0, 140))
         d.text((x, ln.y), ln.texto, font=f, fill=(255, 255, 255, 255))
-    base = Image.alpha_composite(base, sombra.filter(ImageFilter.GaussianBlur(1)))
-    return Image.alpha_composite(base, camada).convert("RGB")
+    out = Image.alpha_composite(out, sombra.filter(ImageFilter.GaussianBlur(1)))
+    return Image.alpha_composite(out, camada_)
+
+
+def desenhar(img: Image.Image, modelo: str, titulo: str | None, subtitulo: str | None = None) -> Image.Image:
+    """Desenha o título (mesmo modelo do vídeo) sobre `img` (RGB). Devolve a imagem nova."""
+    if not titulo:
+        return img
+    w, h = img.size
+    return Image.alpha_composite(img.convert("RGBA"), camada(modelo, w, h, titulo, subtitulo)).convert("RGB")
