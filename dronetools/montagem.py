@@ -1376,7 +1376,8 @@ def audio_final(musica: Path, m_ini: float, dur: float, destino: Path, lufs: flo
             f"afade=t=out:st={total - fade:.3f}:d={fade:.3f}")
     alvo = f"I={lufs}:TP=-1.5:LRA=11"
     entrada = ["-ss", f"{ini:.3f}", "-t", f"{total - atraso:.3f}", "-i", str(musica)]
-    r = subprocess.run(["ffmpeg", "-v", "info", "-nostdin", *entrada,
+    # -vn: a capa embutida num MP3 é uma faixa de vídeo, que não pode ir para o arquivo de áudio
+    r = subprocess.run(["ffmpeg", "-v", "info", "-nostdin", *entrada, "-vn",
                         "-af", f"{base},loudnorm={alvo}:print_format=json", "-f", "null", "-"],
                        capture_output=True, text=True, encoding="utf-8", errors="replace")
     blocos = re.findall(r"\{[^{}]*\"input_i\"[^{}]*\}", r.stderr)
@@ -1392,7 +1393,7 @@ def audio_final(musica: Path, m_ini: float, dur: float, destino: Path, lufs: flo
     for _ in range(4):
         lim = "" if teto is None else (f",alimiter=limit={10 ** (teto / 20):.4f}:attack=5:release=60:"
                                        f"level=0:asc=1")
-        r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-nostdin", *entrada, "-af",
+        r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-nostdin", *entrada, "-vn", "-af",
                             f"{base},{ln}{lim},aresample=48000", "-c:a", "aac", "-b:a", "256k", "-ac", "2",
                             "-f", "mp4", str(destino)], capture_output=True)
         if r.returncode != 0:
@@ -1709,7 +1710,7 @@ def renderizar_montagem(pasta: Path, doc: dict, trat: cor.Tratamento | None, tit
     video.parent.mkdir(parents=True, exist_ok=True)
 
     marca_ = marca.configurada(pasta / midia.PASTA_SAIDA / "marca") if com_marca else None
-    vinhetas = marca.configuradas(fps_de(doc)) if com_vinheta else {}
+    vinhetas = marca.configuradas(fps_de(doc), fmt.largura, fmt.altura) if com_vinheta else {}
     tit = Titulo(titulo_txt or None, subtitulo or None, modelo_titulo if modelo_titulo in titulo.MODELOS else "minimo")
 
     if not previa:

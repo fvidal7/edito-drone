@@ -213,7 +213,7 @@ def montar(pasta: Path, doc: dict, trat: cor.Tratamento | None, titulo_txt: str 
     if m_:
         x, y, w, h = marca.geometria(m_, W, H)
         mc = {"rel": _rel(pasta, m_.png), "x": x, "y": y, "w": w, "h": h, "opacidade": m_.opacidade}
-    vinhetas = {k: round(v.duracao, 2) for k, v in marca.configuradas(montagem.fps_de(doc)).items()} \
+    vinhetas = {k: round(v.duracao, 2) for k, v in marca.configuradas(montagem.fps_de(doc), W, H).items()} \
         if com_vinheta else {}
     fade_a = ritmo.fade_audio((doc.get("trecho") or {}).get("final"), dur)
     return {

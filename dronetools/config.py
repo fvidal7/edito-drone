@@ -29,7 +29,8 @@ PADRAO: dict = {
     "lut_dlogm": "",
     # marca d'água: PNG com transparência, ou imagem/vídeo sem transparência (o preto vira transparente)
     "marca": {"arquivo": "", "posicao": "sup-dir", "tamanho": 0.16, "opacidade": 0.75},
-    # vinheta: vídeo (ou imagem) de abertura e de encerramento, adaptado a cada formato (fundo preto)
+    # vinheta: vídeo (ou imagem) de abertura e de encerramento, adaptado a cada formato (fundo preto); versões
+    # com final _9x16, _4x5, _1x1 e _16x9 ao lado do arquivo são usadas no formato delas (marca.do_formato)
     "vinheta": {"abertura": "", "encerramento": "", "max_s": 6.0},
     # cada plano solto, sem título nem marca, em clipes\ (para montar no CapCut): ocupa mais que o próprio vídeo
     "clipes_limpos": False,

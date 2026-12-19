@@ -7,12 +7,16 @@ Configurações. A imagem preparada vai para _saida/marca/ e entra no filtro de 
 
 Vinheta: vídeo (ou imagem) de abertura e/ou encerramento, adaptado a cada formato — cabe inteiro no quadro
 sobre fundo preto (a sua é 16:9; no 9:16 fica no meio) — e codificado igual aos planos para juntar sem
-recodificar. A música começa antes (abertura) e continua com fade por baixo do encerramento.
+recodificar. A música começa antes (abertura) e continua com fade por baixo do encerramento. As Configurações
+guardam um arquivo só; versões próprias de cada formato ficam ao lado dele, com o final _9x16, _4x5, _1x1 ou
+_16x9 no nome (fim_9x16.mp4, fim_4x5.mp4…), e são escolhidas sozinhas. Sem a do formato, vai a configurada.
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import math
+import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -177,14 +181,36 @@ class Vinheta:
     quadros: int
 
 
-def configuradas(fps: tuple[int, int]) -> dict[str, Vinheta]:
-    """{"abertura": ..., "encerramento": ...} das Configurações (só as que existem)."""
+PROPORCOES = {"9x16": 9 / 16, "4x5": 4 / 5, "1x1": 1.0, "16x9": 16 / 9}   # final do nome do arquivo -> largura/altura
+
+
+def _versao(arq: Path, final: str) -> Path:
+    """O arquivo da mesma vinheta com outro final (fim_9x16.mp4 -> fim_4x5.mp4; fim.mp4 -> fim_4x5.mp4)."""
+    base = re.sub(rf"_({'|'.join(PROPORCOES)})$", "", arq.stem, flags=re.I)
+    return arq.with_name(f"{base}_{final}{arq.suffix}")
+
+
+def do_formato(arq: Path, w: int, h: int) -> Path:
+    """A versão da vinheta feita para a proporção w x h, se houver ao lado de `arq`; senão, o próprio `arq`."""
+    final = min(PROPORCOES, key=lambda k: abs(math.log(PROPORCOES[k] * h / w)))
+    v = _versao(arq, final)
+    return v if v.is_file() else arq
+
+
+def formatos_proprios(arq: Path | None) -> list[str]:
+    """Proporções que têm versão própria da vinheta, para a tela de Configurações: ["9:16", "4:5"...]."""
+    return [k.replace("x", ":") for k in PROPORCOES if arq and _versao(arq, k).is_file()]
+
+
+def configuradas(fps: tuple[int, int], w: int, h: int) -> dict[str, Vinheta]:
+    """{"abertura": ..., "encerramento": ...} das Configurações (só as que existem), na versão do formato w x h."""
     cfg = config.carregar()["vinheta"]
     out = {}
     for k in ("abertura", "encerramento"):
         arq = config.arquivo_existente(cfg.get(k))
         if not arq:
             continue
+        arq = do_formato(arq, w, h)
         dur = 2.5 if arq.suffix.lower() in EXT_IMAGEM else midia.probe(arq).duracao
         dur = min(float(cfg["max_s"]), dur)
         q = max(1, int(round(dur * fps[0] / fps[1])))

@@ -1174,7 +1174,7 @@ def _dir_config_aux() -> Path:
 
 @app.get("/api/config")
 def api_config():
-    from dronetools import perfil_cor
+    from dronetools import marca, perfil_cor
 
     cfg = config.carregar()
     lut = perfil_cor.lut_dlogm()
@@ -1185,6 +1185,8 @@ def api_config():
                                 "encerramento": cfg["vinheta"]["encerramento"], "lut_dlogm": cfg["lut_dlogm"],
                                 "fonte_titulo": cfg["fonte_titulo"], "fonte_texto": cfg["fonte_texto"],
                                 "fonte_fina": cfg["fonte_fina"]}.items()},
+                    "vinheta_formatos": {k: marca.formatos_proprios(config.arquivo_existente(cfg["vinheta"][k]))
+                                         for k in ("abertura", "encerramento")},
                     "pastas": {k: Path(cfg[k]).is_dir() for k in ("pasta_voos", "pasta_luts", "pasta_finais")}})
 
 

@@ -81,7 +81,9 @@ vinheta de abertura/encerramento, LUT D-Log M, pastas (voos, LUTs, músicas, ví
 todos os voos e ficam em `%APPDATA%\Edito Drone\config.json` (`drone.py config` mostra e muda pela linha de
 comando). Em Gerar vídeo, **Marca d'água** e **Vinheta** ligam/desligam o que foi configurado; o **modelo do
 título** (mínimo, cinematográfico ou legenda inferior) e **📍 local** (cidade · UF pelo GPS do voo) ficam junto
-do título.
+do título. A vinheta é um arquivo só nas Configurações; para ter uma feita para cada formato, deixe as outras na
+mesma pasta, com o mesmo nome e o final do formato: `fim_9x16.mp4`, `fim_4x5.mp4`, `fim_1x1.mp4`, `fim_16x9.mp4`.
+O programa escolhe sozinho; sem a do formato, usa a configurada, inteira no quadro sobre fundo preto.
 
 **Vídeos prontos.** Cada vídeo mostra formato, música, versão, duração, planos e onde o trecho começa e
 termina. Marque dois para **Comparar lado a lado** (tocam juntos; o som vem do lado escolhido) ou para o

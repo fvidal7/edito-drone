@@ -1349,6 +1349,12 @@ async function carregarConfig() {
   $("#o-cf-tamanho").textContent = Math.round(c.marca.tamanho * 100) + "%";
   $("#o-cf-opacidade").textContent = Math.round(c.marca.opacidade * 100) + "%";
   $("#cf-lut-info").textContent = E.cfg.lut_dlogm_achada ? `em uso: ${E.cfg.lut_dlogm_achada}` : "nenhuma LUT D-Log M encontrada (só precisa se filmar em D-Log M)";
+  for (const k of ["abertura", "encerramento"]) {
+    const f = E.cfg.vinheta_formatos[k], falta = ["9:16", "4:5", "1:1", "16:9"].filter(x => !f.includes(x));
+    $(`#cf-vinheta-${k}-info`).textContent = !E.cfg.existe[k] ? ""
+      : !f.length ? "a mesma em todos os formatos; para ter uma de cada, ponha ao lado dela arquivos com o final _9x16, _4x5, _1x1 e _16x9 no nome"
+      : `versão própria em ${f.join(", ")}` + (falta.length ? `; em ${falta.join(", ")} vai o arquivo acima` : "");
+  }
   const faltando = Object.entries(E.cfg.existe).filter(([k, ok]) => !ok && (k.startsWith("fonte") || ({ marca: c.marca.arquivo, abertura: c.vinheta.abertura, encerramento: c.vinheta.encerramento, lut_dlogm: c.lut_dlogm })[k])).map(([k]) => k);
   const pastas = Object.entries(E.cfg.pastas).filter(([, ok]) => !ok).map(([k]) => k);
   $("#cf-status").innerHTML = (faltando.length || pastas.length)

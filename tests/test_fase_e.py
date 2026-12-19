@@ -291,6 +291,62 @@ class AudioComVinheta(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+    def test_mp3_com_capa_embutida(self):
+        """A capa do MP3 é uma faixa de vídeo: sem -vn o ffmpeg tentava gravá-la no áudio e falhava."""
+        with tempfile.TemporaryDirectory() as d:
+            mus, dst = Path(d) / "com_capa.mp3", Path(d) / "a.m4a"
+            som, capa = Path(d) / "som.mp3", Path(d) / "capa.jpg"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=f=440:d=12", str(som)], check=True)
+            Image.new("RGB", (360, 360), "red").save(capa)
+            subprocess.run(["ffmpeg", "-v", "error", "-i", str(som), "-i", str(capa), "-map", "0:a", "-map", "1:v",
+                            "-c", "copy", "-disposition:v", "attached_pic", str(mus)], check=True)
+            for depois in (0.0, 2.0):
+                montagem.audio_final(mus, 1.0, 4.0, dst, depois=depois)
+                r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type:format=duration", "-of",
+                                    "json", str(dst)], capture_output=True, text=True, check=True)
+                r = json.loads(r.stdout)
+                self.assertEqual([s["codec_type"] for s in r["streams"]], ["audio"])
+                self.assertAlmostEqual(float(r["format"]["duration"]), 4.0 + depois, delta=0.1)
+
+
+class VinhetaPorFormato(ComConfigTemporaria):
+    """Um arquivo só nas Configurações; ao lado dele, versões com o final do formato (_9x16, _4x5, _1x1, _16x9)."""
+
+    def _arquivo(self, nome):
+        Image.new("RGB", (16, 16), "navy").save(self.tmp / nome)
+        return self.tmp / nome
+
+    def _usada(self, formato):
+        f = montagem.FORMATOS[formato]
+        return marca.configuradas((30000, 1001), f.largura, f.altura)["encerramento"].arquivo.name
+
+    def test_cada_formato_usa_a_sua(self):
+        arq = self._arquivo("fim_9x16.png")
+        for n in ("fim_4x5.png", "fim_1x1.png", "fim_16x9.png"):
+            self._arquivo(n)
+        config.salvar({"vinheta": {"encerramento": str(arq)}})
+        self.assertEqual({k: self._usada(k) for k in montagem.FORMATOS},
+                         {"reels": "fim_9x16.png", "feed45": "fim_4x5.png", "quadrado": "fim_1x1.png",
+                          "youtube": "fim_16x9.png", "youtube1080": "fim_16x9.png"})
+        self.assertEqual(marca.formatos_proprios(arq), ["9:16", "4:5", "1:1", "16:9"])
+
+    def test_sem_versao_do_formato_fica_a_configurada(self):
+        arq = self._arquivo("fim_9x16.png")
+        config.salvar({"vinheta": {"encerramento": str(arq)}})
+        self.assertEqual({self._usada(k) for k in montagem.FORMATOS}, {"fim_9x16.png"})
+        self.assertEqual(marca.formatos_proprios(arq), ["9:16"])
+
+    def test_nome_sem_final(self):
+        arq = self._arquivo("logo.png")
+        self._arquivo("logo_1x1.png")
+        self._arquivo("outro_4x5.png")          # de outra vinheta: não conta
+        config.salvar({"vinheta": {"encerramento": str(arq)}})
+        self.assertEqual(self._usada("quadrado"), "logo_1x1.png")
+        self.assertEqual(self._usada("feed45"), "logo.png")
+        self.assertEqual(marca.formatos_proprios(arq), ["1:1"])
+        self.assertEqual(marca.formatos_proprios(None), [])
+
+
 class Presets(unittest.TestCase):
     def test_formatos(self):
         F = montagem.FORMATOS
