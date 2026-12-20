@@ -199,6 +199,30 @@ registrada em `triagem\escolhas.jsonl` (o gabarito usado para medir o acerto).
 
 Os arquivos entram na ordem natural do nome (`voo-2` antes de `voo-10`).
 
+### Hiperlapse
+
+O Mini 4 Pro salva cada hiperlapse como uma pasta de fotos (`HYPERLAPSE_0001.JPG`…, uma a cada 2 s). Uma subpasta do
+voo com pelo menos 10 dessas fotos entra na triagem como um take, com o nome da pasta (ex.: `001_0094`): ponha as
+pastas dentro do voo para misturar com as outras cenas, ou abra uma pasta só de hiperlapses como voo. A triagem
+monta o vídeo de cada um (`hiperlapse.py`, 1 a 3 min por hiperlapse de 12 MP) em `_saida\hiperlapse\`:
+
+- **estável:** o movimento de uma foto para a outra é medido no chão, abaixo do horizonte (calculado pela inclinação
+  do gimbal gravada na foto), porque as nuvens andam. Drone pairando: a imagem fica travada; drone andando: o caminho
+  é suavizado. Um corte fixo nas bordas, o menor que esconde a correção (1% a 2% nos de teste);
+- **sem cintilação:** a exposição e o branco automáticos mudam em degraus de uma foto para outra; o brilho e a cor do
+  chão passam a seguir uma curva suave. Uma ou duas fotos bem mais claras que as vizinhas dos dois lados (um raio)
+  ficam de fora da conta e continuam aparecendo;
+- **fluido:** de 1 a 4 quadros por foto (os do meio por fluxo óptico). O padrão é o menor que dê pelo menos 4 s e
+  tenha intermediários; 125 fotos viram 8,3 s.
+
+Na aba Triagem, o quadro 🎞 dos hiperlapses mostra cada um (fotos, tempo real, como ficou o vídeo) e deixa escolher a
+duração e desligar a estabilização ou a correção da cintilação. A escolha fica em `_edicao\hiperlapse.json`; rodar a
+triagem refaz só aquele vídeo, e as cenas e os planos que já usavam o hiperlapse são levados para as mesmas fotos.
+Na triagem um hiperlapse não perde as pontas nem é dividido por manobra (a manobra é "hiperlapse"); a posição e o
+gimbal das fotos viram telemetria (📍 local, lugares). Na montagem ele não ganha speed ramp (o tempo já está
+acelerado) e conta como bom fechamento; zoom lento e Enquadrar valem como em qualquer take. Apagou a `_saida`? A
+triagem, o render e a exportação de takes montam de novo das fotos.
+
 ### Laboratório
 
 `drone.py laboratorio <pasta> [--tremor-max 0.15 ...] [--pesos outros.json]` reavalia um voo já triado pelo cache,
@@ -233,6 +257,7 @@ O que só você pode refazer. Se mover ou copiar o voo, leve esta pasta junto.
 | `recortes\<recorte>\` | `recorte.json` (as cenas do recorte) e os storyboards e montagens dele |
 | `vertical\enquadramento.json` | recorte 9:16 de cada cena, com o assunto seguido e os pontos marcados (ou edite `x` e ponha `"manual": true`) |
 | `projeto.json` | título, música, cor, modelo do título e perfil de cor (se forçado) deste voo (a interface preenche sozinha) |
+| `hiperlapse.json` | duração, estabilizar e tirar a cintilação de cada hiperlapse do voo |
 
 ### `<pasta>\_saida\` — pode apagar inteira
 
@@ -251,6 +276,7 @@ antigas do programa.
 | `cor\`, `vertical\` | comparações de looks, clipe antes/depois e folha do recorte 9:16 |
 | `takes\` | takes soltos tratados (os de um recorte em `takes\<recorte>_<formato>_<cor>\`); exportar de novo só refaz os que mudaram |
 | `logs\` | log completo de cada tarefa rodada pela interface |
+| `hiperlapse\` | o vídeo montado de cada hiperlapse (`<pasta>.mp4`), o que ele usou (`.json`) e os dados lidos das fotos (`.fotos.json`); refeito das fotos |
 | `perfil_cor.json` | perfil de cor detectado de cada take de 10 bits (D-Log M / HLG) |
 | `luts\`, `marca\` | cópias com nome simples da LUT e da marca d'água já preparada (o ffmpeg engasga com acentos) |
 

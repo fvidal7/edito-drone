@@ -17,6 +17,7 @@ from . import config
 EXTENSOES_VIDEO = {".mp4", ".mov", ".m4v"}
 PASTA_SAIDA = "_saida"     # só o que pode ser refeito: dá para apagar inteira
 PASTA_EDICAO = "_edicao"   # escolhas, storyboards, ★ postado: não se refaz (ver projeto.py)
+PASTA_HIPERLAPSE = "hiperlapse"  # dentro da _saida: o vídeo montado de cada pasta de fotos (ver hiperlapse.py)
 # vídeos prontos (e capas) de todos os voos vão para uma pasta só, fora da pasta das imagens;
 # a pasta vem das Configurações (DRONE_PASTA_FINAIS ainda tem prioridade). Triagem, caches e prévias
 # continuam em <pasta>/_saida.
@@ -75,6 +76,15 @@ def iou(a0: float, a1: float, b0: float, b1: float) -> float:
     inter = sobreposicao(a0, a1, b0, b1)
     uniao = max(a1, b1) - min(a0, b0)
     return inter / uniao if uniao > 0 else 0.0
+
+
+def caminho_take(pasta: Path, arquivo: str) -> Path:
+    """O vídeo de um take do voo. Quase sempre o próprio arquivo; num hiperlapse, o take se chama como a pasta de
+    fotos, e o vídeo montado dela fica em _saida/hiperlapse/<pasta>.mp4 (hiperlapse.renderizar)."""
+    original = Path(pasta) / arquivo
+    if original.is_dir():
+        return Path(pasta) / PASTA_SAIDA / PASTA_HIPERLAPSE / f"{original.name}.mp4"
+    return original
 
 
 def listar_videos(pasta: Path) -> list[Path]:

@@ -69,7 +69,7 @@ def reta(g: np.ndarray) -> tuple[float, float] | None:
 
 def medir(pasta: Path, arquivo: str, inicio: float, fim: float) -> float:
     """Graus que o horizonte está torto no trecho, ou ErroMidia se não houver uma linha confiável."""
-    _, qs = assunto.quadros(pasta / arquivo, inicio, fim)
+    _, qs = assunto.quadros(midia.caminho_take(pasta, arquivo), inicio, fim)
     rs = [reta(qs[k]) for k in np.unique(np.linspace(0, len(qs) - 1, QUADROS).astype(int))]
     gs = np.array([r[0] for r in rs if r and r[1] >= APOIO])
     if len(gs) >= CONCORDAM:

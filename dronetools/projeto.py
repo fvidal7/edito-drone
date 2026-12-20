@@ -81,6 +81,8 @@ medições: as suas escolhas continuam, porque ficam na pasta _edicao.
 Antes de apagar, confira só se existem estas duas pastas:
   final    vídeos prontos de versões antigas do programa (os de hoje ficam na pasta de vídeos prontos)
   takes    takes soltos que você exportou
+
+A pasta hiperlapse tem o vídeo montado de cada hiperlapse; ele é refeito das fotos, que ficam na pasta do voo.
 """,
 }
 _conferidas: set[str] = set()

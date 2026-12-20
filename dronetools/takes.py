@@ -11,7 +11,7 @@ import os
 import time
 from pathlib import Path
 
-from . import cor, midia, montagem, progresso, projeto, recortes, vertical
+from . import cor, hiperlapse, midia, montagem, progresso, projeto, recortes, vertical
 from .cor_preview import balanco_branco, carregar_triagem, gamas_normalizacao
 
 
@@ -57,6 +57,7 @@ def executar(pasta: Path, formato: str, ids: list[str] | None, trat: cor.Tratame
         raise midia.ErroMidia(f"espaço insuficiente: ~{estimado / 1e9:.1f} GB estimados, {livre / 1e9:.1f} GB livres. "
                               f"Use --cenas para exportar menos.")
 
+    hiperlapse.refazer_faltando(pasta, [c["arquivo"] for c in cenas])
     planos_v = vertical.carregar_planos(projeto.arq_enquadramento(pasta))
     cache = pasta / midia.PASTA_SAIDA / "triagem" / "cache"
     gamas = gamas_normalizacao(doc["cenas"]) if normalizar else {}
@@ -77,7 +78,7 @@ def executar(pasta: Path, formato: str, ids: list[str] | None, trat: cor.Tratame
         fmt = fmt_v if em_916 else fmt_h
         pv = None
         if em_916:
-            pv = vertical.plano_da_cena(planos_v, c) or vertical.planejar(c, midia.probe(pasta / c["arquivo"]), cache, "fixo")
+            pv = vertical.plano_da_cena(planos_v, c) or vertical.planejar(c, midia.probe(midia.caminho_take(pasta, c["arquivo"])), cache, "fixo")
         nome = f"{c['id']}_{Path(c['arquivo']).stem}_{'9x16' if em_916 else '16x9'}.mp4"
         q = q_v if em_916 else q_h
         sig = montagem.assinatura(pasta, p, fmt, pv, trat, q, None, None)

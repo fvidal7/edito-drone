@@ -24,7 +24,7 @@ from datetime import datetime
 from flask import Flask, abort, jsonify, request, send_file, send_from_directory
 from werkzeug.exceptions import HTTPException
 
-from dronetools import config, cor, gabarito, midia, progresso, projeto
+from dronetools import config, cor, gabarito, hiperlapse, midia, progresso, projeto
 
 RAIZ = Path(__file__).resolve().parent
 WEB = RAIZ / "web"
@@ -358,9 +358,10 @@ def api_inicio():
             if d.is_dir() and not {midia.PASTA_SAIDA, midia.PASTA_EDICAO} & set(d.parts) \
                     and not _dentro(midia.PASTA_FINAIS, d):
                 n = sum(1 for f in d.iterdir() if f.is_file() and f.suffix.lower() in midia.EXTENSOES_VIDEO)
-                if n >= 2:
+                hls = len(hiperlapse.listar(d))  # um hiperlapse sozinho já é um voo: as fotos são da DJI
+                if n >= 2 or hls:
                     voos.append({"pasta": str(d), "nome": d.relative_to(pasta_voos).as_posix(), "videos": n,
-                                 "triado": projeto.foi_triado(d)})
+                                 "hiperlapses": hls, "triado": projeto.foi_triado(d)})
     return jsonify({
         "looks": {k: v.descricao for k, v in cor.LOOKS.items()},
         "luts": [{"nome": n, "log": cor.lut_parece_log(Path(n))} for n in luts],
@@ -431,11 +432,46 @@ def api_voo():
         "avisos": avisos,
         "pasta": str(pasta), "nome": pasta.name,
         "videos": len(midia.listar_videos(pasta)),
+        "hiperlapses": _hiperlapses(pasta, avisos),
         "triagem": tri, "finais": finais, "cor": comparacoes, "projeto": _ler_projeto(pasta),
         "recortes": _recortes(pasta, tri),
         "miniaturas": _miniaturas(pasta, tri),
         "espaco_livre_gb": round(midia.espaco_livre(pasta) / 1e9, 1),
     })
+
+
+def _hiperlapses(pasta: Path, avisos: list[str]) -> list[dict]:
+    """Resumo de cada hiperlapse do voo (fotos, escolhas, durações possíveis, se o vídeo está em dia)."""
+    out = []
+    for n in hiperlapse.listar(pasta):
+        try:
+            out.append(hiperlapse.resumo(pasta, n))
+        except (OSError, ValueError, midia.ErroMidia) as e:
+            avisos.append(f"hiperlapse {n}: não consegui ler as fotos ({e})")
+    if not out and hiperlapse.eh_hiperlapse(pasta):
+        avisos.append("esta pasta é um hiperlapse (só fotos). Abra a pasta de cima: lá ele entra como um take do voo")
+    return out
+
+
+@app.post("/api/hiperlapse")
+def api_hiperlapse():
+    """Guarda as escolhas de um hiperlapse (quadros por foto, estabilizar, corrigir a câmera). O vídeo é refeito na
+    próxima triagem, que a tela roda logo depois."""
+    d = request.get_json() or {}
+    pasta = _pasta(d.get("pasta"))
+    if JOB.rodando and JOB.comando == "triagem":
+        abort(409, "aguarde a triagem terminar")
+    nome = str(d.get("nome") or "")
+    if Path(nome).name != nome or nome.startswith((".", "_")) or not hiperlapse.eh_hiperlapse(pasta / nome):
+        abort(404, "hiperlapse não encontrado")
+    mudancas = {k: d[k] for k in ("quadros_por_foto", "estabilizar", "corrigir_camera") if k in d}
+    try:
+        hiperlapse.salvar_opcoes(pasta, nome, mudancas)
+    except ValueError as e:
+        abort(400, str(e))
+    except OSError as e:
+        abort(400, f"não consegui salvar: {e}")
+    return jsonify(hiperlapse.resumo(pasta, nome))
 
 
 def _montagens_por_final(pasta: Path) -> dict[str, tuple[Path, dict]]:
@@ -1163,7 +1199,7 @@ def _recorte_da_cena(pasta: Path, cena: dict) -> dict:
     """O recorte que a cena usa hoje (o guardado ou o que o automático daria), para a tela de ajuste."""
     from dronetools import proxy, vertical
 
-    info = midia.probe(pasta / cena["arquivo"])
+    info = midia.probe(midia.caminho_take(pasta, cena["arquivo"]))
     p = vertical.plano_da_cena(vertical.carregar_planos(projeto.arq_enquadramento(pasta)), cena) or vertical.planejar(
         cena, info, pasta / midia.PASTA_SAIDA / "triagem" / "cache", "fixo")
     px = proxy.pronto(pasta, cena["arquivo"])
@@ -1200,7 +1236,7 @@ def api_enquadramento_cena():
             a, b = float(cena["inicio"]), float(cena["fim"])
             marcas = sorted([round(min(b, max(a, float(t))), 3), round(min(1.0, max(0.0, float(x))), 4)]
                             for t, x in d["marcas"])
-            info = midia.probe(pasta / cena["arquivo"])
+            info = midia.probe(midia.caminho_take(pasta, cena["arquivo"]))
             pts = assunto.das_marcas(marcas, info.altura_exib * vertical.ASPECTO / info.largura_exib)
             _gravar_recorte(pasta, cena, cenas, {"modo": "pontos", "marcas": marcas, **(
                 {"pontos": pts} if len(pts) > 1 else {"x": pts[0][1]})})
@@ -1233,7 +1269,7 @@ def api_enquadramento_seguir():
         abort(400, "pedido incompleto")
     try:
         ts, pos, nota = assunto.medir(pasta, cena["arquivo"], float(cena["inicio"]), float(cena["fim"]), t, x, y)
-        info = midia.probe(pasta / cena["arquivo"])
+        info = midia.probe(midia.caminho_take(pasta, cena["arquivo"]))
         pts = assunto.caminho(ts, pos[:, 0], info.altura_exib * vertical.ASPECTO / info.largura_exib)
         trilha = [[round(float(a), 2), round(float(p[0]), 4), round(float(p[1]), 4)] for a, p in zip(ts, pos) if p[0] == p[0]]
         _gravar_recorte(pasta, cena, cenas, {"modo": "assunto", "assunto": {"t": round(t, 3), "x": round(x, 4), "y": round(y, 4)},

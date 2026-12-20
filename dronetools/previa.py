@@ -20,7 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import config, cor, marca, midia, montagem, proxy, revisao, ritmo, titulo, vertical
+from . import config, cor, hiperlapse, marca, midia, montagem, proxy, revisao, ritmo, titulo, vertical
 
 TAM_TABELA = 25           # pontos por canal da tabela de cor (25³ ≈ 15 mil cores: 0,1 s para gerar)
 
@@ -179,12 +179,13 @@ def montar(pasta: Path, doc: dict, trat: cor.Tratamento | None, titulo_txt: str 
     pasta = pasta.resolve()
     fmt = montagem.FORMATOS[doc["formato"]]
     planos = [montagem.plano_de(p) for p in doc["planos"]]
+    hiperlapse.exigir_videos(pasta, [p.arquivo for p in planos])
     modo = doc.get("opcoes", {}).get("modo", "fixo")
     enq = montagem._enquadramentos(pasta, fmt, planos, modo)
     vig = cor.vinheta_de(trat)
     pecas, arquivos = [], []
     for p, pv in zip(planos, enq):
-        info = midia.probe(pasta / p.arquivo)
+        info = midia.probe(midia.caminho_take(pasta, p.arquivo))
         arquivos.append(p.arquivo)
         px = proxy.pronto(pasta, p.arquivo)
         pecas.append({

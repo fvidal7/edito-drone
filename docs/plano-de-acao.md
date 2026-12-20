@@ -19,6 +19,7 @@ cenas, a edição à mão e, por último, o movimento e o enquadramento.
 | 3. Escolher melhor | Sem vista repetida, com plano de fechamento e menos pulos entre lugares | 1–2 |
 | 4. Editar à vontade | Ajustar trecho, tirar, inserir, dividir, desfazer; o seu estilo como padrão; tela enxuta | 2–3 |
 | 5. Movimento e enquadramento | Zoom lento nos planos parados e recorte que segue o assunto (Fase F revista) | 1–2 |
+| 6. Hiperlapse (pedida depois) | As pastas de fotos do hiperlapse viram takes estáveis, prontos para a montagem | 1–2 |
 
 São 8 a 12 sessões no total. Uma sessão é uma conversa de trabalho como as que fizeram as Fases A a E, mais o seu
 teste num vídeo de verdade. É estimativa: as Etapas 2 e 4 têm mais tela do que qualquer fase anterior.
@@ -355,6 +356,68 @@ marcado não sai do quadro 9:16.
   só responde quando a linha atravessa o quadro e quatro de cinco quadros concordam. Em 62 cenas dos dois voos ele
   respondeu em 11; nas outras, inclusive na c028 e na c029, onde as nuvens têm mais contraste que a água, o ajuste é no
   olho. Cada grau custa uns 3% de aproximação num 9:16.
+
+---
+
+## Etapa 6 — Hiperlapse · 1 a 2 sessões
+
+Pedida em 20/12/2026, depois do plano. O Mini 4 Pro salva cada hiperlapse como uma pasta de fotos
+(`HYPERLAPSE_0001.JPG`…, 4032x3024, uma a cada 2 s), e o programa não sabia o que fazer com elas. Material de teste:
+`Documents\Drone\hiperlapse\001_0093` (38 fotos) e `001_0094` (125), tempestade sobre a cidade, drone pairando,
+gravados minutos antes do voo `terrafirm`.
+
+**6.1 A pasta de fotos vira um take.** Uma subpasta do voo com fotos `HYPERLAPSE_*.JPG` entra na triagem como um take,
+com o nome da pasta. Dá para pôr as pastas dentro do voo (para misturar com as outras cenas) ou abrir uma pasta só de
+hiperlapses como voo. O vídeo do take fica em `_saida\hiperlapse\` e é refeito a partir das fotos se for apagado; as
+escolhas de cada hiperlapse ficam em `_edicao\hiperlapse.json`.
+
+**6.2 Como o vídeo é montado.** Na resolução das fotos, 30 fps, HEVC:
+- estabilização pelo que não se move (abaixo do horizonte, calculado pela inclinação do gimbal): com o drone parado a
+  imagem fica travada; com o drone andando, o caminho é suavizado;
+- exposição e balanço de branco: a câmera muda obturador, ISO e temperatura em degraus; o brilho e a cor do chão, foto
+  a foto, passam a seguir uma curva suave. Uma ou duas fotos bem mais claras que as vizinhas (um raio) ficam fora da
+  conta e continuam aparecendo;
+- quadros intermediários por fluxo óptico, de 1 a 4 por foto. O padrão é o menor que dê pelo menos 4 s.
+
+**6.3 Triagem e montagem sabem que é hiperlapse.** Sem corte automático das pontas e sem divisão por manobra; a manobra
+é "hiperlapse". A posição, o rumo e o gimbal de cada foto viram telemetria, para o 📍 local, os lugares e a vista
+repetida. Na montagem, sem câmera lenta e sem speed ramp; o zoom lento e o Enquadrar valem como em qualquer take.
+
+**6.4 Tela.** Na Triagem, um quadro com os hiperlapses do voo: fotos, intervalo, duração escolhida (com as outras
+possíveis), estabilizar e corrigir a câmera. Mudou? A triagem refaz só aquele vídeo, e as cenas e os planos que já usam
+o hiperlapse continuam na mesma foto.
+
+*Pronto quando:* as duas pastas de teste viram takes estáveis, sem degrau de exposição, e entram num Reels junto com o
+take do `terrafirm`.
+
+**Feito (20/12/2026), conferido em cópias das duas pastas e de quatro takes do `terrafirm`.** Falta você usar com o voo
+de verdade: ponha as pastas `001_0093` e `001_0094` dentro de `capturas\terrafirm` (ou abra `Drone\hiperlapse`, que
+agora aparece na lista de voos) e rode a triagem.
+
+| Medida | Resultado |
+|---|---|
+| Tremor entre fotos (px numa tela de 1920) | 001_0094: 0,82 → 0,20 em média, pior 4,7 → 0,9. 001_0093: 1,12 → 0,22, pior 4,2 → 0,6 |
+| Corte para esconder a estabilização | 1,4% e 0,8% (imagem travada: drone pairando) |
+| Cintilação (brilho do chão contra as vizinhas) | 0,2% → 0,01%; nestas pastas já era pequena |
+| Raios | nenhum captado nestas pastas; nos testes, clarões de 1 e 2 fotos continuam no vídeo |
+| Vídeo do take (4032x3024, HEVC) | 8,3 s com 125 fotos em ~2 min (65 MB); 5,0 s com 38 fotos em ~1 min (28 MB) |
+| Voo misturado (4 takes + 2 hiperlapses) | triagem em 73 s; Reels de 16 s com os dois (★) abrindo e fechando, speed ramp só no take comum |
+
+- **6.1.** `hiperlapse.py`; `midia.caminho_take` diz onde está o vídeo de qualquer take, e os ~25 lugares que abriam
+  `pasta / arquivo` passam por ele. A `_saida` apagada é refeita pela triagem, pelo render e pela exportação de takes,
+  com o mesmo número de quadros por foto da última triagem; a prévia ao vivo pede para rodar a triagem.
+- **6.2. A correção pela câmera não funcionou.** O plano era desfazer os degraus de exposição pelo EXIF (obturador, ISO,
+  abertura). Só que no Mini 4 Pro a exposição gravada muda até 0,4 EV de uma foto para outra e o brilho da foto não
+  muda: a câmera compensa em outro lugar. Corrigindo pelo EXIF, a cintilação piorou (degrau médio 0,09 → 0,49 nível, até
+  6,8). Ficou a medida do próprio chão, suavizada, com os clarões de 1 ou 2 fotos fora da conta. A estabilização mede a
+  1/4 nas fotos de 12 MP (mínimo de 640 px) e, em chão de pouco contraste, usa um detector mais sensível antes de
+  desistir; se não der para medir, o vídeo sai sem estabilizar e a tela avisa.
+- **6.3.** Também: hiperlapse fora dos limites de tremor do voo, sem os alertas de take curto e giro rápido, peso 0,9 na
+  nota e bônus de fechamento. Mudou a duração: as cenas da triagem e os planos dos storyboards vão para as mesmas fotos
+  (`hiperlapse.reescalar`), e as escolhas à mão e os IDs continuam.
+- **6.4.** Quadro 🎞 na Triagem; o cartão mostra 4:3 e, no rótulo da manobra, fotos, intervalo e estabilização. Os vídeos
+  entram em Liberar espaço (desmarcado: refazer leva minutos). Testes em `tests/test_hiperlapse.py` (23), com fotos
+  sintéticas que levam o EXIF e o XMP da DJI.
 
 ---
 

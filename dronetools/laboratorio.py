@@ -20,13 +20,14 @@ from . import gabarito, midia, projeto, telemetria, triagem, vista
 def _info_do_resumo(pasta: Path, a: dict) -> midia.InfoVideo:
     """InfoVideo do original (ffprobe, só metadados); se o original sumiu, do resumo gravado na triagem
     (a duração ali é arredondada, então as pontas podem variar um quadro de análise)."""
-    if (pasta / a["arquivo"]).exists():
+    video = midia.caminho_take(pasta, a["arquivo"])
+    if video.exists():
         try:
-            return midia.probe(pasta / a["arquivo"])
+            return midia.probe(video)
         except midia.ErroMidia:
             pass
     w, h = (int(x) for x in a["resolucao"].split("x"))
-    return midia.InfoVideo(caminho=pasta / a["arquivo"], largura=w, altura=h, fps=float(a["fps"]),
+    return midia.InfoVideo(caminho=video, largura=w, altura=h, fps=float(a["fps"]),
                            duracao=float(a["duracao"]), rotacao=0, codec=a.get("codec", "?"),
                            pix_fmt="?", transfer="?")
 
@@ -45,10 +46,12 @@ def reavaliar(pasta: Path, mudancas: dict | None = None, manter_manuais: bool = 
     validos = {f.name for f in fields(triagem.Parametros)}
     p = triagem.Parametros(**{k: v for k, v in {**doc.get("parametros", {}), **(mudancas or {})}.items()
                               if k in validos})
-    infos, resultados, tels, sem_cache = {}, {}, {}, []
+    infos, resultados, tels, sem_cache, hls = {}, {}, {}, [], {}
     for a in doc["arquivos"]:
         if a.get("erro"):
             continue
+        if a.get("hiperlapse") is not None:
+            hls[a["arquivo"]] = a["hiperlapse"]
         info = _info_do_resumo(pasta, a)
         # sem o original (voo movido/arquivado) ainda dá para usar o cache, só não dá para validá-lo
         existe = info.caminho.exists()
@@ -60,7 +63,7 @@ def reavaliar(pasta: Path, mudancas: dict | None = None, manter_manuais: bool = 
         else:
             resultados[a["arquivo"]] = dados
     cenas, arquivos, ids = triagem.avaliar_voo(infos, resultados, p, doc, manter_manuais, tels,
-                                               triagem.carregar_pesos(arq_pesos))
+                                               triagem.carregar_pesos(arq_pesos), hiperlapses=hls)
     return {"doc_atual": doc, "cenas": [asdict(c) for c in cenas], "arquivos": arquivos, "ids": ids,
             "parametros": asdict(p), "sem_cache": sem_cache, "medicoes": resultados, "tels": tels}
 

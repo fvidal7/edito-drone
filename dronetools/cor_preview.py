@@ -133,7 +133,7 @@ def _quadro(info: midia.InfoVideo, t: float, cadeia: str | None, altura: int) ->
 def folha_comparativa(pasta: Path, amostras: list[dict], variantes: list[tuple[str, cor.Tratamento | None]],
                       gamas: dict[str, float], destino: Path, wbs: dict[str, list] | None = None) -> None:
     wbs = wbs or {}
-    infos = {c["arquivo"]: midia.probe(pasta / c["arquivo"]) for c in amostras}
+    infos = {c["arquivo"]: midia.probe(midia.caminho_take(pasta, c["arquivo"])) for c in amostras}
     tarefas = []
     for c in amostras:
         t = (c["inicio"] + c["fim"]) / 2
@@ -177,7 +177,7 @@ def folha_comparativa(pasta: Path, amostras: list[dict], variantes: list[tuple[s
 def clipe_antes_depois(pasta: Path, cena: dict, trat: cor.Tratamento, gama: float, destino: Path,
                        segundos: float = 6.0, wb=None) -> None:
     """Metade esquerda original, direita tratada, 1080p, com o encoder real (NVENC/QSV/x264)."""
-    info = midia.probe(pasta / cena["arquivo"])
+    info = midia.probe(midia.caminho_take(pasta, cena["arquivo"]))
     metodo = midia.escolher_decodificador(info.caminho)
     pre, vf_in, (w, h) = midia.entrada_reduzida(info, 1920, metodo)
     enc = midia.escolher_encoder("h264")
@@ -212,8 +212,8 @@ def executar(pasta: Path, looks: list[str] | None, lut: str | None, lut_intensid
             origem = cor.resolver_lut(lut)
         except ValueError as e:
             raise midia.ErroMidia(str(e))
-        log_no_voo = any(perfil_cor.de(midia.probe(pasta / a["arquivo"])) != "normal"
-                         for a in doc.get("arquivos", [])[:3] if (pasta / a["arquivo"]).is_file())
+        log_no_voo = any(perfil_cor.de(midia.probe(midia.caminho_take(pasta, a["arquivo"]))) != "normal"
+                         for a in doc.get("arquivos", [])[:3] if midia.caminho_take(pasta, a["arquivo"]).is_file())
         if cor.lut_parece_log(origem) and not log_no_voo:
             print(f"AVISO: '{origem.stem}' parece LUT de conversão Log→Rec.709; seus takes são perfil "
                   f"Normal (já Rec.709) e vão ficar estourados/saturados com ela.")

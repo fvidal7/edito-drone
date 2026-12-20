@@ -220,6 +220,20 @@ def carregar(caminho: Path, dir_cache: Path, validar: bool = True) -> dict | Non
     return dados
 
 
+def gravar_cache(caminho: Path, dir_cache: Path, dados: dict | None) -> None:
+    """Põe no cache de `caminho` uma telemetria vinda de outro lugar (o hiperlapse, que a tira das fotos), para
+    quem lê o cache depois (a vista do voo, o laboratório) achá-la como a de um vídeo da DJI."""
+    dir_cache.mkdir(parents=True, exist_ok=True)
+    arq_npz = dir_cache / f"{caminho.stem}.tel.npz"
+    if dados is not None:
+        np.savez_compressed(arq_npz, **{k: v for k, v in dados.items() if k != "info"})
+    else:
+        arq_npz.unlink(missing_ok=True)
+    (dir_cache / f"{caminho.stem}.tel.json").write_text(
+        json.dumps({"chave": _chave(caminho), "tem": dados is not None, "info": (dados or {}).get("info", {})},
+                   ensure_ascii=False), encoding="utf-8")
+
+
 # --------------------------------------------------------------------------- grandezas derivadas
 
 def _suavizar(x: np.ndarray, n: int) -> np.ndarray:

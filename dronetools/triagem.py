@@ -27,7 +27,7 @@ import cv2
 import numpy as np
 from scenedetect import ContentDetector, FrameTimecode
 
-from . import midia, perfil_cor, progresso, projeto, telemetria
+from . import hiperlapse, midia, perfil_cor, progresso, projeto, telemetria
 
 VERSAO_ANALISE = 2          # 2: fluxo óptico (giro/escala), estouro/empastado, interesse; quadros pulados no ffmpeg
 VERSAO_NOTA = 2
@@ -288,7 +288,7 @@ PASSO_CURVA = 0.25   # s entre pontos da curva de qualidade guardada em cada cen
 
 # tipos de plano; a ordem é o código guardado por frame
 MANOBRAS = ("pairando", "avanço", "recuo", "lateral", "subida", "descida", "giro", "órbita",
-            "revelação", "inclina", "top-down", "vertical")
+            "revelação", "inclina", "top-down", "vertical", "hiperlapse")
 _COD = {m: k for k, m in enumerate(MANOBRAS)}
 VEL_RAPIDA = 8.0         # m/s: a partir daqui a manobra é "rápida" (o Mini 4 Pro faz 12 m/s no modo normal)
 VEL_RAPIDA_IMG = 25.0    # %/s: idem, só pela imagem
@@ -706,10 +706,11 @@ def relativizar(cenas: list[Cena], pesos: dict) -> None:
         c.nota = nota_de(comp, c.duracao, pesos)
 
 
-def _alertas(info: midia.InfoVideo, s: dict) -> list[str]:
-    """Avisos de captação deste arquivo (para o relatório do voo)."""
+def _alertas(info: midia.InfoVideo, s: dict, hiperlapse_: bool = False) -> list[str]:
+    """Avisos de captação deste arquivo (para o relatório do voo). Num hiperlapse, duração e giros são do tempo
+    acelerado: só valem o branco e o ISO."""
     out = []
-    if info.duracao < 5:
+    if info.duracao < 5 and not hiperlapse_:
         out.append(f"take curto ({info.duracao:.1f} s)")
     tl = s["tel"]
     if tl is None:
@@ -719,6 +720,8 @@ def _alertas(info: midia.InfoVideo, s: dict) -> list[str]:
         out.append(f"balanço de branco automático variando ({k.min():.0f}–{k.max():.0f} K)")
     if len(tl["iso"]) and tl["iso"].max() > 400:
         out.append(f"ISO alto ({tl['iso'].max():.0f})")
+    if hiperlapse_:
+        return out
     if len(tl["giro"]) and np.abs(tl["giro"]).max() >= 40:
         out.append(f"giro rápido ({np.abs(tl['giro']).max():.0f}°/s)")
     if len(tl["tilt"]) and np.abs(tl["tilt"]).max() >= 20:
@@ -726,21 +729,38 @@ def _alertas(info: midia.InfoVideo, s: dict) -> list[str]:
     return out
 
 
+def _como_hiperlapse(s: dict) -> None:
+    """Num hiperlapse o tempo está acelerado: cada segundo de vídeo são dezenas de segundos de céu. Nuvem correndo
+    não é movimento rápido nem solavanco, e o tipo de plano é um só."""
+    s["manobra"] = np.full(len(s["t"]), _COD["hiperlapse"], np.int16)
+    s["rapido"] = np.zeros(len(s["t"]), bool)
+    for k in ("rapido", "solavanco"):
+        s["flags"][k] = np.zeros(len(s["t"]), bool)
+
+
 def avaliar(info: midia.InfoVideo, dados: dict, p: Parametros, lim: dict | None = None,
             manuais: list[dict] | None = None, tel: dict | None = None,
-            pesos: dict | None = None) -> tuple[list[Cena], dict]:
+            pesos: dict | None = None, nome: str | None = None,
+            hiperlapse_: dict | None = None) -> tuple[list[Cena], dict]:
     """Transforma as medições de um arquivo em trechos selecionados/descartados. `lim` = limites de
     tremor/solavanco do voo (limites_voo); `manuais` = cenas deste arquivo mexidas à mão numa triagem
-    anterior (mantidas como estão); `tel` = telemetria do arquivo."""
+    anterior (mantidas como estão); `tel` = telemetria do arquivo; `nome` = o take como o voo o chama (padrão: o
+    nome do arquivo); `hiperlapse_` = o resumo do hiperlapse, se o take é um (sem corte das pontas nem divisão por
+    manobra)."""
     pesos = pesos or carregar_pesos()
     s = series(dados, p, lim, tel)
+    if hiperlapse_ is not None:
+        _como_hiperlapse(s)
     t, fa = s["t"], s["fa"]
     n = len(t)
-    nome = info.caminho.name
+    nome = nome or info.caminho.name
     if n == 0:
         return [], {"arquivo": nome, "erro": "sem frames"}
 
-    ci, cf, motivo_ci, motivo_cf = cortes_pontas(s, info.duracao, p)
+    if hiperlapse_ is not None:  # as fotos já são o trecho escolhido: nada de decolagem, arranque ou parada
+        ci, cf, motivo_ci, motivo_cf = 0.0, 0.0, "", ""
+    else:
+        ci, cf, motivo_ci, motivo_cf = cortes_pontas(s, info.duracao, p)
     dentro = (t >= ci) & (t < info.duracao - cf)
     qual = _qualidade_frames(dados, s, p)
 
@@ -758,7 +778,7 @@ def avaliar(info: midia.InfoVideo, dados: dict, p: Parametros, lim: dict | None 
             quebra[k] = True
     trocas_manobra = []
     idx_dentro = np.flatnonzero(dentro)
-    if p.manobra_min > 0 and len(idx_dentro):
+    if p.manobra_min > 0 and len(idx_dentro) and hiperlapse_ is None:
         a0 = int(idx_dentro[0])
         for k in segmentos_manobra(s["manobra"][a0:int(idx_dentro[-1]) + 1], fa, p.manobra_min):
             quebra[a0 + k] = True
@@ -858,8 +878,10 @@ def avaliar(info: midia.InfoVideo, dados: dict, p: Parametros, lim: dict | None 
         "descartado_fim": round(cf, 2),
         "motivo_inicio": motivo_ci,
         "motivo_fim": motivo_cf,
-        "alertas": _alertas(info, s),
+        "alertas": _alertas(info, s, hiperlapse_ is not None),
     }
+    if hiperlapse_ is not None:
+        resumo_arq["hiperlapse"] = hiperlapse_
     tl = s["tel"]
     if tl is not None:
         lat, lon = tl["lat"], tl["lon"]
@@ -923,14 +945,17 @@ def atribuir_ids(cenas: list[Cena], anterior: dict | None) -> tuple[int, int]:
 def avaliar_voo(infos: dict[str, midia.InfoVideo], resultados: dict[str, dict], p: Parametros,
                 anterior: dict | None = None, manter_manuais: bool = True,
                 tels: dict[str, dict | None] | None = None,
-                pesos: dict | None = None) -> tuple[list[Cena], list[dict], dict]:
+                pesos: dict | None = None,
+                hiperlapses: dict[str, dict] | None = None) -> tuple[list[Cena], list[dict], dict]:
     """Medições de todos os arquivos (por nome, na ordem do voo) -> cenas com nota e IDs estáveis.
     Só cálculo, sem ler vídeo: a triagem, o laboratório e os testes passam por aqui.
-    `tels` = telemetria por arquivo (telemetria.carregar); `pesos` = pesos da nota (carregar_pesos)."""
+    `tels` = telemetria por arquivo (telemetria.carregar); `pesos` = pesos da nota (carregar_pesos);
+    `hiperlapses` = resumo de cada take que é um hiperlapse (pasta de fotos), por nome."""
     tels = tels or {}
+    hiperlapses = hiperlapses or {}
     pesos = pesos or carregar_pesos()
-    # limites de tremor/solavanco pelo normal do próprio voo
-    lim = limites_voo([series(d, p) for d in resultados.values() if len(d["t"])], p)
+    # limites de tremor/solavanco pelo normal do próprio voo (sem os hiperlapses, onde o céu corre e não é o drone)
+    lim = limites_voo([series(d, p) for n, d in resultados.items() if len(d["t"]) and n not in hiperlapses], p)
 
     manuais: dict[str, list[dict]] = {}
     if anterior and manter_manuais:
@@ -944,7 +969,8 @@ def avaliar_voo(infos: dict[str, midia.InfoVideo], resultados: dict[str, dict], 
         if nome not in resultados:
             arquivos.append({"arquivo": nome, "erro": "falha na decodificação"})
             continue
-        cs, resumo = avaliar(info, resultados[nome], p, lim, manuais.get(nome), tels.get(nome), pesos)
+        cs, resumo = avaliar(info, resultados[nome], p, lim, manuais.get(nome), tels.get(nome), pesos, nome,
+                             hiperlapses.get(nome))
         cenas.extend(cs)
         arquivos.append(resumo)
 
@@ -989,21 +1015,41 @@ def executar(pasta: Path, p: Parametros, jobs: int = 0, decodificador: str = "au
         raise midia.ErroMidia(f"pasta não encontrada: {pasta}")
     midia.exigir_ffmpeg()
     videos = midia.listar_videos(pasta)
-    if not videos:
-        raise midia.ErroMidia(f"nenhum vídeo (.mp4/.mov) em {pasta}")
+    hls = hiperlapse.listar(pasta)
+    if not videos and not hls:
+        dica = (": esta pasta é um hiperlapse; abra a pasta de cima, que tem esta como subpasta"
+                if hiperlapse.eh_hiperlapse(pasta) else "")
+        raise midia.ErroMidia(f"nenhum vídeo (.mp4/.mov) nem hiperlapse (pasta de fotos HYPERLAPSE_*.JPG) em {pasta}{dica}")
 
     saida = pasta / midia.PASTA_SAIDA / "triagem"
     dir_cache = saida / "cache"
     dir_thumbs = saida / "miniaturas"
     dir_cache.mkdir(parents=True, exist_ok=True)
 
-    print(f"{len(videos)} vídeos em {pasta}", flush=True)
+    print(f"{len(videos)} vídeos" + (f" e {len(hls)} hiperlapse{'s' if len(hls) > 1 else ''}" if hls else "")
+          + f" em {pasta}", flush=True)
+    # hiperlapse: a pasta de fotos vira vídeo (só os que faltam ou mudaram). Se a duração mudou, as cenas e os
+    # planos que já usavam o hiperlapse são levados para a mesma foto (ver hiperlapse.reescalar)
+    frac_hl = 0.0
+    if hls:
+        pendentes = [n for n in hls if not hiperlapse.atualizado(pasta, n)]
+        frac_hl = 0.6 if pendentes else 0.0
+        for n in hiperlapse.garantir(pasta, pendentes,
+                                     lambda f, n: progresso.evento(frac_hl * f, "hiperlapse", nome=n)):
+            print(f"  hiperlapse {n}: vídeo pronto ({hiperlapse.render_feito(pasta, n)['duracao']:.1f} s)", flush=True)
+        try:
+            for n, (antes, agora) in hiperlapse.reescalar(pasta, hls).items():
+                print(f"  hiperlapse {n}: duração {antes:.1f} -> {agora:.1f} s; cenas e planos levados para as "
+                      "mesmas fotos", flush=True)
+        except (OSError, ValueError, midia.ErroMidia) as e:
+            print(f"AVISO: não consegui ajustar as cenas do hiperlapse à nova duração: {e}", file=sys.stderr)
+    takes = videos + [pasta / n for n in hls]
     # um arquivo corrompido (cópia interrompida, cartão com defeito) não derruba a triagem do voo inteiro
     infos: dict[Path, midia.InfoVideo] = {}
     ignorados: list[dict] = []
-    for v in videos:
+    for v in takes:
         try:
-            infos[v] = midia.probe(v)
+            infos[v] = midia.probe(midia.caminho_take(pasta, v.name))
         except midia.ErroMidia as e:
             ignorados.append({"arquivo": v.name, "erro": str(e).splitlines()[0]})
     if ignorados:
@@ -1011,11 +1057,12 @@ def executar(pasta: Path, p: Parametros, jobs: int = 0, decodificador: str = "au
               "(provavelmente corrompidos; confira a cópia do cartão):", file=sys.stderr)
         for i in ignorados:
             print(f"  - {i['arquivo']}", file=sys.stderr)
-    videos = [v for v in videos if v in infos]
+    videos = [v for v in takes if v in infos]
     if not videos:
         raise midia.ErroMidia(f"nenhum vídeo legível em {pasta}")
+    resumo_hl = {v.name: hiperlapse.resumo_triagem(pasta, v.name) for v in videos if v.name in hls}
 
-    metodo = decodificador if decodificador != "auto" else midia.escolher_decodificador(videos[0])
+    metodo = decodificador if decodificador != "auto" else midia.escolher_decodificador(infos[videos[0]].caminho)
     jobs = jobs if jobs and jobs > 0 else jobs_padrao()
     print(f"decodificação: {metodo} | análise a ~{FPS_ALVO:g} fps, {LADO_ANALISE}px | jobs: {jobs}")
 
@@ -1024,6 +1071,11 @@ def executar(pasta: Path, p: Parametros, jobs: int = 0, decodificador: str = "au
     t0 = time.time()
 
     def tarefa(v: Path):
+        if v.name in resumo_hl:  # hiperlapse: a telemetria vem das fotos, e não há cortes de cena
+            tel = hiperlapse.telemetria(pasta, v.name)
+            telemetria.gravar_cache(infos[v].caminho, dir_cache, tel)
+            tels[v.name] = tel
+            return v, analisar(infos[v], dir_cache, metodo, p.limiar_cena, detectar_cortes=False)
         tel = telemetria.carregar(v, dir_cache)  # segundos; sem a trilha da DJI = None
         tels[v.name] = tel
         # dentro de um take original do drone não há cortes de cena: o PySceneDetect só roda sem telemetria
@@ -1042,7 +1094,7 @@ def executar(pasta: Path, p: Parametros, jobs: int = 0, decodificador: str = "au
             origem = "cache" if dados["do_cache"] else f"{time.time() - t0:5.0f}s"
             print(f"  [{k:>2}/{len(videos)}] {v.name}  {inf.duracao:5.1f}s  {inf.orientacao:<10} ({origem})",
                   flush=True)
-            progresso.evento(0.9 * k / len(videos), "analise", feitos=k, total=len(videos))
+            progresso.evento(frac_hl + (0.9 - frac_hl) * k / len(videos), "analise", feitos=k, total=len(videos))
 
     arq_json = projeto.arq_triagem(pasta)
     arq_json.parent.mkdir(parents=True, exist_ok=True)
@@ -1058,7 +1110,7 @@ def executar(pasta: Path, p: Parametros, jobs: int = 0, decodificador: str = "au
 
     cenas, arquivos, ids = avaliar_voo({v.name: infos[v] for v in videos},
                                        {v.name: d for v, d in resultados.items()}, p, anterior, manter_manuais,
-                                       tels)
+                                       tels, hiperlapses=resumo_hl)
     proximo_id, ids_mantidos = ids["proximo_id"], ids["ids_mantidos"]
     n_manuais, n_mantidas = ids["manuais_antes"], ids["manuais_mantidas"]
 

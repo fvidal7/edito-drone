@@ -106,14 +106,16 @@ async function carregarVoo() {
   for (const a of E.voo.avisos || []) aviso(a, "erro", 12000);
   E.recorte = guardado("recorte:" + E.pasta, "");
   renderRecortes();
-  renderTriagem(); renderCorRes(); renderFinais(); renderLugares();
+  renderTriagem(); renderHiperlapses(); renderCorRes(); renderFinais(); renderLugares();
   E.perfil = null; if ($("#aba-cor").classList.contains("ativa")) carregarPerfil();
   carregarStoryboard();
   if ($("#aba-vertical").classList.contains("ativa")) carregarVertical();
 }
 function infoVoo() {
   const t = E.voo?.triagem;
-  $("#info-voo").innerHTML = `${E.voo.videos} vídeos · ${t ? `${t.resumo.cenas_selecionadas} cenas boas` : "não triado"}`
+  const hl = (E.voo.hiperlapses || []).length;
+  $("#info-voo").innerHTML = `${E.voo.videos} vídeos` + (hl ? ` · ${hl} hiperlapse${hl > 1 ? "s" : ""}` : "")
+    + ` · ${t ? `${t.resumo.cenas_selecionadas} cenas boas` : "não triado"}`
     + (t?.resumo?.estrelas ? ` · ${t.resumo.estrelas} ★` : "") + `<br>${E.voo.espaco_livre_gb} GB livres no disco`;
 }
 
@@ -207,6 +209,13 @@ function textoEstado(c) {
   if (c.selecionada) return "● usar" + (c.estrela ? " · ★ obrigatória" : "");
   return "● fora" + (c.motivo ? ": " + c.motivo : "");
 }
+// 16:9 / 9:16, ou 4:3 nas fotos (hiperlapse): a resolução vem do resumo do arquivo
+function tagFormato(c) {
+  const a = (E.voo.triagem.arquivos || []).find(x => x.arquivo === c.arquivo);
+  const [w, h] = (a?.resolucao || "").split("x").map(Number);
+  const quatroTres = w && h && Math.abs(Math.max(w, h) / Math.min(w, h) - 4 / 3) < 0.02;
+  return c.orientacao === "vertical" ? (quatroTres ? "3:4" : "9:16") : (quatroTres ? "4:3" : "16:9");
+}
 function cartaoCena(c) {
   const t = E.voo.triagem;
   const d = document.createElement("div");
@@ -215,7 +224,7 @@ function cartaoCena(c) {
   const fundo = c.miniatura ? arq("_saida/triagem/" + c.miniatura, t.gerado_em) : "";
   d.innerHTML = `
     <div class="img" style="background-image:url('${fundo}')">
-      <span class="tag">${c.orientacao === "vertical" ? "9:16" : "16:9"}</span>
+      <span class="tag">${tagFormato(c)}</span>
       <span class="nota" style="color:${corNota}">${c.nota.toFixed(1)}</span>
       ${c.manobra ? `<span class="manobra" title="${esc(dicaManobra(c))}">${esc(c.manobra)}</span>` : ""}
       <span class="acoes">
@@ -272,6 +281,9 @@ async function editarCena(c, mudancas) {
 }
 function dicaManobra(c) {
   const m = c.metricas || {};
+  const hl = (E.voo?.triagem?.arquivos || []).find(a => a.arquivo === c.arquivo)?.hiperlapse;
+  if (hl) return `hiperlapse: ${hl.fotos} fotos a cada ${String(hl.intervalo_s ?? "?").replace(".", ",")} s · `
+    + `${hl.quadros_por_foto} quadro${hl.quadros_por_foto > 1 ? "s" : ""} por foto · estabilização ${ROTULO_ESTAB[hl.estabilizacao] || "desligada"}`;
   if (m.velocidade_m_s !== undefined)
     return `telemetria: ${m.velocidade_m_s} m/s · ${m.altura_m} m de altura · giro ${m.giro_graus_s}°/s · gimbal ${m.gimbal_graus}°`;
   return `pela imagem: ${m.velocidade_pct_s}%/s`;
@@ -419,6 +431,53 @@ $("#bt-recorte-apagar").onclick = async () => {
     escolherRecorte("");
   } catch (e) { aviso(e.message); }
 };
+// ------------------------------------------------------------------ hiperlapses do voo
+const fmtMin = s => s >= 60 ? `${Math.floor(s / 60)} min ${String(Math.round(s % 60)).padStart(2, "0")} s` : `${Math.round(s)} s`;
+const ROTULO_ESTAB = { travado: "travada (drone parado)", suavizado: "suavizada (drone andando)", sem: "desligada",
+  falhou: "não deu para medir (pouca textura)" };
+function renderHiperlapses() {
+  const painel = $("#painel-hl"), lista = $("#lista-hl"), hls = E.voo?.hiperlapses || [];
+  painel.hidden = !hls.length;
+  if (!hls.length) return;
+  const pendentes = hls.filter(h => !h.pronto).length;
+  $("summary", painel).textContent = `🎞 ${hls.length} hiperlapse${hls.length > 1 ? "s" : ""}`
+    + (pendentes ? ` · ${pendentes} para refazer na próxima triagem` : "");
+  lista.innerHTML = "";
+  for (const h of hls) lista.appendChild(linhaHiperlapse(h));
+}
+function linhaHiperlapse(h) {
+  const d = document.createElement("div");
+  d.className = "linha-hl";
+  const o = h.opcoes, k = o.quadros_por_foto;
+  const opc = [`<option value="auto"${o.automatico ? " selected" : ""}>automático (${fmtS(h.duracoes[h.quadros_auto])})</option>`]
+    .concat(Object.entries(h.duracoes).map(([q, s]) =>
+      `<option value="${q}"${!o.automatico && +q === k ? " selected" : ""}>${fmtS(s)} · ${q === "1" ? "só as fotos" : `${q} quadros por foto`}</option>`));
+  const feito = h.pronto
+    ? `vídeo pronto: ${fmtS(h.duracao_s)} · estabilização ${ROTULO_ESTAB[h.estabilizacao?.modo] || "?"}`
+      + (h.zoom > 1.001 ? ` · corte de ${Math.round((h.zoom - 1) * 100)}%` : "")
+      + (h.camera?.claroes?.length ? ` · ${h.camera.claroes.length} clarão(ões) mantido(s)` : "")
+    : (h.duracao_s ? "muda na próxima triagem" : "o vídeo sai na próxima triagem");
+  d.innerHTML = `
+    <div class="nome-hl"><b>${esc(h.nome)}</b>
+      <small>${h.fotos} fotos${h.intervalo_s ? ` a cada ${String(h.intervalo_s).replace(".", ",")} s · ${fmtMin(h.tempo_real_s)} de tempo real` : ""}</small></div>
+    <label class="inline" title="quanto o hiperlapse dura no vídeo: mais quadros por foto = mais lento e mais longo (os do meio são criados pelo movimento entre as fotos)">Duração
+      <select class="q-hl">${opc.join("")}</select></label>
+    <label class="check" title="trava a imagem (drone parado) ou suaviza o caminho (drone andando), com um corte pequeno nas bordas"><input type="checkbox" class="e-hl"${o.estabilizar ? " checked" : ""}> Estabilizar</label>
+    <label class="check" title="a exposição e o branco automáticos mudam em degraus de uma foto para outra: vira uma curva suave. Raios (uma ou duas fotos bem mais claras) ficam"><input type="checkbox" class="c-hl"${o.corrigir_camera ? " checked" : ""}> Tirar a cintilação</label>
+    <span class="estado-hl${h.pronto ? "" : " pendente"}">${feito}</span>`;
+  const salvar = async mudancas => {
+    try {
+      const r = await api("/api/hiperlapse", { pasta: E.pasta, nome: h.nome, ...mudancas });
+      const i = E.voo.hiperlapses.findIndex(x => x.nome === h.nome);
+      if (i >= 0) E.voo.hiperlapses[i] = r;
+      renderHiperlapses();
+    } catch (e) { aviso(e.message); renderHiperlapses(); }
+  };
+  $(".q-hl", d).onchange = e => salvar({ quadros_por_foto: e.target.value === "auto" ? null : +e.target.value });
+  $(".e-hl", d).onchange = e => salvar({ estabilizar: e.target.checked });
+  $(".c-hl", d).onchange = e => salvar({ corrigir_camera: e.target.checked });
+  return d;
+}
 $("#t-ordem").onchange = e => { E.ordem = e.target.value; guardar("t-ordem", E.ordem); renderTriagem(); };
 $("#bt-triagem").onclick = () => {
   if (!exigeVoo()) return;
@@ -1449,7 +1508,7 @@ let poll;
 // travados durante uma tarefa: o que dispara outra tarefa. Salvar trecho e Liberar espaço têm as regras deles
 const DURANTE_TAREFA = "button.pri:not(#ed-salvar):not(#esp-apagar), #bt-previa, #bt-montar, #bt-regerar";
 const DEPOIS_TAREFA = "button.pri:not(#ed-salvar):not(#esp-apagar), #bt-montar";
-const ETAPAS = { analise: "analisando", planos: "planos", audio: "áudio", juntar: "juntando", conferir: "conferindo", takes: "takes" };
+const ETAPAS = { hiperlapse: "hiperlapse", analise: "analisando", planos: "planos", audio: "áudio", juntar: "juntando", conferir: "conferindo", takes: "takes" };
 function acompanhar(j) {
   const t = $("#tarefa");
   t.classList.remove("oculto", "ok", "falhou");

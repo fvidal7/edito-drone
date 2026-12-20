@@ -251,7 +251,7 @@ def filtro_vertical(info: midia.InfoVideo, plano: dict, t0: float, metodo: str,
 
 def renderizar(pasta: Path, plano: dict, destino: Path, trat: cor.Tratamento | None = None,
                inicio: float | None = None, fim: float | None = None, qualidade: int = 18) -> None:
-    info = midia.probe(pasta / plano["arquivo"])
+    info = midia.probe(midia.caminho_take(pasta, plano["arquivo"]))
     metodo = midia.escolher_decodificador(info.caminho)
     enc = midia.escolher_encoder("h264")
     pix = midia.pix_fmt_encoder(enc)
@@ -380,7 +380,7 @@ def executar(pasta: Path, modo: str, ids: list[str] | None, render: bool, trat: 
     arq_planos.parent.mkdir(parents=True, exist_ok=True)
     # mantém planos de cenas fora desta rodada, reassociados aos IDs atuais por arquivo/sobreposição
     planos = migrar_planos(carregar_planos(arq_planos), doc["cenas"])
-    infos = {a: midia.probe(pasta / a) for a in {c["arquivo"] for c in cenas}}
+    infos = {a: midia.probe(midia.caminho_take(pasta, a)) for a in {c["arquivo"] for c in cenas}}
     manuais = 0
     for c in cenas:
         velho = planos.get(c["id"])

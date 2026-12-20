@@ -149,7 +149,7 @@ def seguir(qs: np.ndarray, k0: int, x: float, y: float) -> tuple[np.ndarray, np.
 def medir(pasta: Path, arquivo: str, inicio: float, fim: float, t: float, x: float, y: float
           ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """(instantes, posições, notas) do assunto que está em (x, y) no instante `t` do take."""
-    video = proxy.pronto(pasta, arquivo) or pasta / arquivo
+    video = proxy.pronto(pasta, arquivo) or midia.caminho_take(pasta, arquivo)
     ts, qs = quadros(video, inicio, fim)
     pos, nota = seguir(qs, int(np.argmin(np.abs(ts - t))), x, y)
     return ts, pos, nota

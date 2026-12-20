@@ -23,6 +23,7 @@
   "manobras": {
     "revelação": 1.0,
     "órbita": 0.95,
+    "hiperlapse": 0.9,
     "avanço": 0.85,
     "top-down": 0.85,
     "lateral": 0.8,

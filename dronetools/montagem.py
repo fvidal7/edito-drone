@@ -40,8 +40,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from . import (config, cor, finais, marca, midia, movimento, perfil_cor, progresso, projeto, recortes, revisao, ritmo,
-               titulo, vertical, vista)
+from . import (config, cor, finais, hiperlapse, marca, midia, movimento, perfil_cor, progresso, projeto, recortes,
+               revisao, ritmo, titulo, vertical, vista)
 from .cor_preview import balanco_branco, gamas_normalizacao
 from .projeto import carregar_triagem
 
@@ -297,7 +297,8 @@ def _gancho(escolhidas: list[dict], sorteio: int = 0) -> int:
 
 
 # manobras que encerram: afastar, subir ou olhar de cima
-BONUS_FECHO = {"recuo": 0.15, "subida": 0.12, "top-down": 0.12, "revelação": 0.05, "descida": 0.05}
+BONUS_FECHO = {"recuo": 0.15, "subida": 0.12, "top-down": 0.12, "hiperlapse": 0.10, "revelação": 0.05,
+               "descida": 0.05}
 
 
 def fechamento(c: dict) -> float:
@@ -683,7 +684,9 @@ def posicionar(ordem: list[dict], duracoes: list[float], rampa: float, lento: fl
 
 def _pico(c: dict, d: float, rampa: float, lento: float) -> float:
     """Pico da rampa de velocidade deste plano: só em cena lenta, em velocidade normal (câmera lenta não
-    acelera) e com material para a rampa."""
+    acelera) e com material para a rampa. Hiperlapse não: o tempo dele já está acelerado."""
+    if manobra_base(c) == "hiperlapse":
+        return 1.0
     if rampa > 1 and _fator(c) >= 1.0 and _lenta(c, lento) and c["duracao"] >= d * _fator_rampa(rampa) + 0.1:
         return rampa
     return 1.0
@@ -1790,7 +1793,7 @@ def renderizar_plano(pasta: Path, p: Plano, fmt: Formato, plano_vert: dict | Non
     """Um plano já no formato final. `extras` = filtros aplicados depois da cor (título, fade);
     `lado_maior` = decodificar reduzido (prévia); `fps` = quadros por segundo da saída."""
     enc, args, pix = enc_args
-    info = midia.probe(pasta / p.arquivo)
+    info = midia.probe(midia.caminho_take(pasta, p.arquivo))
     metodo = midia.decodificador_para(info)
     pre, vf, anda = _entrada_do_plano(info, p, fmt, plano_vert, metodo, lado_maior, fps)
     if p.rampa > 1:
@@ -2011,7 +2014,7 @@ def assinatura(pasta: Path, p: Plano, fmt: Formato, pv: dict | None, trat: cor.T
                enc_args: tuple[str, list[str], str], extras: dict | None, lado_maior: int | None,
                fps: tuple[int, int] = (FPS_NUM, FPS_DEN)) -> str:
     """Tudo o que muda os quadros de um plano renderizado. Mesma assinatura = mesmo arquivo."""
-    st = (pasta / p.arquivo).stat()
+    st = midia.caminho_take(pasta, p.arquivo).stat()
     lut = None
     if trat and trat.lut:
         lst = Path(trat.lut).stat()
@@ -2025,7 +2028,7 @@ def assinatura(pasta: Path, p: Plano, fmt: Formato, pv: dict | None, trat: cor.T
         "cor": [trat.look, trat.intensidade, lut] if trat else None,
         "enc": [enc_args[0], enc_args[1], enc_args[2]], "extras": extras,
     }
-    perfil = perfil_cor.de(midia.probe(pasta / p.arquivo)) if _dez_bits_ou_hlg(pasta / p.arquivo) else "normal"
+    perfil = perfil_cor.de(midia.probe(midia.caminho_take(pasta, p.arquivo))) if _dez_bits_ou_hlg(midia.caminho_take(pasta, p.arquivo)) else "normal"
     if perfil != "normal":  # chaves novas só quando valem: o cache dos planos já feitos continua valendo
         d["perfil"] = [perfil, str(perfil_cor.lut_dlogm()) if perfil == "dlogm" else None]
     if not cor.neutro(p.wb):
@@ -2113,7 +2116,7 @@ def _enquadramentos(pasta: Path, fmt: Formato, planos: list[Plano], modo: str) -
         pv = vertical.plano_da_cena(existentes, c)
         if pv is None:
             if c["id"] not in calculados:
-                calculados[c["id"]] = vertical.planejar(c, midia.probe(pasta / p.arquivo), dir_cache, modo)
+                calculados[c["id"]] = vertical.planejar(c, midia.probe(midia.caminho_take(pasta, p.arquivo)), dir_cache, modo)
             pv = calculados[c["id"]]
         out.append(pv)
     return out
@@ -2138,8 +2141,9 @@ def renderizar_montagem(pasta: Path, doc: dict, trat: cor.Tratamento | None, tit
     planos = [plano_de(p) for p in doc["planos"]]
     if not planos:
         raise midia.ErroMidia("o plano não tem nenhum plano de imagem")
+    hiperlapse.refazer_faltando(pasta, [p.arquivo for p in planos])
     for p in planos:
-        if not (pasta / p.arquivo).is_file():
+        if not midia.caminho_take(pasta, p.arquivo).is_file():
             raise midia.ErroMidia(f"arquivo do plano {p.n} não encontrado: {p.arquivo}")
     dur = float(doc["duracao"])
     n_versao = int(doc.get("versao_montagem", 1))
@@ -2324,7 +2328,7 @@ def _renderizar_tudo(pasta, doc, fmt, planos, trat, tit: Titulo, fade_final, dir
     enquadramentos = _enquadramentos(pasta, fmt, planos, modo)
     gs = [p.gama for p in planos]
     n_wb = sum(1 for p in planos if not cor.neutro(p.wb))
-    perfis = {perfil_cor.de(midia.probe(pasta / p.arquivo)) for p in planos}
+    perfis = {perfil_cor.de(midia.probe(midia.caminho_take(pasta, p.arquivo))) for p in planos}
     print(f"renderizando {len(planos)} planos {fmt.largura}x{fmt.altura} com {enc_args[0]}"
           + (" (prévia rápida)" if previa else "")
           + (f", cor: {trat.rotulo()}" if trat else "") + (f", título: {tit.texto!r} ({tit.modelo})" if tit.texto else "")

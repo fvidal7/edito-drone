@@ -87,7 +87,7 @@ def antes(pasta: Path, doc: dict, titulo_txt: str | None = None, subtitulo: str 
     # material que acaba antes do fim do plano (o render pararia com erro)
     for p in planos:
         try:
-            dur_arq = midia.probe(pasta / p["arquivo"]).duracao
+            dur_arq = midia.probe(midia.caminho_take(pasta, p["arquivo"])).duracao
         except midia.ErroMidia:
             _diz(out, False, f"{_n(p)}: o arquivo {p['arquivo']} não abre", p["n"], "arquivo")
             continue

@@ -33,7 +33,7 @@ def _mudou_perfil(pasta: Path) -> float:
 
 def pronto(pasta: Path, arquivo: str) -> Path | None:
     """O proxy do take, se já existe e está em dia (sem gerar)."""
-    original, destino = pasta / arquivo, caminho(pasta, arquivo)
+    original, destino = midia.caminho_take(pasta, arquivo), caminho(pasta, arquivo)
     try:
         if destino.stat().st_size and destino.stat().st_mtime >= max(original.stat().st_mtime, _mudou_perfil(pasta)):
             return destino
@@ -53,9 +53,12 @@ def _usado(arq: Path) -> None:
 
 def gerar(pasta: Path, arquivo: str) -> Path:
     """Devolve o proxy do take, gerando se faltar (alguns segundos por take com aceleração por hardware)."""
-    original = pasta / arquivo
-    if not original.is_file() or original.parent.resolve() != pasta.resolve():
+    if Path(arquivo).name != arquivo or arquivo.startswith((".", "_")):
         raise midia.ErroMidia(f"vídeo não encontrado: {arquivo}")
+    original = midia.caminho_take(pasta, arquivo)
+    if not original.is_file():
+        dica = " (o hiperlapse ainda não virou vídeo: rode a triagem)" if (pasta / arquivo).is_dir() else ""
+        raise midia.ErroMidia(f"vídeo não encontrado: {arquivo}{dica}")
     destino = caminho(pasta, arquivo)
     with _trava_geral:
         trava = _travas.setdefault(str(destino), threading.Lock())

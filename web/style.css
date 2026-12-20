@@ -137,6 +137,15 @@ body.com-recorte #grade-triagem .cena.no-recorte .rec-tag { display: block; }
 .faixa-recorte { margin: 0 0 12px; padding: 9px 12px; border: 1px solid var(--recorte); border-radius: 8px;
   background: rgba(79,176,255,.08); font-size: 13px; }
 .faixa-recorte b { color: var(--recorte); }
+.painel-hl { margin: 0 0 12px; }
+.painel-hl > p { margin: 6px 0 10px; font-size: 13px; max-width: 900px; }
+.linha-hl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 8px 0; border-top: 1px solid var(--borda); }
+.linha-hl .nome-hl { min-width: 200px; }
+.linha-hl .nome-hl small { display: block; color: var(--mudo); }
+.linha-hl select { width: auto; }
+.linha-hl label.check { display: flex; align-items: center; gap: 6px; color: var(--mudo); font-size: 13px; }
+.linha-hl .estado-hl { font-size: 13px; color: var(--mudo); }
+.linha-hl .estado-hl.pendente { color: #e6b43c; }
 .faixa-recorte .alerta, #m-recorte-info .alerta { color: #e6b43c; }
 #m-recorte-info b { color: var(--recorte); }
 .faixa-lugares { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 12px; font-size: 13px; }
