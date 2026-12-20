@@ -62,6 +62,14 @@ plano abre o painel dele, com:
 - **Dividir**: corta o plano em dois numa batida. **Inserir cena**: divide e põe outra cena na segunda metade.
 - **Tirar**: o plano vizinho ocupa o tempo. Nos três casos o final da música não muda.
 - **⛔ Nunca usar**: troca a cena e a tira de todas as gerações.
+- **Zoom lento**: plano quase parado ganha até 6% de aproximação (ou de afastamento, se a câmera já recua), sem perder
+  nitidez. O automático cuida disso; dá para escolher em cada plano ou desligar tudo em Mais opções.
+- **Nivelar**: endireita o horizonte, em graus, com um corte leve nas bordas. **medir** sugere o valor quando a linha do
+  horizonte é clara; nos outros casos, acerte no olho pelas linhas que aparecem sobre a prévia.
+- **Enquadrar…** (take horizontal em vídeo 9:16, 4:5 ou 1:1): mostra o take inteiro com o recorte por cima. **Seguir um
+  assunto**: pare onde ele aparece bem e clique nele; o recorte anda junto na cena inteira. **Marcar à mão**: arraste o
+  recorte em vários momentos e ele vai de um ponto ao outro. Vale para a cena em todos os formatos e fica fora do Ctrl+Z:
+  para desfazer, **Voltar ao automático**.
 
 "Outra versão" sorteia de novo só os planos não travados (com nenhum travado, é uma
 versão nova inteira) sem apagar os vídeos já gerados. "prévia em arquivo" (em Mais opções) ainda renderiza em 540p com a
@@ -223,7 +231,7 @@ O que só você pode refazer. Se mover ou copiar o voo, leve esta pasta junto.
 | `planos\` | storyboard de cada formato (`reels.json`…) e, em `historico\`, as últimas 50 edições de cada um |
 | `reels\<musica>\`, `youtube\<musica>\` | `montagem.json`: o plano que gerou cada vídeo e se ele está ★ postado |
 | `recortes\<recorte>\` | `recorte.json` (as cenas do recorte) e os storyboards e montagens dele |
-| `vertical\enquadramento.json` | recorte 9:16 de cada cena (edite `x` e ponha `"manual": true`) |
+| `vertical\enquadramento.json` | recorte 9:16 de cada cena, com o assunto seguido e os pontos marcados (ou edite `x` e ponha `"manual": true`) |
 | `projeto.json` | título, música, cor, modelo do título e perfil de cor (se forçado) deste voo (a interface preenche sozinha) |
 
 ### `<pasta>\_saida\` — pode apagar inteira
@@ -305,6 +313,8 @@ cronológica. Faltando cenas, o vídeo sai mais curto; `--repetir` repete cenas 
   (30 → 24 = câmera lenta de 0,8x, como nas suas anotações); takes de 50 fps ou mais entram em câmera lenta
   (`--sem-camera-lenta` desliga). O speed ramp só acelera as cenas mais calmas do voo
   (imagem e telemetria); o storyboard diz quantos planos ganharam a rampa, ou que nenhum serviu.
+- **Zoom lento:** entra sozinho nos planos em que a imagem quase não anda (menos de 2,5% por segundo) e que não têm speed
+  ramp, a 1,5% por segundo. `--sem-zoom-lento` desliga.
 
 A continuidade usa o sentido do movimento na tela, gravado pela triagem: rode a triagem de novo nos voos já
 triados (leva segundos, pelo cache, e mantém as suas escolhas) para ativá-la.

@@ -24,7 +24,7 @@ PADROES: dict = {
     "titulo": "", "descricao": "",
     "duracao": {"vertical": 20, "horizontal": 60},
     "planos": {"vertical": [1.5, 3.5], "horizontal": [3, 6]},
-    "fps": "30", "conform": False, "camera_lenta": True, "rampa": False, "ordem": "musica",
+    "fps": "30", "conform": False, "camera_lenta": True, "rampa": False, "zoom_lento": True, "ordem": "musica",
     "cor": {"look": "natural", "intensidade": 1, "lut": "", "lut_intensidade": 0.7},
     "modelo_titulo": "minimo",
 }
@@ -45,7 +45,7 @@ def _validar(e: dict) -> list[str]:
     for k, opcoes in (("fps", montagem.FPS_SAIDA), ("ordem", montagem.ORDENS), ("modelo_titulo", titulo.MODELOS)):
         if not isinstance(e[k], str) or e[k] not in opcoes:
             erros.append(f"{k}: use {', '.join(opcoes)}")
-    for k in ("conform", "camera_lenta", "rampa"):
+    for k in ("conform", "camera_lenta", "rampa", "zoom_lento"):
         if not isinstance(e[k], bool):
             erros.append(f"{k}: true ou false")
     c = e["cor"]

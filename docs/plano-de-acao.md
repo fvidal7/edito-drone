@@ -1,8 +1,8 @@
 # Edito Drone — plano de ação
 
 > 13/12/2026. Reúne num plano só tudo o que a análise de estilo e interface encontrou.
-> **Situação (19/12/2026):** Etapa 1 pronta e testada (1.0 a 1.14). Etapas 2, 3 e 4 feitas e medidas em cópias
-> (resultados no fim de cada uma); falta o seu teste das três num vídeo de verdade. A próxima é a Etapa 5.
+> **Situação (20/12/2026):** Etapa 1 pronta e testada (1.0 a 1.14). Etapas 2 a 5 feitas e medidas em cópias
+> (resultados no fim de cada uma); falta o seu teste das quatro num vídeo de verdade.
 > A ordem abaixo substitui a das Fases F, G e H de [analise-e-plano.md](analise-e-plano.md); o diagnóstico e o
 > histórico das Fases A a E continuam lá. Os nomes de funções são os da versão da Fase E.
 
@@ -328,6 +328,34 @@ passar de 0,5°, o item sai do plano.
 *Pronto quando:* um plano parado ganha movimento sem tremor visível, e nos takes horizontais de Saquarema o assunto
 marcado não sai do quadro 9:16.
 
+**Feito (20/12/2026), conferido em cópias de Saquarema e do Paraty.** Falta você editar um vídeo de verdade.
+
+| Medida | Resultado |
+|---|---|
+| Tremor do zoom lento num take parado (Reels) | 0,03 px entre quadros na vertical, 0,04 px no recorte do horizontal |
+| Tremor do recorte que anda | 0,11 px; o `crop` de antes dava 1,12 px |
+| Assunto marcado num Reels de seis takes horizontais | Sempre entre 47% e 54% da largura, com zoom e com speed ramp |
+| 13 assuntos seguidos na cena inteira | Dentro do 9:16 em todas, menos onde o assunto encosta na borda do próprio take ou sai dele (3) |
+| Tempo para seguir um assunto | 3 a 11 s por cena |
+| Prévia contra o vídeo pronto (21 quadros, 4:5) | Até 2 px de diferença em 1080 |
+| Custo no render | 2 a 4 s a mais num plano de 4 s |
+
+- **5.1.** `movimento.py`. Entra sozinho nas cenas em que a imagem anda menos de 2,5% por segundo, 1,5% de zoom por
+  segundo até 6%; se a cena já recua, afasta em vez de aproximar. Storyboards de antes desta etapa continuam sem zoom. A
+  conferência agora avisa só do plano parado que ficou sem ele.
+- **5.2.** `assunto.py` segue o ponto clicado para a frente e para trás, por fluxo óptico, sem rede neural. Não aproveitei
+  o acompanhamento do Edito Games: um barco pequeno na água era arrastado pelas ondas, e foi preciso comparar com o
+  movimento do quadro inteiro. A tela é a janela **Enquadrar…** (`web/enquadrar.js`), aberta pelo plano ou pela aba
+  Recorte 9:16.
+- **5.3.** O recorte automático abre até 15% da largura para o lado em que a câmera vai. Na mesma janela, arrastar o
+  recorte marca pontos. O recorte é da cena, não do plano: vale em todos os formatos e não entra no Ctrl+Z.
+- **5.4. O item ficou.** Em 12 cenas de Saquarema, três passaram de 0,5°: c029 (0,8° em todos os quadros), c004 (0,7 a
+  0,8° no começo) e c028 (0,4 a 0,8°). Só que uma margem em perspectiva também parece horizonte torto (a c039 daria
+  2,9°). Por isso nada é nivelado sozinho: cada plano tem o campo **Nivelar** e um botão **medir** (`horizonte.py`), que
+  só responde quando a linha atravessa o quadro e quatro de cinco quadros concordam. Em 62 cenas dos dois voos ele
+  respondeu em 11; nas outras, inclusive na c028 e na c029, onde as nuvens têm mais contraste que a água, o ajuste é no
+  olho. Cada grau custa uns 3% de aproximação num 9:16.
+
 ---
 
 ## Depois: Fases G e H
@@ -373,13 +401,14 @@ você tiver pressa.
 | Controles à vista na aba, com 15 planos | 121 (25 depois da Etapa 4) | Até 40 |
 | Vídeos com pico de som acima de 0 dB | 1 de 14 | 0 |
 | Voos sem histórico | 2 de 3 | 0 |
+| Planos quase parados sem movimento nenhum | 1 em cada 4 no Paraty | 0, ou por escolha sua |
 
 ## Riscos
 
 | Risco | O que fazer |
 |---|---|
 | Disco cheio no meio de um render | Limite para as versões leves e checagem de espaço antes de gerar (2.1, 2.4) |
-| Prévia diferente do vídeo final | As mesmas funções alimentam as duas, e um teste compara peça por peça |
+| Prévia diferente do vídeo final | As mesmas funções alimentam as duas, e um teste compara peça por peça. O zoom, o recorte e o nível são contas repetidas no navegador: mudou `movimento.py`, mude `pvFonte` |
 | Pesos ajustados a um voo só | Triar de novo Saquarema e Trilhão antes de fixar os da Etapa 3 |
 | O storyboard virar um editor completo e não terminar | A lista de ações das Decisões é o limite |
 | `app.js` crescer demais (1.363 linhas) | O que é novo vai para arquivos próprios, como `web/previa.js` |

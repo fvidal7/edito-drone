@@ -648,23 +648,25 @@ async function carregarVertical() {
         <input type="range" min="${FRAC / 2}" max="${1 - FRAC / 2}" step="0.005" value="${x}">
         <div class="linha"><span class="mudo">${curto(c.arquivo)} · ${c.inicio.toFixed(1)}–${c.fim.toFixed(1)}s</span>
           <span class="modo"></span></div>
+        <button class="sec mini ajustar">Seguir um assunto ou marcar à mão…</button>
       </div>`;
+    $(".ajustar", el).onclick = () => eqAbrir(c.id);
     const jan = $(".janela", el), rng = $("input", el), modo = $(".modo", el), quadro = $(".quadro", el);
     const desenhar = () => { jan.style.left = `${(x - FRAC / 2) * 100}%`; jan.style.width = `${FRAC * 100}%`; };
     const rotulo = (manual) => {
-      modo.innerHTML = manual ? `<span class="manual">manual</span> · <a href="#" class="auto">automático</a>`
+      modo.innerHTML = manual ? `<span class="manual">${c.pontos ? (c.modo === "assunto" ? "segue o assunto" : "anda") : "manual"}</span> · <a href="#" class="auto">automático</a>`
         : `<span class="mudo">${c.modo ? "auto: " + c.modo + (c.pontos ? " (move)" : "") : "não calculado"}</span>`;
       const a = $(".auto", modo);
       if (a) a.onclick = async ev => {
         ev.preventDefault();
         await api("/api/enquadramento/cena", { pasta: E.pasta, id: c.id, automatico: true });
-        aviso("Volta ao automático quando você clicar em Calcular enquadramento.", "info", 3500);
+        aviso("De volta ao automático: a posição aparece aqui depois de Calcular enquadramento.", "info", 3500);
         c.modo = null; c.pontos = null;
         rotulo(false);
       };
     };
     const salvar = async () => {
-      try { await api("/api/enquadramento/cena", { pasta: E.pasta, id: c.id, x }); rotulo(true); }
+      try { await api("/api/enquadramento/cena", { pasta: E.pasta, id: c.id, x }); c.modo = "fixo"; c.pontos = null; rotulo(true); }
       catch (e) { aviso(e.message); }
     };
     rng.oninput = () => { x = +rng.value; desenhar(); };
@@ -704,7 +706,7 @@ function montarFormato() {
   }
   montarEstilos(); porEstilo(estiloDoVoo());
   E.cor = corDoEstilo(estiloDoVoo()); sincronizarCor();
-  for (const k of ["speed_ramp", "normalizar", "ordem", "repetir", "fps", "conform", "camera_lenta"]) $("#m-" + k).onchange = marcarDesatualizado;
+  for (const k of ["speed_ramp", "normalizar", "ordem", "repetir", "fps", "conform", "camera_lenta", "zoom_lento"]) $("#m-" + k).onchange = marcarDesatualizado;
   $("#m-inicio_musica").addEventListener("change", analisarMusica);
   for (const k of ["marca", "vinheta"]) {
     $("#m-" + k).checked = guardado("m-" + k, true);
@@ -884,7 +886,8 @@ function opcoesPlano() {
   const o = { musica: $("#m-musica").value.trim(), duracao: $("#m-duracao").value,
     plano_min: $("#m-plano_min").value, plano_max: $("#m-plano_max").value, ordem: $("#m-ordem").value, repetir: $("#m-repetir").checked,
     speed_ramp: $("#m-speed_ramp").checked, normalizar: $("#m-normalizar").checked,
-    fps: $("#m-fps").value, conform: $("#m-conform").checked, camera_lenta: $("#m-camera_lenta").checked };
+    fps: $("#m-fps").value, conform: $("#m-conform").checked, camera_lenta: $("#m-camera_lenta").checked,
+    zoom_lento: $("#m-zoom_lento").checked };
   const ini = $("#m-inicio_musica").value; if (ini !== "") o.inicio_musica = ini;
   return o;
 }
@@ -918,6 +921,7 @@ function preencherOpcoes() {
     if (o.fps !== undefined) {  // planos de antes da Fase D não guardavam estas opções
       $("#m-fps").value = o.fps; $("#m-conform").checked = !!o.conform; $("#m-camera_lenta").checked = !!o.camera_lenta;
     }
+    if (o.zoom_lento !== undefined) $("#m-zoom_lento").checked = o.zoom_lento;   // …nem esta os de antes da Etapa 5
     E.camposDoSb = true;
   } else if (E.camposDoSb) {  // os campos ainda mostram outro storyboard: voltam ao estilo do voo
     const proj = E.voo?.projeto || {};
@@ -944,7 +948,7 @@ function marcarDesatualizado() { if (E.sb?.plano) renderStoryboard(); }
 function resumoGrupos() {
   const ligado = id => $(id).checked && !$(id).disabled, virg = v => String(v).replace(".", ",");
   const partes = [`planos de ${virg($("#m-plano_min").value)} a ${virg($("#m-plano_max").value)} s`, `${$("#m-fps").value} fps`,
-    ligado("#m-conform") ? "conform" : "", ligado("#m-speed_ramp") ? "speed ramp" : "",
+    ligado("#m-conform") ? "conform" : "", ligado("#m-speed_ramp") ? "speed ramp" : "", ligado("#m-zoom_lento") ? "" : "sem zoom lento",
     { lugar: "por lugar", voo: "ordem do voo" }[$("#m-ordem").value] || "", ligado("#m-repetir") ? "repete cenas" : "",
     ligado("#m-marca") ? "marca" : "", ligado("#m-vinheta") ? "vinheta" : ""];
   $("#g-mais-resumo").textContent = "· " + partes.filter(Boolean).join(" · ");
@@ -969,7 +973,7 @@ const ocupado = { v: false };
 async function editarPlano(corpo, msg, { sel = 0, url = "/api/plano/editar" } = {}) {
   if (corpo.acao && corpo.acao !== "trecho") await pv("edDescarregar");   // o trecho que ainda não foi guardado
   if (ocupado.v) return;
-  if (corpo.n && typeof PV !== "undefined" && !PV.alvo) PV.alvo = { n: corpo.para || corpo.n };
+  if (corpo.n && typeof PV !== "undefined" && !PV.alvo) PV.alvo = { n: corpo.para || corpo.n, nele: ["zoom", "nivelar"].includes(corpo.acao) };
   ocupado.v = true; $("#storyboard").classList.add("ocupado");
   try {
     const r = await api(url, { pasta: E.pasta, formato: E.formato, recorte: E.recorte, ...corpo });
@@ -1044,12 +1048,13 @@ function renderStoryboard() {
   const trav = p.planos.filter(x => x.travado).length;
   const proibidos = (E.sb.visual || []).filter(v => v.nunca).length;
   const velho = desatualizado();
-  const rampas = p.planos.filter(x => x.rampa > 1).length;
+  const rampas = p.planos.filter(x => x.rampa > 1).length, zooms = p.planos.filter(x => x.zoom).length;
   $("#sb-resumo").innerHTML = (p.recorte ? `<span class="rec">✂ ${esc(p.recorte_nome || p.recorte)}</span> · ` : "")
     + `${esc(p.musica.split("\\").pop())} · ${fmtS(p.duracao)} · ${p.planos.length} planos · versão ${p.versao_montagem}`
     + (p.trecho?.descricao ? ` · <span title="onde o trecho da música começa e termina">${esc(p.trecho.descricao)}</span>` : "")
     + (rampas ? ` · speed ramp em ${rampas} plano${rampas > 1 ? "s" : ""}`
       : (p.opcoes?.rampa ?? 1) > 1 ? ` · <span title="a rampa só entra nas cenas mais calmas do voo, com material de sobra">speed ramp: nenhuma cena serviu</span>` : "")
+    + (zooms ? ` · <span title="aproximação leve nos planos quase parados; mude no painel de cada plano">zoom lento em ${zooms}</span>` : "")
     + (trav ? ` · ${trav} travado${trav > 1 ? "s" : ""}` : "") + (p.editado ? " · editado à mão" : "")
     + (p.final ? ` · <span class="ok">gerado</span>` : "")
     + (proibidos ? ` · <span class="alerta" title="cenas marcadas ⛔ na triagem depois de montar: selecione o plano e troque a cena">${proibidos} plano${proibidos > 1 ? "s" : ""} com cena ⛔</span>` : "")
@@ -1077,7 +1082,7 @@ function renderStoryboard() {
         ${v.nunca ? '<span class="sb-nunca" title="cena marcada ⛔ nunca usar: troque este plano">⛔</span>' : ""}
       </div>
       <div class="sb-info"><b>${pl.cena}</b> <span class="mudo">${esc(v.curto || curto(pl.arquivo))}${v.manobra ? " · " + esc(v.manobra) : ""}</span>
-        <div class="mudo">${fmtS(pl.dur_saida)} · nota ${(+pl.nota).toFixed(1)}${pl.rampa > 1 ? " · rampa" : ""}${v.sumiu ? " · cena saiu da triagem" : ""}${v.nunca ? " · marcada ⛔" : ""}</div></div>`;
+        <div class="mudo">${fmtS(pl.dur_saida)} · nota ${(+pl.nota).toFixed(1)}${pl.rampa > 1 ? " · rampa" : ""}${pl.zoom ? " · zoom" : ""}${pl.giro ? " · nivelado" : ""}${v.sumiu ? " · cena saiu da triagem" : ""}${v.nunca ? " · marcada ⛔" : ""}</div></div>`;
     arrastavel(el, $(".sb-img", el), pl.n, () => { pv("pvSelecionar", pl.n); pv("pvIrPlano", pl.n); });
     if (typeof PV !== "undefined") el.classList.toggle("sel", PV.sel === pl.n);
     box.appendChild(el);

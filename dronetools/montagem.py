@@ -40,8 +40,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from . import (config, cor, finais, marca, midia, perfil_cor, progresso, projeto, recortes, revisao, ritmo, titulo,
-               vertical, vista)
+from . import (config, cor, finais, marca, midia, movimento, perfil_cor, progresso, projeto, recortes, revisao, ritmo,
+               titulo, vertical, vista)
 from .cor_preview import balanco_branco, gamas_normalizacao
 from .projeto import carregar_triagem
 
@@ -125,6 +125,8 @@ class Plano:
     fator: float = 1.0       # material do original por segundo na tela (<1 = câmera lenta / conform)
     papel: str = ""          # "gancho" (abre o vídeo), "drop" (entra no salto de energia da música) ou "final"
     wb: list | None = None   # ganhos R, G, B para igualar o balanço de branco entre as cenas (None = nada)
+    zoom: list | None = None # zoom lento [no primeiro quadro, no último] (None = sem; ver movimento.py)
+    giro: float = 0.0        # graus que o horizonte está torto no take (positivo = lado direito mais baixo)
 
 
 def plano_de(d: dict) -> Plano:
@@ -927,7 +929,7 @@ def montar_plano(pasta: Path, formato: str, musica: Path, duracao: float, inicio
                  plano_max: float | None = None, modo: str = "fixo", versao: int | str = 1,
                  ordem_takes: str = "musica", normalizar: bool = True, rascunho: dict | None = None,
                  fps: str = "30", conform: bool = False, camera_lenta: bool = True,
-                 recorte: str | None = None, repetir: bool = False) -> dict:
+                 recorte: str | None = None, repetir: bool = False, zoom_lento: bool = True) -> dict:
     """Planeja a montagem (sem renderizar nada) e devolve o plano. `rampa`: pico do speed ramp (1 = sem), só nas
     cenas lentas; `lento`: até que movimento (%/s) a cena conta como lenta (None = pelo voo). `recorte`: só as cenas desse recorte
     (selecionadas na triagem ou não; ver recortes.py). `versao`: 1 = a montagem padrão
@@ -936,7 +938,8 @@ def montar_plano(pasta: Path, formato: str, musica: Path, duracao: float, inicio
     `fps`: "30", "25" ou "24" na saída; `conform`: cada quadro do original vira um quadro na tela (30 → 24 =
     0,8x); `camera_lenta`: takes de 50 fps ou mais entram em câmera lenta. `ordem_takes`: "musica", "voo" ou
     "lugar" (casa com a música, juntando os planos de cada lugar). Faltando cenas para a duração pedida, o vídeo
-    sai mais curto, na maior duração em que nenhuma cena volta; com `repetir`, mantém a duração."""
+    sai mais curto, na maior duração em que nenhuma cena volta; com `repetir`, mantém a duração. `zoom_lento`: as
+    cenas quase paradas ganham uma aproximação leve ao longo do plano."""
     fmt = FORMATOS[formato]
     p_min = plano_min if plano_min is not None else fmt.plano_min
     p_max = plano_max if plano_max is not None else fmt.plano_max
@@ -1046,7 +1049,7 @@ def montar_plano(pasta: Path, formato: str, musica: Path, duracao: float, inicio
             inicio_fonte=pc.inicio, dur_fonte=round(pc.fonte, 3), dur_saida=round(d, 3), quadros=pb - pa,
             inicio_saida=round(pa / fps_v, 3), musica_inicio=round(mc, 3), velocidade=_velocidade(pico, f),
             rampa=pico, gama=round(gamas.get(c["id"], 1.0), 4), batidas=max(1, kb - ka), fator=f,
-            papel=papeis[k - 1], wb=wbs.get(c["id"])))
+            papel=papeis[k - 1], wb=wbs.get(c["id"]), zoom=movimento.zoom(c, d, pico, None, zoom_lento)))
     return {
         "versao": projeto.SCHEMA_MONTAGEM, "formato": fmt.nome, "pasta": str(pasta), "musica": str(musica),
         "bpm": round(m.bpm, 2), "musica_inicio": round(m_ini, 3), "musica_fim": round(m_fim, 3),
@@ -1054,7 +1057,8 @@ def montar_plano(pasta: Path, formato: str, musica: Path, duracao: float, inicio
         "versao_montagem": n_versao, "ordem_takes": ordem_takes, "fps": f"{num}/{den}",
         "normalizar": normalizar,
         "opcoes": {"rampa": rampa, "lento": lento, "lento_auto": lento_auto, "modo": modo, "normalizar": normalizar, "fps": str(fps),
-                   "conform": bool(conform), "camera_lenta": bool(camera_lenta), "repetir": bool(repetir)},
+                   "conform": bool(conform), "camera_lenta": bool(camera_lenta), "repetir": bool(repetir),
+                   "zoom_lento": bool(zoom_lento)},
         "usos_evitados": len(usos), "postadas_evitadas": len(penal),
         "agito": agito_musica(m, m_ini, m_fim) if casar else None,
         "trecho": {"final": tr.final, "descricao": tr.descrever(), "drop": ritmo.drop_em(m, m_ini, m_fim)},
@@ -1176,7 +1180,7 @@ def _encaixar(ctx: Contexto, doc: dict, p: dict, c: dict | None, refazer_inicio:
         dur_arq = projeto.duracao_arquivo(ctx.triagem, p["arquivo"])
         if dur_arq:
             p["inicio_fonte"] = round(max(0.0, min(p["inicio_fonte"], dur_arq - p["dur_fonte"] - 0.05)), 3)
-        return
+        return  # o zoom fica como estava
     op = doc.get("opcoes", {})
     f = _fator(c)
     pico = float(p.get("rampa", 1.0))
@@ -1195,12 +1199,16 @@ def _encaixar(ctx: Contexto, doc: dict, p: dict, c: dict | None, refazer_inicio:
         ini = _melhor_inicio(c, L, ja, None, p.get("papel", ""), evitar)
     if refazer_inicio:
         p.pop("trecho_manual", None)
+        p.pop("zoom_modo", None)
+        p.pop("giro", None)
     dur_arq = projeto.duracao_arquivo(ctx.triagem, c["arquivo"])
     if dur_arq:
         ini = max(0.0, min(ini, dur_arq - L - 0.05))
     p.update(cena=c["id"], arquivo=c["arquivo"], orientacao=c["orientacao"], nota=c["nota"],
              inicio_fonte=round(ini, 3), dur_fonte=round(L, 3), rampa=pico, velocidade=_velocidade(pico, f),
              fator=f)
+    if p.get("zoom_modo") != "dividido":   # os dois pedaços de um plano dividido continuam o mesmo zoom
+        p["zoom"] = movimento.zoom(c, d, pico, p.get("zoom_modo"), bool(op.get("zoom_lento")))
 
 
 def recalcular(ctx: Contexto, doc: dict) -> dict:
@@ -1300,6 +1308,34 @@ def deslizar(ctx: Contexto, doc: dict, n: int, inicio: float) -> dict:
     return recalcular(ctx, doc)
 
 
+def nivelar(doc: dict, n: int, graus: float) -> dict:
+    """Gira a imagem do plano `n` para endireitar o horizonte, que no take está `graus` torto (positivo = lado
+    direito mais baixo; 0 = como veio)."""
+    p = _plano_n(doc, n)
+    if not abs(graus) <= movimento.GIRO_MAX:
+        raise midia.ErroMidia(f"nivelar: use de -{movimento.GIRO_MAX:g} a {movimento.GIRO_MAX:g} graus")
+    p.pop("giro", None)
+    if round(graus, 2):
+        p["giro"] = round(graus, 2)
+    doc["editado"] = True
+    return doc
+
+
+def mudar_zoom(ctx: Contexto, doc: dict, n: int, modo: str) -> dict:
+    """Zoom lento do plano `n`: "aproximar", "afastar", "nao" ou "auto" (só se a cena for quase parada e a opção
+    estiver ligada)."""
+    p = _plano_n(doc, n)
+    if modo not in movimento.MODOS:
+        raise midia.ErroMidia(f"zoom: use {', '.join(movimento.MODOS)}")
+    if _cena_atual(ctx, p) is None:
+        raise midia.ErroMidia(f"a cena {p['cena']} saiu da triagem: troque a cena do plano {n}")
+    p.pop("zoom_modo", None)
+    if modo != "auto":
+        p["zoom_modo"] = modo
+    doc["editado"] = True
+    return recalcular(ctx, doc)
+
+
 def _sobra(ctx: Contexto, doc: dict, p: dict) -> int:
     """Quantas batidas o plano ainda pode ganhar com o material da cena dele."""
     c = _cena_atual(ctx, p)
@@ -1360,6 +1396,7 @@ def dividir(ctx: Contexto, doc: dict, n: int, em: float | None = None) -> dict:
     if b < 2:
         raise midia.ErroMidia("o plano só tem uma batida: não dá para dividir")
     k = _onde_dividir(ctx, p, em)
+    zoom, dur = p.get("zoom"), float(p["dur_saida"])
     if float(p.get("rampa", 1.0)) > 1:   # meia rampa em cada pedaço daria um tranco no corte
         p["rampa"] = 1.0
     novo = json.loads(json.dumps(p))
@@ -1372,6 +1409,9 @@ def dividir(ctx: Contexto, doc: dict, n: int, em: float | None = None) -> dict:
     recalcular(ctx, doc)
     if not fixo:
         del p["trecho_manual"], novo["trecho_manual"]
+    if zoom:
+        p["zoom"], novo["zoom"] = movimento.dividir(zoom, float(p["dur_saida"]) / dur)
+        p["zoom_modo"] = novo["zoom_modo"] = "dividido"
     doc["editado"] = True
     return doc
 
@@ -1379,8 +1419,9 @@ def dividir(ctx: Contexto, doc: dict, n: int, em: float | None = None) -> dict:
 def inserir(ctx: Contexto, doc: dict, n: int, id_cena: str | None = None, em: float | None = None) -> tuple[dict, str]:
     """Põe um plano novo depois do `n`, no tempo dele: divide o plano em dois e o segundo recebe a cena pedida ou,
     sem ela, a sugerida. Devolve (cena que entrou, motivo)."""
+    modo = _plano_n(doc, n).get("zoom_modo")
     dividir(ctx, doc, n, em)
-    novo = doc["planos"][n]
+    p, novo = doc["planos"][n - 1:n + 1]
     novo["travado"] = False
     novo.pop("evitar", None)
     motivo = ""
@@ -1391,6 +1432,8 @@ def inserir(ctx: Contexto, doc: dict, n: int, id_cena: str | None = None, em: fl
         id_cena = c["id"]
     trocar(ctx, doc, n + 1, id_cena)
     novo.pop("evitar", None)
+    if p.get("zoom_modo") == "dividido" and modo != "dividido":   # ficou sozinho: zoom próprio outra vez
+        mudar_zoom(ctx, doc, n, modo or "auto")
     return ctx.por_id[id_cena], motivo
 
 
@@ -1716,6 +1759,31 @@ def contar_quadros(video: Path) -> int:
         return 0
 
 
+def _entrada_do_plano(info: midia.InfoVideo, p: Plano, fmt: Formato, pv: dict | None, metodo: str,
+                      lado_maior: int | None, fps: tuple[int, int]) -> tuple[list[str], str, str]:
+    """(args antes do -i, filtros até o fps, filtros logo depois dele) que põem o take no formato da saída, em
+    yuv420p. Os de depois são o movimento: zoom lento, recorte que anda e horizonte nivelado."""
+    saida = (fmt.largura, fmt.altura)
+    if fmt.recortado and not info.vertical:
+        if lado_maior:
+            pre, vf, (W, H) = midia.entrada_reduzida(info, lado_maior, metodo)
+        else:
+            pre, vf = midia.entrada_completa(info, metodo)
+            W, H = info.largura_exib, info.altura_exib
+        if cam := movimento.caminho((pv or {}).get("pontos"), p, fps[0] / fps[1], W):
+            antes, depois = movimento.filtro_caminho(cam, p.zoom, p.quadros, W, H,
+                                                     vertical.largura_recorte(W, H, *saida), *saida, p.giro)
+            return pre, f"{vf},{antes},format=yuv420p", depois
+    mexe = bool(p.zoom or p.giro)
+    le = movimento.tamanho(info, *saida) if mexe and not lado_maior else saida
+    if fmt.recortado:
+        pre, vf = vertical.filtro_vertical(info, pv, p.inicio_fonte, metodo, None, "yuv420p", le, lado_maior)
+    else:
+        pre, vf = _filtro_16x9(info, replace(fmt, largura=le[0], altura=le[1]), metodo)
+        vf += ",format=yuv420p"
+    return pre, vf, movimento.filtro_zoom(p.zoom, p.quadros, *saida, p.giro) if mexe else ""
+
+
 def renderizar_plano(pasta: Path, p: Plano, fmt: Formato, plano_vert: dict | None, trat: cor.Tratamento | None,
                      destino: Path, extras: list[str], enc_args: tuple[str, list[str], str],
                      lado_maior: int | None = None, fps: tuple[int, int] = (FPS_NUM, FPS_DEN)) -> None:
@@ -1724,12 +1792,7 @@ def renderizar_plano(pasta: Path, p: Plano, fmt: Formato, plano_vert: dict | Non
     enc, args, pix = enc_args
     info = midia.probe(pasta / p.arquivo)
     metodo = midia.decodificador_para(info)
-    if fmt.recortado:
-        pre, vf = vertical.filtro_vertical(info, plano_vert, p.inicio_fonte, metodo, None, "yuv420p",
-                                           (fmt.largura, fmt.altura), lado_maior)
-    else:
-        pre, vf = _filtro_16x9(info, fmt, metodo)
-        vf += ",format=yuv420p"
+    pre, vf, anda = _entrada_do_plano(info, p, fmt, plano_vert, metodo, lado_maior, fps)
     if p.rampa > 1:
         vf += f",setpts='{_expr_rampa(p.rampa, p.dur_fonte)}'"
     elif p.fator < 0.999:  # câmera lenta / conform: cada segundo do original ocupa 1/fator na tela
@@ -1738,6 +1801,7 @@ def renderizar_plano(pasta: Path, p: Plano, fmt: Formato, plano_vert: dict | Non
         vf += ",setpts=PTS-STARTPTS"
     vf += f",fps={fps[0]}/{fps[1]}"
     vf += f",tpad=stop_mode=clone:stop_duration={FOLGA_FIM}"  # faltou um nada no fim: repete o último quadro
+    vf += f",{anda}" if anda else ""
     # cor sai em yuv 10 bits planar (drawtext/fade trabalham nele); converte para o encoder no fim
     inter = "yuv420p10le" if pix in ("p010le", "yuv420p10le") else "yuv420p"
     # D-Log M/HLG -> Rec.709 antes de tudo; depois brilho, balanço de branco, LUT e look
@@ -1966,6 +2030,12 @@ def assinatura(pasta: Path, p: Plano, fmt: Formato, pv: dict | None, trat: cor.T
         d["perfil"] = [perfil, str(perfil_cor.lut_dlogm()) if perfil == "dlogm" else None]
     if not cor.neutro(p.wb):
         d["wb"] = [round(float(v), 4) for v in p.wb]
+    if p.zoom:
+        d["zoom"] = [movimento.VERSAO, *p.zoom]
+    if p.giro:
+        d["giro"] = [movimento.VERSAO, p.giro]
+    if fmt.recortado and len((pv or {}).get("pontos") or []) > 1:
+        d["anda"] = movimento.VERSAO
     return hashlib.sha1(json.dumps(d, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:24]
 
 
@@ -2405,7 +2475,7 @@ def executar(pasta: Path, formato: str, musica: Path, duracao: float, inicio_mus
              fade_final: float = 0.6, versao: int | str = 1, ordem_takes: str = "musica",
              normalizar: bool = True, fps: str = "30", conform: bool = False, camera_lenta: bool = True,
              recorte: str | None = None, modelo_titulo: str = "minimo", com_marca: bool = True,
-             com_vinheta: bool = True, repetir: bool = False) -> Path:
+             com_vinheta: bool = True, repetir: bool = False, zoom_lento: bool = True) -> Path:
     """Planeja e renderiza de uma vez (o plano também vira o rascunho do storyboard deste formato, ou do
     `recorte`, se for o vídeo de um recorte).
     `versao`: 1 = a montagem padrão (sempre a mesma para as mesmas opções); 2, 3… = alternativas
@@ -2416,7 +2486,7 @@ def executar(pasta: Path, formato: str, musica: Path, duracao: float, inicio_mus
     print(f"analisando {musica.name}...", flush=True)
     doc = montar_plano(pasta, formato, musica, duracao, inicio_musica, rampa, lento, plano_min, plano_max, modo,
                        versao, ordem_takes, normalizar, projeto.carregar_rascunho(pasta, formato, recorte), fps,
-                       conform, camera_lenta, recorte, repetir)
+                       conform, camera_lenta, recorte, repetir, zoom_lento)
     print(resumo_plano(doc), flush=True)
     projeto.salvar_rascunho(pasta, formato, doc)
     video = renderizar_montagem(pasta, doc, trat, titulo_txt, subtitulo, fade_final,

@@ -156,7 +156,8 @@ def _montar(args, formato: str) -> int:
     montagem.executar(pasta, formato, Path(args.musica), args.duracao, args.inicio_musica, _tratamento(args, pasta),
                       args.rampa if args.speed_ramp else 1.0, args.lento, p_min, p_max, getattr(args, "modo", "fixo"),
                       args.titulo, args.subtitulo, fade, _versao(args.versao), args.ordem, not args.sem_normalizar,
-                      args.fps, args.conform, not args.sem_camera_lenta, args.recorte, repetir=args.repetir, **extras)
+                      args.fps, args.conform, not args.sem_camera_lenta, args.recorte, repetir=args.repetir,
+                      zoom_lento=not args.sem_zoom_lento, **extras)
     return 0
 
 
@@ -181,7 +182,8 @@ def cmd_plano(args) -> int:
         doc = montagem.montar_plano(pasta, formato, Path(args.musica), duracao, args.inicio_musica,
                                     args.rampa if args.speed_ramp else 1.0, args.lento, p_min, p_max, args.modo,
                                     _versao(args.versao), args.ordem, not args.sem_normalizar, atual, args.fps,
-                                    args.conform, not args.sem_camera_lenta, args.recorte, args.repetir)
+                                    args.conform, not args.sem_camera_lenta, args.recorte, args.repetir,
+                                    not args.sem_zoom_lento)
     projeto.salvar_rascunho(pasta, formato, doc)
     print(montagem.resumo_plano(doc))
     for p in doc["planos"]:
@@ -283,6 +285,8 @@ def _args_velocidade(p: argparse.ArgumentParser) -> None:
                    help="cada quadro gravado vira um quadro na tela: 30 → 24 fps = câmera lenta de 0,8x")
     p.add_argument("--sem-camera-lenta", action="store_true",
                    help="takes de 50 fps ou mais em velocidade normal (por padrão entram em câmera lenta)")
+    p.add_argument("--sem-zoom-lento", action="store_true",
+                   help="sem a aproximação leve nos planos quase parados")
 
 
 def cmd_config(args) -> int:

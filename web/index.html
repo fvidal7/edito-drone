@@ -119,8 +119,8 @@
   <section class="aba" id="aba-vertical">
     <header>
       <h1>Recorte 9:16</h1>
-      <p>Para Reels, cada cena horizontal vira uma faixa vertical. Arraste para escolher a posição;
-         ajustes manuais ficam guardados.</p>
+      <p>Para Reels, cada cena horizontal vira uma faixa vertical. Arraste para escolher a posição,
+         ou faça o recorte seguir um assunto; ajustes manuais ficam guardados.</p>
     </header>
     <div class="barra">
       <label class="inline">Modo automático
@@ -191,6 +191,7 @@
         <label>Início na música (s)<input type="number" id="m-inicio_musica" step="0.01" placeholder="automático (refrão)"></label>
         <label class="check" title="desligado: se faltarem cenas para a duração pedida, o vídeo sai mais curto, sem repetir"><input type="checkbox" id="m-repetir"> Repetir cenas para chegar à duração pedida</label>
         <label class="check"><input type="checkbox" id="m-speed_ramp"> Speed ramp nos takes lentos</label>
+        <label class="check" title="até 6% de aproximação ao longo do plano, sem perder nitidez; dá para mudar em cada plano"><input type="checkbox" id="m-zoom_lento" checked> Zoom lento nos planos quase parados</label>
         <label class="check" title="aproxima o brilho e o balanço de branco das cenas entre si (sem saltos de exposição nem de cor entre os planos)"><input type="checkbox" id="m-normalizar" checked> Igualar brilho e cor entre as cenas</label>
       </div>
       <h2 class="sub">Título, marca d'água e vinheta</h2>
@@ -237,6 +238,7 @@
             <img id="pv-titulo" class="pv-camada" alt="" hidden>
             <img id="pv-marca" class="pv-camada" alt="" hidden>
             <div class="zonas" aria-hidden="true"><div class="z topo"></div><div class="z base"></div><div class="z botoes"></div></div>
+            <div id="pv-nivel" class="pv-nivel" hidden></div>
             <div id="pv-msg" class="pv-msg" hidden></div>
             <div id="pv-videos" class="pv-videos" aria-hidden="true"></div>
           </div>
@@ -267,6 +269,18 @@
               <button class="sec mini" data-acao="inserir" title="divide o plano e põe outra cena na segunda metade">Inserir cena</button>
               <button class="sec mini" data-acao="tirar" title="tira o plano: o vizinho ocupa o tempo e o final da música não muda (Del)">Tirar</button>
               <button class="sec mini" data-acao="nunca" title="não usar esta cena: marca ⛔ na triagem (fica fora de todas as gerações) e troca este plano pela sugerida">⛔ Nunca usar</button>
+              <button class="sec mini" data-acao="enquadrar" title="que parte do take horizontal aparece: seguir um assunto ou marcar à mão" hidden>Enquadrar…</button>
+              <label class="inline" title="aproximação leve ao longo do plano; no automático, só entra quando a imagem quase não se mexe">Zoom lento
+                <select id="pn-zoom">
+                  <option value="auto">automático</option>
+                  <option value="aproximar">aproximar</option>
+                  <option value="afastar">afastar</option>
+                  <option value="nao">sem zoom</option>
+                  <option value="dividido" hidden>continua do plano dividido</option>
+                </select></label>
+              <label class="inline" title="endireita o horizonte, com um corte leve nas bordas: + se o lado direito está mais baixo, − se está mais alto">Nivelar
+                <input type="number" id="pn-nivel" min="-5" max="5" step="0.1" value="0">°</label>
+              <button class="sec mini" id="pn-nivel-medir" title="mede a linha do horizonte neste trecho; só responde quando ela é clara">medir</button>
             </div>
             <div class="pn-trecho" id="pn-trecho" hidden></div>
             <div id="sb-candidatas" class="candidatas"></div>
@@ -431,6 +445,30 @@
   <p class="mudo">Valem para o plano selecionado ou, sem nenhum selecionado, para o que está na prévia.</p>
 </dialog>
 
+<dialog id="enquadrar">
+  <div class="ed-topo"><b id="eq-titulo">Enquadramento</b> <span id="eq-cena" class="mudo"></span>
+    <button id="eq-fechar" class="sec mini" title="fechar (Esc)">✕</button></div>
+  <div class="ed-ctl">
+    <span class="segmentos" id="eq-modos"><button data-modo="assunto">Seguir um assunto</button><button data-modo="mao">Marcar à mão</button></span>
+    <span id="eq-ajuda" class="mudo"></span>
+  </div>
+  <div id="eq-palco" class="eq-palco">
+    <video id="eq-video" muted playsinline preload="auto"></video>
+    <div id="eq-esq" class="eq-fora"></div><div id="eq-dir" class="eq-fora"></div>
+    <div id="eq-janela"></div><div id="eq-alvo" hidden></div>
+    <div id="eq-msg" class="eq-msg" hidden></div>
+  </div>
+  <div id="eq-linha" class="ed-linha"><div id="eq-marcas"></div><div id="eq-cursor"></div></div>
+  <div class="ed-ctl">
+    <button id="eq-play" class="sec mini" title="tocar / pausar (espaço)">▶ tocar</button>
+    <span id="eq-tempo" class="mudo"></span>
+    <button id="eq-tirar" class="sec mini" hidden>Tirar este ponto</button>
+    <span class="espaco"></span>
+    <span id="eq-resumo" class="mudo"></span>
+    <button id="eq-auto" class="sec mini" title="esquece o que você marcou nesta cena">Voltar ao automático</button>
+  </div>
+</dialog>
+
 <dialog id="espaco">
   <div class="ed-topo"><b>Liberar espaço</b> <span class="mudo">pasta _saida deste voo</span>
     <button id="esp-fechar" class="sec mini" title="fechar (Esc)">✕</button></div>
@@ -455,6 +493,7 @@
 <script src="/web/app.js"></script>
 <script src="/web/previa.js"></script>
 <script src="/web/estilos.js"></script>
+<script src="/web/enquadrar.js"></script>
 <script src="/web/editar.js"></script>
 </body>
 </html>

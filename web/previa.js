@@ -35,10 +35,13 @@ in vec2 uv; out vec4 cor;
 uniform sampler2D video; uniform sampler3D tabela;
 uniform sampler2D ajuste; // desfaz a conversão de cor do navegador (calibração), por canal
 uniform vec4 fonte;      // x, y, largura, altura do pedaço do take (0-1)
+uniform vec4 giro;       // cosseno e seno do horizonte torto; largura e altura do take (px)
 uniform vec2 tela;       // largura e altura da saída (px), para a vinheta
 uniform float n, vinheta, fade;
 void main() {
-  vec3 c = texture(video, fonte.xy + uv * fonte.zw).rgb;
+  vec2 d0 = (uv - 0.5) * fonte.zw * giro.zw;
+  d0 = vec2(d0.x * giro.x - d0.y * giro.y, d0.x * giro.y + d0.y * giro.x);
+  vec3 c = texture(video, fonte.xy + fonte.zw * 0.5 + d0 / giro.zw).rgb;
   vec3 a = c * (255.0 / 256.0) + 0.5 / 256.0;
   c = vec3(texture(ajuste, vec2(a.r, 0.5)).r, texture(ajuste, vec2(a.g, 0.5)).g, texture(ajuste, vec2(a.b, 0.5)).b);
   c = texture(tabela, c * ((n - 1.0) / n) + 0.5 / n).rgb;
@@ -72,7 +75,7 @@ function pvGl() {
     const loc = gl.getAttribLocation(pr, "p");
     gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
     const u = {};
-    for (const k of ["video", "tabela", "ajuste", "fonte", "tela", "n", "vinheta", "fade"]) u[k] = gl.getUniformLocation(pr, k);
+    for (const k of ["video", "tabela", "ajuste", "fonte", "giro", "tela", "n", "vinheta", "fade"]) u[k] = gl.getUniformLocation(pr, k);
     gl.uniform1i(u.video, 0); gl.uniform1i(u.tabela, 1); gl.uniform1i(u.ajuste, 2);
     const tex = gl.createTexture();
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -349,10 +352,13 @@ function pvQuadro() {
   pvRelogio(t);
 }
 
-// pedaço do take que vai para a tela (0-1): o recorte 9:16 que anda com a cena ou "cobrir" centrado
-function pvFonte(p, s, vw, vh) {
+// pedaço do take que vai para a tela (0-1), `tau` s depois do começo do plano: o recorte 9:16 que anda com a cena ou
+// "cobrir" centrado, com o zoom lento por cima (dronetools/movimento.py faz a mesma conta no render). Com o horizonte
+// nivelado, quem desenha gira a janela, e aqui ela encolhe para não passar da borda
+function pvFonte(p, s, vw, vh, tau = 0) {
+  const z0 = p.zoom ? p.zoom[0] + (p.zoom[1] - p.zoom[0]) * Math.max(0, Math.min(1, tau / Math.max(0.001, p.duracao))) : 1, g = Math.abs(p.giro || 0) * Math.PI / 180;
   const [W, H] = PV.d.saida;
-  const A = W / H;
+  const A = W / H, z = z0 * (Math.cos(g) + Math.max(A, 1 / A) * Math.sin(g));
   if (p.recorte.tipo === "faixa") {
     const pts = p.recorte.pontos, w = p.recorte.w;
     let x = pts[0][1];
@@ -364,11 +370,12 @@ function pvFonte(p, s, vw, vh) {
       }
       x = pts[i][1];
     }
-    return [Math.max(0, Math.min(1 - w, x - w / 2)), 0, w, 1];
+    const c = Math.max(w / 2, Math.min(1 - w / 2, x));
+    return [c - w / z / 2, (1 - 1 / z) / 2, w / z, 1 / z];
   }
   const a = vw / vh;
-  if (a > A) { const w = A / a; return [(1 - w) / 2, 0, w, 1]; }
-  const h = a / A; return [0, (1 - h) / 2, 1, h];
+  const w = Math.min(1, A / a) / z, h = Math.min(1, a / A) / z;
+  return [(1 - w) / 2, (1 - h) / 2, w, h];
 }
 
 function pvFade(t) {
@@ -396,14 +403,17 @@ function pvDesenhar(t = PV.t) {
   if (+v.dataset.k !== k || v.readyState < 2 || !v.videoWidth) return;   // ainda abrindo: fica o último quadro
   if (msg.dataset.tipo !== "fixo") msg.hidden = true;
   const s = pvSrc(p, t - p.no_video);
-  const fonte = pvFonte(p, s, v.videoWidth, v.videoHeight);
+  const fonte = pvFonte(p, s, v.videoWidth, v.videoHeight, t - p.no_video), giro = (p.giro || 0) * Math.PI / 180;
   const G = pvGl();
   const cv = $("#pv-canvas");
   if (!G) {   // sem WebGL: sem a cor (o aviso aparece em pv-info)
     const ctx = cv.getContext("2d");
     ctx.globalAlpha = 1;
-    ctx.drawImage(v, fonte[0] * v.videoWidth, fonte[1] * v.videoHeight, fonte[2] * v.videoWidth,
-      fonte[3] * v.videoHeight, 0, 0, cv.width, cv.height);
+    const k = cv.width / (fonte[2] * v.videoWidth);
+    ctx.save();
+    ctx.translate(cv.width / 2, cv.height / 2); ctx.rotate(-giro); ctx.scale(k, k);
+    ctx.drawImage(v, -(fonte[0] + fonte[2] / 2) * v.videoWidth, -(fonte[1] + fonte[3] / 2) * v.videoHeight);
+    ctx.restore();
     if (fade < 1) { ctx.fillStyle = `rgba(0,0,0,${1 - fade})`; ctx.fillRect(0, 0, cv.width, cv.height); }
     return;
   }
@@ -416,6 +426,7 @@ function pvDesenhar(t = PV.t) {
   if (!lut) { pvTabela(p.cor); lut = pvIdentidade(n); }
   gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_3D, lut);
   gl.uniform4f(u.fonte, ...fonte);
+  gl.uniform4f(u.giro, Math.cos(giro), Math.sin(giro), v.videoWidth, v.videoHeight);
   gl.uniform2f(u.tela, d.saida[0], d.saida[1]);
   gl.uniform1f(u.n, n); gl.uniform1f(u.vinheta, d.vinheta_look); gl.uniform1f(u.fade, fade);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -434,7 +445,7 @@ function pvParametros() {
     vinheta: $("#m-vinheta").checked && !$("#m-vinheta").disabled ? 1 : 0, sem_fade: $("#m-sem_fade").checked ? 1 : 0 };
   return new URLSearchParams(o).toString();
 }
-// pede a prévia de novo (storyboard, cor, título…) e continua do mesmo ponto, ou de PV.alvo ({n: plano})
+// pede a prévia de novo (storyboard, cor, título…) e continua do mesmo ponto, ou de PV.alvo ({n: plano, nele})
 function pvAtualizar({ atraso = 120 } = {}) {
   clearTimeout(PV.tAtualizar);
   PV.tAtualizar = setTimeout(async () => {
@@ -504,11 +515,11 @@ function pvAbrir(d) {
   pvInfo();
   pvCalibrar();
   renderFita(); renderConferencia();
-  // continua do mesmo ponto; depois de mexer num plano, mostra ele (1 s antes, para ver o corte)
+  // continua do mesmo ponto; depois de mexer num plano, mostra ele (1 s antes, para ver o corte; no zoom e no nível, ele mesmo)
   let t = antes ? PV.t : 0;
   if (PV.alvo) {
     const p = d.pecas.find(x => x.n === PV.alvo.n);
-    if (p && !(t >= p.no_video && t < p.no_video + p.duracao)) t = Math.max(0, p.no_video - (p.n > 1 ? 1 : 0));
+    if (p && !(t >= p.no_video && t < p.no_video + p.duracao)) t = Math.max(0, p.no_video + (PV.alvo.nele ? 0.01 : p.n > 1 ? -1 : 0));
     PV.alvo = null;
   }
   pvMensagem("");
@@ -557,7 +568,7 @@ function pvControles() {
   const p = d.pecas[PV.k] || d.pecas[0];
   $("#pv-play").textContent = PV.tocando ? "❚❚ pausar" : "▶ tocar";
   $("#pv-peca").textContent = `plano ${String(p.n).padStart(2, "0")} de ${d.pecas.length} · ${p.cena} · ${p.curto}`
-    + ` · ${fmtS(p.duracao)}` + (p.rampa > 1 ? " · speed ramp" : (p.fator < 0.999 ? ` · ${p.fator.toFixed(2).replace(".", ",")}x` : ""));
+    + ` · ${fmtS(p.duracao)}` + (p.rampa > 1 ? " · speed ramp" : (p.fator < 0.999 ? ` · ${p.fator.toFixed(2).replace(".", ",")}x` : "")) + (p.zoom ? " · zoom lento" : "") + (p.giro ? " · nivelado" : "");
   $$("#sb-planos .sb-plano").forEach(el => el.classList.toggle("atual", +el.dataset.n === p.n));
   $$("#sb-fita .ft").forEach(el => el.classList.toggle("atual", +el.dataset.n === p.n));
   pvRelogio(PV.t);

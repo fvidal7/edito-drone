@@ -1,7 +1,7 @@
 // Edito Drone — editar o storyboard (Etapa 4): o painel do plano selecionado (trecho, batidas, dividir, inserir,
 // tirar), desfazer e refazer, e os atalhos do teclado.
-// Usa de app.js: $, $$, E, aviso, fmtS, pv, editarPlano, proibirDoPlano, sincronizarCena, miniatura; de previa.js: PV,
-// pvIr, pvIrPlano, pvSelecionar, pvTocar, pvTempo.
+// Usa de app.js: $, $$, E, aviso, fmtS, pv, editarPlano, proibirDoPlano, sincronizarCena, miniatura, recortado; de
+// previa.js: PV, pvIr, pvIrPlano, pvSelecionar, pvTocar, pvTempo; de enquadrar.js: eqAbrir.
 
 const PASSO_TRECHO = 0.5;
 const EP = { pend: null, t: 0, raf: 0, mostrar: null, fila: Promise.resolve() };
@@ -22,7 +22,61 @@ function edPainel(pl) {
   bt("travar").textContent = pl.travado ? "Destravar" : "Travar";
   bt("menos").disabled = bt("dividir").disabled = bt("inserir").disabled = pl.batidas < 2;
   bt("tirar").disabled = E.sb.plano.planos.length < 2;
+  bt("enquadrar").hidden = v.sumiu || pl.orientacao !== "horizontal" || !recortado(E.formato);
+  edZoom(pl); edNivel(pl);
   edTrecho(pl, v);
+}
+// zoom lento do plano: automático (só nas cenas quase paradas) ou escolhido por você
+function edZoom(pl) {
+  const sel = $("#pn-zoom"), z = pl.zoom, pct = z ? `${(Math.abs(z[1] - z[0]) * 100).toFixed(1).replace(".0", "").replace(".", ",")}%` : "";
+  const faz = z ? (z[1] > z[0] ? `aproxima ${pct}` : `afasta ${pct}`) : "";
+  sel.options[0].text = pl.zoom_modo ? "automático" : `automático (${faz || "sem zoom"})`;
+  $("[value=dividido]", sel).hidden = pl.zoom_modo !== "dividido";
+  sel.value = pl.zoom_modo || "auto";
+  sel.disabled = !!E.sb.visual?.[pl.n - 1]?.sumiu;
+}
+$("#pn-zoom").onchange = ev => {
+  const pl = planoN(PV.sel), modo = ev.target.value;
+  ev.target.blur();
+  if (pl && modo !== "dividido") edFila(() => editarPlano({ acao: "zoom", n: pl.n, modo }));
+};
+// nivelar o horizonte: os graus que ele está torto no take. As linhas na prévia ajudam a acertar no olho
+const graus = v => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(1).replace(".", ",")}°`;
+function edNivel(pl) {
+  const el = $("#pn-nivel");
+  if (document.activeElement !== el) el.value = pl.giro || 0;
+  $("#pn-nivel-medir").disabled = !!E.sb.visual?.[pl.n - 1]?.sumiu;
+}
+function edNivelar(n, v, msg) {
+  return edFila(() => {
+    if (Math.abs((planoN(n)?.giro || 0) - v) < 0.005) return msg && aviso(msg, "info", 4000);
+    return editarPlano({ acao: "nivelar", n, graus: v }, msg);
+  });
+}
+{
+  const el = $("#pn-nivel"), linhas = sim => $("#pv-nivel").hidden = !sim;
+  el.onfocus = () => {
+    linhas(true);
+    if (PV.sel && PV.d?.pecas[PV.k]?.n !== PV.sel) pvIrPlano(PV.sel);
+  };
+  el.onblur = () => linhas(false);
+  el.onchange = () => {
+    const pl = planoN(PV.sel), v = Math.max(-5, Math.min(5, +el.value || 0));
+    el.value = v;
+    if (pl) edNivelar(pl.n, v);
+  };
+  $("#pn-nivel-medir").onclick = async ev => {
+    const b = ev.currentTarget, pl = planoN(PV.sel);
+    b.blur();
+    if (!pl) return;
+    b.disabled = true; b.textContent = "medindo…";
+    try {
+      const r = await api(`/api/plano/horizonte?pasta=${enc(E.pasta)}&formato=${enc(E.formato)}&recorte=${enc(E.recorte || "")}&n=${pl.n}`);
+      if (planoN(pl.n)?.cena === pl.cena) await edNivelar(pl.n, r.graus, Math.abs(r.graus) < 0.05 ? "O horizonte deste plano já está reto."
+        : `Horizonte torto ${graus(r.graus)}: nivelado. Confira na prévia; Ctrl+Z desfaz.`);
+    } catch (e) { aviso(e.message, "info"); }
+    b.disabled = false; b.textContent = "medir";
+  };
 }
 // uma edição por vez, na ordem: três toques rápidos no "+" são três batidas
 async function edLivre() { while (ocupado.v) await new Promise(r => setTimeout(r, 25)); }
@@ -48,6 +102,7 @@ async function edFazer(acao, pl) {
       `Entrou a ${r.inserido.cena} no plano ${nn(r.inserido.n)}${r.inserido.motivo ? ` (${r.inserido.motivo})` : ""}. Se quiser outra, escolha na lista.`,
       { sel: n + 1 });
     case "nunca": return proibirDoPlano(pl);
+    case "enquadrar": return eqAbrir(E.sb.visual?.[n - 1]?.cena || pl.cena, pl.inicio_fonte + pl.dur_fonte / 2);
   }
 }
 // onde a prévia está parada, se for dentro do plano (o servidor acerta na batida)

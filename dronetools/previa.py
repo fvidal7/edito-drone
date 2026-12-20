@@ -164,7 +164,7 @@ def _recorte(fmt: montagem.Formato, info: midia.InfoVideo, pv: dict | None, p: m
     ampliar até cobrir o quadro e cortar o que sobra, centrado."""
     if fmt.recortado and not info.vertical:
         W, H = info.largura_exib, info.altura_exib
-        w_rec = min(W, int(round(H * fmt.largura / fmt.altura / 2)) * 2)
+        w_rec = vertical.largura_recorte(W, H, fmt.largura, fmt.altura)
         pts = (pv or {}).get("pontos") or []
         if len(pts) < 2:
             pts = [[p.inicio_fonte, vertical.posicao(pv or {}, p.inicio_fonte)]]
@@ -191,7 +191,7 @@ def montar(pasta: Path, doc: dict, trat: cor.Tratamento | None, titulo_txt: str 
             "n": p.n, "cena": p.cena, "arquivo": p.arquivo, "curto": midia.nome_curto(p.arquivo),
             "inicio": round(p.inicio_fonte, 4), "dur_fonte": round(p.dur_fonte, 4),
             "duracao": round(p.dur_saida, 4), "no_video": round(p.inicio_saida, 4),
-            "fator": p.fator, "rampa": p.rampa, "papel": p.papel, "travado": p.travado,
+            "fator": p.fator, "rampa": p.rampa, "zoom": p.zoom, "giro": p.giro, "papel": p.papel, "travado": p.travado,
             "orientacao": p.orientacao, "largura": info.largura_exib, "altura": info.altura_exib,
             "dur_arquivo": round(info.duracao, 3),
             "recorte": _recorte(fmt, info, pv, p),

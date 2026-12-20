@@ -295,6 +295,8 @@ def _montar_args(comando: str, o: dict) -> list[str]:
         flag("conform", "--conform")
         if o.get("camera_lenta") is False:
             a.append("--sem-camera-lenta")
+        if o.get("zoom_lento") is False:
+            a.append("--sem-zoom-lento")
     if comando in ("reels", "youtube", "takes") and o.get("normalizar") is False:
         a.append("--sem-normalizar")
     if comando in ("reels", "youtube", "takes") and o.get("recorte"):
@@ -680,7 +682,7 @@ def _plano_para_tela(pasta: Path, doc: dict | None) -> dict:
             pv = vertical.plano_da_cena(enq, c)
             x = round(vertical.posicao(pv, meio), 3) if pv else None
         visual.append({"img": _rel(pasta, img) if img else None, "x": x,
-                       "manobra": (c or {}).get("manobra", ""), "estrela": bool((c or {}).get("estrela")),
+                       "manobra": (c or {}).get("manobra", ""), "cena": c["id"] if c else None, "estrela": bool((c or {}).get("estrela")),
                        "cena_ini": c["inicio"] if c else None, "cena_fim": c["fim"] if c else None,
                        "nunca": bool((c or {}).get("nunca")), "sumiu": c is None, "curto": midia.nome_curto(p["arquivo"])})
     previa = projeto.arq_previa(pasta, doc["formato"], doc.get("recorte"))
@@ -726,7 +728,7 @@ def api_plano_montar():
                 o.get("normalizar") is not False, atual,
                 str(o.get("fps")) if str(o.get("fps")) in montagem.FPS_SAIDA else "30",
                 bool(o.get("conform")), o.get("camera_lenta") is not False, recorte,
-                bool(o.get("repetir")))
+                bool(o.get("repetir")), o.get("zoom_lento") is not False)
         except (TypeError, ValueError):
             abort(400, "opções inválidas")
         except midia.ErroMidia as e:
@@ -741,7 +743,8 @@ def api_plano_montar():
 
 ACOES_PLANO = {  # ação -> o que aparece no desfazer
     "travar": "travar o plano {n}", "mover": "mover o plano {n}", "batidas": "mudar a duração do plano {n}",
-    "trecho": "mudar o trecho do plano {n}", "trocar": "trocar a cena do plano {n}", "sugerir": "trocar a cena do plano {n}",
+    "trecho": "mudar o trecho do plano {n}", "zoom": "mudar o zoom do plano {n}",
+    "nivelar": "nivelar o plano {n}", "trocar": "trocar a cena do plano {n}", "sugerir": "trocar a cena do plano {n}",
     "nunca": "marcar ⛔ a cena do plano {n}", "tirar": "tirar o plano {n}", "dividir": "dividir o plano {n}",
     "inserir": "inserir depois do plano {n}", "regerar": "outra versão"}
 MARCAS_CENA = ("nunca", "selecionada", "estrela")
@@ -790,6 +793,8 @@ def api_plano_editar():
                          "trocas": [{"n": n, "cena": c} for n, c in trocas]}
             elif acao == "travar":
                 montagem.travar(doc, int(d["n"]), bool(d.get("travado")))
+            elif acao == "nivelar":
+                montagem.nivelar(doc, int(d["n"]), float(d["graus"]))
             else:
                 ctx = montagem.contexto(pasta, doc)
                 if acao == "mover":
@@ -798,6 +803,8 @@ def api_plano_editar():
                     montagem.mudar_batidas(ctx, doc, int(d["n"]), int(d["batidas"]))
                 elif acao == "trecho":
                     montagem.deslizar(ctx, doc, int(d["n"]), float(d["inicio"]))
+                elif acao == "zoom":
+                    montagem.mudar_zoom(ctx, doc, int(d["n"]), str(d["modo"]))
                 elif acao == "tirar":
                     montagem.tirar(ctx, doc, int(d["n"]))
                 elif acao == "dividir":
@@ -824,10 +831,29 @@ def api_plano_editar():
         gabarito.registrar(pasta, evento, cena, **ex, origem="storyboard")
     trocados = gabarito.trocas(antes, doc["planos"]) if acao in ("trocar", "sugerir", "nunca") else []
     gabarito.registrar(pasta, f"storyboard_{acao}", None, formato=formato, versao=doc["versao_montagem"],
-                       **{("id_cena" if k == "cena" else k): d[k] for k in ("n", "para", "batidas", "cena", "travado", "inicio")
-                          if k in d}, **({"tirada": gabarito.planos([antes[int(d["n"]) - 1]])[0]} if acao == "tirar" else {}), **({"trocas": trocados, "planos_antes": gabarito.planos(antes)} if trocados else {}),
+                       **{("id_cena" if k == "cena" else k): d[k] for k in ("n", "para", "batidas", "cena", "travado", "inicio", "modo", "graus")
+                          if k in d},
+                       **({"tirada": gabarito.planos([antes[int(d["n"]) - 1]])[0]} if acao == "tirar" else {}),
+                       **({"trocas": trocados, "planos_antes": gabarito.planos(antes)} if trocados else {}),
                        **({"recorte": recorte} if recorte else {}))
     return jsonify(_plano_para_tela(pasta, doc) | extra)
+
+
+@app.get("/api/plano/horizonte")
+def api_plano_horizonte():
+    """Quantos graus o horizonte está torto no trecho que o plano usa (só mede: quem grava é a ação "nivelar")."""
+    from dronetools import horizonte, montagem
+
+    pasta = _pasta(request.args.get("pasta"))
+    doc = projeto.carregar_rascunho(pasta, _formato(request.args.get("formato")), _recorte(request.args.get("recorte")))
+    try:
+        p = montagem._plano_n(doc or abort(404, "monte o storyboard primeiro"), int(request.args.get("n", 0)))
+        a = float(p["inicio_fonte"])
+        return jsonify({"graus": horizonte.medir(pasta, p["arquivo"], a, a + float(p["dur_fonte"]))})
+    except ValueError:
+        abort(400, "pedido incompleto")
+    except midia.ErroMidia as e:
+        abort(422, str(e))
 
 
 def _segundos(v) -> float | None:
@@ -1106,29 +1132,116 @@ def api_enquadramento():
     return jsonify({"cenas": itens, "verticais": n_vert, "tem_plano": bool(planos)})
 
 
+_trava_enq = threading.Lock()
+
+
+def _cena_horizontal(pasta: Path, id_: str | None) -> tuple[dict, list[dict]]:
+    tri = projeto.ler_triagem(pasta) or abort(404, "rode a triagem antes")
+    cena = next((c for c in tri["cenas"] if c["id"] == id_), None) or abort(404, "cena não encontrada")
+    if cena["orientacao"] != "horizontal":
+        abort(422, "a cena já é vertical: não há recorte para escolher")
+    return cena, tri["cenas"]
+
+
+def _gravar_recorte(pasta: Path, cena: dict, cenas: list[dict], plano: dict | None) -> None:
+    """Guarda o recorte escolhido à mão de uma cena (None = volta ao automático)."""
+    from dronetools import vertical
+
+    if JOB.rodando and JOB.comando == "vertical":
+        abort(409, "aguarde o cálculo do enquadramento terminar")
+    arq = projeto.arq_enquadramento(pasta)
+    arq.parent.mkdir(parents=True, exist_ok=True)
+    with _trava_enq:
+        planos = vertical.migrar_planos(vertical.carregar_planos(arq), cenas)
+        planos.pop(cena["id"], None)
+        if plano:
+            planos[cena["id"]] = {**{k: cena[k] for k in ("arquivo", "inicio", "fim", "orientacao")}, **plano, "manual": True}
+        vertical.salvar_planos(arq, dict(sorted(planos.items())))
+
+
+def _recorte_da_cena(pasta: Path, cena: dict) -> dict:
+    """O recorte que a cena usa hoje (o guardado ou o que o automático daria), para a tela de ajuste."""
+    from dronetools import proxy, vertical
+
+    info = midia.probe(pasta / cena["arquivo"])
+    p = vertical.plano_da_cena(vertical.carregar_planos(projeto.arq_enquadramento(pasta)), cena) or vertical.planejar(
+        cena, info, pasta / midia.PASTA_SAIDA / "triagem" / "cache", "fixo")
+    px = proxy.pronto(pasta, cena["arquivo"])
+    pts = p.get("pontos") or [[cena["inicio"], round(vertical.posicao(p, cena["inicio"]), 4)]]
+    return {"id": cena["id"], "arquivo": cena["arquivo"], "inicio": cena["inicio"], "fim": cena["fim"],
+            "largura": info.largura_exib, "altura": info.altura_exib, "modo": p["modo"], "manual": bool(p.get("manual")),
+            "pontos": pts, "marcas": p.get("marcas"), "assunto": p.get("assunto"),
+            "proxy": {"rel": _rel(pasta, px), "v": int(px.stat().st_mtime)} if px else None}
+
+
+@app.get("/api/enquadramento/cena")
+def api_enquadramento_ver():
+    pasta = _pasta(request.args.get("pasta"))
+    try:
+        return jsonify(_recorte_da_cena(pasta, _cena_horizontal(pasta, request.args.get("id"))[0]))
+    except midia.ErroMidia as e:
+        abort(422, str(e))
+
+
 @app.post("/api/enquadramento/cena")
 def api_enquadramento_cena():
-    from dronetools import vertical
+    """O recorte de uma cena horizontal: `x` (parado), `marcas` [[s do take, centro 0-1]…] (vai de uma à outra) ou
+    `automatico`."""
+    from dronetools import assunto, vertical
 
     d = request.get_json()
     pasta = _pasta(d.get("pasta"))
-    if JOB.rodando and JOB.comando == "vertical":
-        abort(409, "aguarde o cálculo do enquadramento terminar")
-    tri = projeto.ler_triagem(pasta) or abort(404)
-    cena = next((c for c in tri["cenas"] if c["id"] == d["id"]), None) or abort(404)
-    arq = projeto.arq_enquadramento(pasta)
-    arq.parent.mkdir(parents=True, exist_ok=True)
-    planos = vertical.migrar_planos(vertical.carregar_planos(arq), tri["cenas"])
-    base = {k: cena[k] for k in ("arquivo", "inicio", "fim", "orientacao")}
-    if d.get("automatico"):
-        planos.pop(d["id"], None)  # volta a ser calculado na próxima vez
-        gabarito.registrar(pasta, "recorte_automatico", cena)
-    else:
-        x = min(0.85, max(0.15, float(d["x"])))
-        planos[d["id"]] = {**base, "modo": "fixo", "x": round(x, 3), "manual": True}
-        gabarito.registrar(pasta, "recorte_manual", cena, x=round(x, 3))
-    vertical.salvar_planos(arq, dict(sorted(planos.items())))
-    return jsonify({"ok": True})
+    cena, cenas = _cena_horizontal(pasta, d.get("id"))
+    try:
+        if d.get("automatico"):
+            _gravar_recorte(pasta, cena, cenas, None)
+            gabarito.registrar(pasta, "recorte_automatico", cena)
+        elif d.get("marcas"):
+            a, b = float(cena["inicio"]), float(cena["fim"])
+            marcas = sorted([round(min(b, max(a, float(t))), 3), round(min(1.0, max(0.0, float(x))), 4)]
+                            for t, x in d["marcas"])
+            info = midia.probe(pasta / cena["arquivo"])
+            pts = assunto.das_marcas(marcas, info.altura_exib * vertical.ASPECTO / info.largura_exib)
+            _gravar_recorte(pasta, cena, cenas, {"modo": "pontos", "marcas": marcas, **(
+                {"pontos": pts} if len(pts) > 1 else {"x": pts[0][1]})})
+            gabarito.registrar(pasta, "recorte_manual", cena, marcas=marcas)
+        else:
+            x = round(min(0.85, max(0.15, float(d["x"]))), 3)
+            _gravar_recorte(pasta, cena, cenas, {"modo": "fixo", "x": x})
+            gabarito.registrar(pasta, "recorte_manual", cena, x=x)
+        return jsonify(_recorte_da_cena(pasta, cena) | {"ok": True})
+    except (KeyError, TypeError, ValueError):
+        abort(400, "pedido incompleto")
+    except midia.ErroMidia as e:
+        abort(422, str(e))
+
+
+@app.post("/api/enquadramento/seguir")
+def api_enquadramento_seguir():
+    """Segue o assunto que está em (x, y) no instante `t` do take pela cena inteira; o recorte passa a andar com
+    ele. Leva alguns segundos."""
+    from dronetools import assunto, vertical
+
+    d = request.get_json()
+    pasta = _pasta(d.get("pasta"))
+    cena, cenas = _cena_horizontal(pasta, d.get("id"))
+    try:
+        t, x, y = (float(d[k]) for k in "txy")
+        if not (0 <= x <= 1 and 0 <= y <= 1):
+            raise ValueError
+    except (KeyError, TypeError, ValueError):
+        abort(400, "pedido incompleto")
+    try:
+        ts, pos, nota = assunto.medir(pasta, cena["arquivo"], float(cena["inicio"]), float(cena["fim"]), t, x, y)
+        info = midia.probe(pasta / cena["arquivo"])
+        pts = assunto.caminho(ts, pos[:, 0], info.altura_exib * vertical.ASPECTO / info.largura_exib)
+        trilha = [[round(float(a), 2), round(float(p[0]), 4), round(float(p[1]), 4)] for a, p in zip(ts, pos) if p[0] == p[0]]
+        _gravar_recorte(pasta, cena, cenas, {"modo": "assunto", "assunto": {"t": round(t, 3), "x": round(x, 4), "y": round(y, 4)},
+                                             "pontos": pts})
+        gabarito.registrar(pasta, "recorte_assunto", cena, t=round(t, 3), x=round(x, 4), y=round(y, 4))
+        return jsonify(_recorte_da_cena(pasta, cena) | {"ok": True, "trilha": trilha, "perdido": assunto.perdido(ts, pos, nota)})
+    except midia.ErroMidia as e:
+        abort(422, str(e))
 
 
 @app.post("/api/job")

@@ -17,6 +17,7 @@ do campo, e os outros estilos continuam valendo. Chaves que começam com `_` sã
 | `conform` | `true`: cada quadro gravado vira um quadro na tela (30 → 24 fica em 0,8x) |
 | `camera_lenta` | `true`: takes de 50 fps ou mais entram em câmera lenta |
 | `rampa` | `true`: speed ramp nos takes lentos |
+| `zoom_lento` | `true`: aproximação leve nos planos quase parados (é o padrão) |
 | `ordem` | `"musica"`, `"lugar"` ou `"voo"` |
 | `cor` | `look`, `intensidade` (0 a 2), `lut` (nome do `.cube`, sem a extensão; vazio = nenhuma) e `lut_intensidade` (0 a 1) |
 | `modelo_titulo` | `"minimo"`, `"cinema"` ou `"legenda"` |

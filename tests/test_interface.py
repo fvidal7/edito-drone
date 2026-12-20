@@ -116,6 +116,31 @@ class Voo(unittest.TestCase):
             self.assertNotEqual(e["trocas"][0]["saiu"]["id"], e["trocas"][0]["entrou"]["id"])
         self.assertNotIn("trocas", self.editar(acao="travar", n=1, travado=True))
 
+    def test_zoom_e_nivel_do_plano(self):
+        def planos():
+            return projeto.carregar_rascunho(self.pasta, "reels")["planos"]
+        self.storyboard()
+        self.assertEqual(self.editar(acao="zoom", n=2, modo="afastar")["modo"], "afastar")
+        self.assertEqual(self.editar(acao="nivelar", n=2, graus=0.8)["graus"], 0.8)
+        self.assertEqual((planos()[1]["zoom"][1], planos()[1]["giro"]), (1.0, 0.8))
+        self.c.post("/api/plano/desfazer", json={"pasta": str(self.pasta), "formato": "reels"})
+        self.assertEqual((planos()[1]["zoom"][1], planos()[1].get("giro")), (1.0, None))
+        for corpo, codigo in (({"acao": "nivelar", "n": 2, "graus": 40}, 422), ({"acao": "nivelar", "n": 2}, 400),
+                              ({"acao": "zoom", "n": 2, "modo": "girar"}, 422)):
+            r = self.c.post("/api/plano/editar", json={"pasta": str(self.pasta), "formato": "reels", **corpo})
+            self.assertEqual(r.status_code, codigo)
+
+    def test_medir_o_horizonte_nao_grava(self):
+        def medir(**q):
+            return self.c.get("/api/plano/horizonte", query_string={"pasta": str(self.pasta), "formato": "reels", **q})
+        self.assertEqual(medir(n=1).status_code, 404)
+        self.storyboard()
+        with mock.patch("dronetools.horizonte.medir", return_value=0.6) as m:
+            self.assertEqual(medir(n=2).get_json(), {"graus": 0.6})
+        p = projeto.carregar_rascunho(self.pasta, "reels")["planos"][1]
+        self.assertEqual(m.call_args.args[1:], (p["arquivo"], p["inicio_fonte"], p["inicio_fonte"] + p["dur_fonte"]))
+        self.assertNotIn("giro", p)
+
 
 if __name__ == "__main__":
     unittest.main()

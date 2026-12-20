@@ -95,12 +95,13 @@ def antes(pasta: Path, doc: dict, titulo_txt: str | None = None, subtitulo: str 
         if dur_arq and falta > FOLGA_FIM:
             _diz(out, False, f"{_n(p)}: o take acaba {_s(falta)} antes do fim do plano", p["n"], "curto")
 
-    # quase parado (a Etapa 5 põe um zoom lento neles)
+    # quase parado e sem o zoom lento
     parados = [(p, c) for p, c in zip(planos, cenas)
                if c and float((c.get("metricas") or {}).get("velocidade_pct_s", 99)) < PARADO_PCT_S
-               and float(p.get("rampa", 1)) <= 1]
+               and float(p.get("rampa", 1)) <= 1 and not p.get("zoom")]
     for p, c in parados[:MAX_POR_TIPO]:
-        _diz(out, None, f"{_n(p)}: imagem quase parada ({c.get('manobra') or 'pairando'})", p["n"], "parado")
+        _diz(out, None, f"{_n(p)}: imagem quase parada ({c.get('manobra') or 'pairando'}) e sem zoom lento",
+              p["n"], "parado")
 
     # título dentro da área livre
     if titulo_txt:

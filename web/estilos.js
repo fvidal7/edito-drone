@@ -27,6 +27,7 @@ function porEstilo(e) {
   porDuracao(e);
   $("#m-fps").value = e.fps; $("#m-ordem").value = e.ordem;
   $("#m-speed_ramp").checked = e.rampa; $("#m-conform").checked = e.conform; $("#m-camera_lenta").checked = e.camera_lenta;
+  $("#m-zoom_lento").checked = e.zoom_lento;
   $("#m-repetir").checked = false;  // vale só para o vídeo em que foi pedido
 }
 // as opções da tela como um estilo
@@ -34,13 +35,13 @@ function estiloDaTela() {
   const lado = ladoFmt();
   return { duracao: { [lado]: +$("#m-duracao").value }, planos: { [lado]: [+$("#m-plano_min").value, +$("#m-plano_max").value] },
     fps: $("#m-fps").value, ordem: $("#m-ordem").value, rampa: $("#m-speed_ramp").checked, conform: $("#m-conform").checked,
-    camera_lenta: $("#m-camera_lenta").checked, modelo_titulo: $("#m-modelo_titulo").value,
+    camera_lenta: $("#m-camera_lenta").checked, zoom_lento: $("#m-zoom_lento").checked, modelo_titulo: $("#m-modelo_titulo").value,
     cor: { look: E.cor.look, intensidade: +E.cor.intensidade, lut: E.cor.lut, lut_intensidade: +E.cor.lut_intensidade } };
 }
 // o ritmo e a cor são os do estilo? (a duração e o modelo do título mudam de vídeo para vídeo: só com `tudo`)
 function mesmoEstilo(e, t, tudo = false) {
   const lado = ladoFmt(), c = corDoEstilo(e), [a, b] = e.planos[lado], [ta, tb] = t.planos[lado];
-  return a === ta && b === tb && ["fps", "ordem", "rampa", "conform", "camera_lenta"].every(k => e[k] === t[k])
+  return a === ta && b === tb && ["fps", "ordem", "rampa", "conform", "camera_lenta", "zoom_lento"].every(k => e[k] === t[k])
     && c.look === t.cor.look && +c.intensidade === t.cor.intensidade && c.lut === t.cor.lut
     && (!c.lut || +c.lut_intensidade === t.cor.lut_intensidade)
     && (!tudo || (e.duracao[lado] === t.duracao[lado] && e.modelo_titulo === t.modelo_titulo));

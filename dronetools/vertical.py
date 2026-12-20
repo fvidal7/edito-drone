@@ -7,7 +7,8 @@ Takes horizontais: recorte 9:16 da altura total do 4K (1216x2160 -> 1080x1920), 
 Takes já verticais passam direto (só redimensionados).
 
 O plano de cada cena fica em _edicao/vertical/enquadramento.json, editável: 'x' (0 = esquerda,
-1 = direita) ou 'pontos' [[t, x], ...] com 'manual': true para não ser recalculado.
+1 = direita) ou 'pontos' [[t, x], ...] com 'manual': true para não ser recalculado. Na tela, você também escolhe
+um assunto para seguir ou marca o recorte à mão em vários momentos (assunto.py): os dois viram 'pontos'.
 """
 from __future__ import annotations
 
@@ -24,6 +25,8 @@ SAIDA_W, SAIDA_H = 1080, 1920
 ASPECTO = 9 / 16
 VEL_MAX = 0.04          # 'seguir': deslocamento máximo do recorte, fração da largura por segundo
 SUAVIZACAO_S = 1.5      # 'seguir': sigma (s) da suavização gaussiana do caminho
+ESPACO = 0.15           # 'fixo': espaço para o lado em que a câmera vai, em fração da largura do recorte
+ESPACO_FLUXO = 4.0      # ...quase todo quando a imagem corre a essa velocidade (%/s)
 
 
 # --------------------------------------------------------------------------- saliência
@@ -147,7 +150,9 @@ def planejar(cena: dict, info: midia.InfoVideo, dir_cache: Path, modo: str) -> d
         x, forca = _melhor_centro(np.mean(perfis, axis=0), frac)
         if forca < 1.15:  # nada se destaca: centro é a escolha mais segura
             x = 0.5
-        x = float(np.clip(x, meia, 1 - meia))
+        # imagem correndo para a direita = câmera indo para a esquerda: é de lá que vem o que falta ver
+        fluxo = float((cena.get("metricas") or {}).get("fluxo_x") or 0.0)
+        x = float(np.clip(x - ESPACO * frac * np.tanh(fluxo / ESPACO_FLUXO), meia, 1 - meia))
         return {**base, "modo": "fixo", "x": round(x, 3), "destaque": round(forca, 2), "manual": False}
 
     # seguir
@@ -216,6 +221,11 @@ def _expr_x(plano: dict, t0: float, largura: int, w_rec: int) -> str:
     return f"clip({''.join(termos)}-{w_rec / 2:.1f},0,{lim})"
 
 
+def largura_recorte(W: int, H: int, w: int, h: int) -> int:
+    """Largura da faixa do take W x H que vira a saída w x h (9:16, 4:5 ou 1:1)."""
+    return min(W, int(round(H * w / h / 2)) * 2)
+
+
 def filtro_vertical(info: midia.InfoVideo, plano: dict, t0: float, metodo: str,
                     cadeia_cor: str | None, pix_fmt: str, saida: tuple[int, int] = (SAIDA_W, SAIDA_H),
                     lado_maior: int | None = None) -> tuple[list[str], str]:
@@ -232,7 +242,7 @@ def filtro_vertical(info: midia.InfoVideo, plano: dict, t0: float, metodo: str,
         else:
             pre, vf = midia.entrada_completa(info, metodo)
             W, H = info.largura_exib, info.altura_exib
-        w_rec = min(W, int(round(H * sw / sh / 2)) * 2)  # 9:16, 4:5 ou 1:1 (o x é o centro do recorte)
+        w_rec = largura_recorte(W, H, sw, sh)
         vf += (f",crop=w={w_rec}:h={H}:x='{_expr_x(plano, t0, W, w_rec)}':y=0,"
                f"scale={sw}:{sh}:flags=lanczos,setsar=1")
     vf += f",{cadeia_cor}" if cadeia_cor else f",format={pix_fmt}"
