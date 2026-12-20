@@ -1,0 +1,12 @@
+{
+  "titulo": "Batida",
+  "descricao": "planos curtos a 30 fps, cortes rápidos na música",
+  "duracao": { "vertical": 20, "horizontal": 60 },
+  "planos": { "vertical": [1.5, 3.5], "horizontal": [3, 6] },
+  "fps": "30",
+  "camera_lenta": true,
+  "rampa": false,
+  "ordem": "musica",
+  "cor": { "look": "natural", "intensidade": 1 },
+  "modelo_titulo": "minimo"
+}

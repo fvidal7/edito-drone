@@ -13,17 +13,23 @@ from tests.test_storyboard import _cenas_voo, _ctx, _doc, _musica
 
 WEB = Path(interface.__file__).parent / "web"
 # criados pelo próprio app.js (ou previa.js) dentro do elemento da comparação
-CRIADOS_NO_JS = {"comp-fechar", "comp-play", "comp-som", "cand-fechar"}
+CRIADOS_NO_JS = {"comp-fechar", "comp-play", "comp-som"}
 
 
 class Pagina(unittest.TestCase):
     def setUp(self):
         self.html = (WEB / "index.html").read_text(encoding="utf-8")
-        self.js = "\n".join((WEB / f).read_text(encoding="utf-8") for f in ("app.js", "previa.js"))
+        self.js = "\n".join((WEB / f).read_text(encoding="utf-8") for f in re.findall(r'src="/web/([\w.-]+)"', self.html))
         self.ids = Counter(re.findall(r'\bid="([^"]+)"', self.html))
 
     def test_ids_sem_repeticao(self):
         self.assertEqual([i for i, n in self.ids.items() if n > 1], [])
+
+    def test_nomes_globais_sem_repeticao(self):
+        """Os arquivos dividem o mesmo escopo: um const/let repetido impede o segundo arquivo inteiro de rodar."""
+        nomes = Counter(re.findall(r"^(?:const|let|class|(?:async )?function) (\w+)", self.js, re.M))
+        self.assertGreater(len(nomes), 100)
+        self.assertEqual([n for n, k in nomes.items() if k > 1], [])
 
     def test_ids_usados_no_js_existem(self):
         usados = set(re.findall(r'\$\("#([\w-]+)"\)', self.js))

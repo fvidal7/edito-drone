@@ -14,7 +14,7 @@ const E = {
   filtro: "todas",
   ordem: guardado("t-ordem", "voo"),
   formato: guardado("formato", "reels"),
-  cor: { ...COR_PADRAO, ...guardado("cor", {}) },
+  cor: { ...COR_PADRAO },
   sb: null,        // storyboard (rascunho do plano) do formato atual (do recorte, se houver um escolhido)
   recorte: "",     // recorte escolhido ("" = triagem geral): vale para Triagem, Gerar vídeo e Takes
   aposJob: null,
@@ -120,14 +120,17 @@ function infoVoo() {
 // ajustes guardados por voo em _edicao/projeto.json (o título de um voo não vaza para outro)
 const CAMPOS_VOO = ["titulo", "subtitulo", "musica", "inicio_musica", "modelo_titulo"];
 function aplicarProjeto(p) {
+  const est = estiloDoVoo();
+  porEstilo(est);
+  $("#o-duracao").textContent = $("#m-duracao").value; ajustarPlanos();
   for (const k of CAMPOS_VOO) {
     // a última música usada serve de sugestão
-    const padrao = k === "musica" ? guardado("m-musica", "") : k === "modelo_titulo" ? "minimo" : "";
+    const padrao = k === "musica" ? guardado("m-musica", "") : k === "modelo_titulo" ? est?.modelo_titulo || "minimo" : "";
     $("#m-" + k).value = p[k] ?? padrao;
   }
   $("#c-perfil").value = p.perfil_cor || "auto";
-  // a cor gravada neste voo; num voo sem cor, a última que você escolheu (e não a do voo aberto antes)
-  E.cor = { ...COR_PADRAO, ...(p.cor || guardado("cor", {})) };
+  // a cor gravada neste voo; num voo sem cor, a do estilo em que ele abre (e não a do voo aberto antes)
+  E.cor = p.cor ? { ...COR_PADRAO, ...p.cor } : corDoEstilo(est);
   if ($("#looks").children.length) sincronizarCor();  // antes de montar a aba, montarCor sincroniza
   analisarMusica();
 }
@@ -559,7 +562,6 @@ function sincronizarCor() {
   atualizarCor();
 }
 function salvarCor() {
-  guardar("cor", E.cor);
   salvarProjeto({ cor: { ...E.cor } });
   atualizarCor();
   pv("pvAtualizar", { atraso: 250 });   // o look e a LUT aparecem na hora na prévia
@@ -570,6 +572,7 @@ function atualizarCor() {
   $("#o-lut").textContent = (+E.cor.lut_intensidade).toFixed(2);
   $("#c-lut_intensidade").disabled = !E.cor.lut;
   const look = E.cor.look === "neutro" ? "sem look" : `${E.cor.look} ${(+E.cor.intensidade).toFixed(1)}`;
+  pv("mostrarEstilo");
   $("#resumo-cor").innerHTML = `<b>Cor dos vídeos</b><br>${look}${E.cor.lut ? `<br>LUT ${esc(E.cor.lut)} ${(+E.cor.lut_intensidade).toFixed(2)}` : ""}`;
 }
 // perfil de cor do voo (Normal / D-Log M / HLG): detectado por take; dá para forçar no voo
@@ -686,12 +689,9 @@ $("#bt-vertical").onclick = () => {
 
 // ------------------------------------------------------------------ 4. gerar vídeo
 const CFG_FMT = {
-  reels: { min: 15, max: 180, dur: 20, pmin: 1.5, pmax: 3.5 },
-  feed45: { min: 10, max: 180, dur: 20, pmin: 1.5, pmax: 3.5 },
-  quadrado: { min: 10, max: 180, dur: 20, pmin: 1.5, pmax: 3.5 },
-  youtube: { min: 20, max: 240, dur: 60, pmin: 3, pmax: 6 },
-  youtube1080: { min: 20, max: 240, dur: 60, pmin: 3, pmax: 6 },
-};
+  reels: { min: 15, max: 180 }, feed45: { min: 10, max: 180 }, quadrado: { min: 10, max: 180 },
+  youtube: { min: 20, max: 240 }, youtube1080: { min: 20, max: 240 },
+};  // a duração e os planos de partida vêm do estilo (web/estilos.js)
 function montarFormato() {
   $$("#formatos button").forEach(b => b.onclick = () => { E.formato = b.dataset.fmt; guardar("formato", E.formato); aplicarFormato(true); });
   for (const k of CAMPOS_VOO) {
@@ -702,15 +702,9 @@ function montarFormato() {
       marcarDesatualizado();
     });
   }
-  preferencias();
-  $("#m-speed_ramp").onchange = e => { guardar("m-speed_ramp", e.target.checked); marcarDesatualizado(); };
-  $("#m-normalizar").onchange = marcarDesatualizado;
-  $("#m-ordem").onchange = e => { guardar("m-ordem", e.target.value); marcarDesatualizado(); };
-  $("#m-repetir").onchange = marcarDesatualizado;
-  $("#m-fps").onchange = e => { guardar("m-fps", e.target.value); marcarDesatualizado(); };
-  for (const k of ["conform", "camera_lenta"]) {
-    $("#m-" + k).onchange = e => { guardar("m-" + k, e.target.checked); marcarDesatualizado(); };
-  }
+  montarEstilos(); porEstilo(estiloDoVoo());
+  E.cor = corDoEstilo(estiloDoVoo()); sincronizarCor();
+  for (const k of ["speed_ramp", "normalizar", "ordem", "repetir", "fps", "conform", "camera_lenta"]) $("#m-" + k).onchange = marcarDesatualizado;
   $("#m-inicio_musica").addEventListener("change", analisarMusica);
   for (const k of ["marca", "vinheta"]) {
     $("#m-" + k).checked = guardado("m-" + k, true);
@@ -730,9 +724,8 @@ function aplicarFormato(reset) {
   const c = CFG_FMT[E.formato];
   $$("#formatos button").forEach(b => b.classList.toggle("ativo", b.dataset.fmt === E.formato));
   const d = $("#m-duracao"); d.min = c.min; d.max = c.max;
-  if (reset || +d.value < c.min || +d.value > c.max) d.value = c.dur;
+  if (reset) porDuracao(estiloDoVoo());
   $("#o-duracao").textContent = d.value;
-  if (reset) { $("#m-plano_min").value = c.pmin; $("#m-plano_max").value = c.pmax; }
   ajustarPlanos();
   analisarMusica();
   infoRecorte();
@@ -907,7 +900,7 @@ function opcoesRender() {
 const comandoFormato = () => recortado(E.formato) ? "reels" : "youtube";
 
 // Os campos mostram o storyboard aberto: ao abrir um voo, formato ou recorte, eles assumem as opções com que o
-// storyboard salvo foi montado (sem mudar as suas preferências, que voltam quando não há storyboard).
+// storyboard salvo foi montado; sem storyboard, voltam ao estilo do voo.
 const chaveSb = () => [E.pasta, E.formato, E.recorte, E.sb?.plano?.planejado_em || ""].join("|");
 function preencherOpcoes() {
   const p = E.sb?.plano;
@@ -926,46 +919,36 @@ function preencherOpcoes() {
       $("#m-fps").value = o.fps; $("#m-conform").checked = !!o.conform; $("#m-camera_lenta").checked = !!o.camera_lenta;
     }
     E.camposDoSb = true;
-  } else if (E.camposDoSb) {  // os campos ainda mostram outro storyboard: voltam às suas preferências
-    const c = CFG_FMT[E.formato], proj = E.voo?.projeto || {};
+  } else if (E.camposDoSb) {  // os campos ainda mostram outro storyboard: voltam ao estilo do voo
+    const proj = E.voo?.projeto || {};
     $("#m-musica").value = proj.musica ?? guardado("m-musica", "");
     $("#m-inicio_musica").value = proj.inicio_musica ?? "";
-    $("#m-duracao").value = c.dur; $("#m-plano_min").value = c.pmin; $("#m-plano_max").value = c.pmax;
     $("#m-normalizar").checked = true;
-    preferencias();
+    porEstilo(estiloDoVoo());
     E.camposDoSb = false;
   }
   $("#o-duracao").textContent = $("#m-duracao").value;
   ajustarPlanos(); analisarMusica(); infoRecorte();
   E.sbChave = chaveSb(); E.sbOpcoes = JSON.stringify(opcoesPlano());
 }
-function preferencias() {
-  $("#m-speed_ramp").checked = guardado("m-speed_ramp", false);
-  $("#m-ordem").value = guardado("m-ordem", "musica");
-  $("#m-repetir").checked = false;  // vale só para o vídeo em que foi pedido
-  $("#m-fps").value = guardado("m-fps", "30");
-  for (const k of ["conform", "camera_lenta"]) $("#m-" + k).checked = guardado("m-" + k, k === "camera_lenta");
-}
 // as opções mudaram depois de montar o storyboard (música, duração, planos…)?
 const desatualizado = () => !!E.sb?.plano && E.sbOpcoes !== JSON.stringify(opcoesPlano());
 function marcarDesatualizado() { if (E.sb?.plano) renderStoryboard(); }
 
-// grupos de opções (abrem e fecham; lembram o estado) com um resumo do que está escolhido
-for (const g of $$("#aba-montar details.grupo")) {
-  g.open = guardado("grupo:" + g.id, g.id === "g-musica");
-  g.addEventListener("toggle", () => guardar("grupo:" + g.id, g.open));
+// "Mais opções" lembra se ficou aberto e resume o que está escolhido
+{
+  const g = $("#g-mais");
+  g.open = guardado("grupo:g-mais", false);
+  g.addEventListener("toggle", () => guardar("grupo:g-mais", g.open));
 }
 function resumoGrupos() {
-  const m = $("#m-musica").value.trim();
-  $("#g-musica-resumo").textContent = m ? `· ${m.split(/[\\/]/).pop()} · ${$("#m-duracao").value} s` : "· escolha a música";
-  const tit = $("#m-titulo").value.trim();
-  const partes = [tit ? `“${tit}”` : "sem título", $("#m-marca").checked && !$("#m-marca").disabled ? "marca" : "",
-    $("#m-vinheta").checked && !$("#m-vinheta").disabled ? "vinheta" : ""].filter(Boolean);
-  $("#g-titulo-resumo").textContent = "· " + partes.join(" · ");
-  $("#g-planos-resumo").textContent = `· ${$("#m-plano_min").value.replace(".", ",")}–${$("#m-plano_max").value.replace(".", ",")} s`
-    + ($("#m-speed_ramp").checked ? " · speed ramp" : "");
-  $("#g-fps-resumo").textContent = `· ${$("#m-fps").value} fps` + ($("#m-conform").checked ? " · conform" : "");
-  if (!m) $("#g-musica").open = true;
+  const ligado = id => $(id).checked && !$(id).disabled, virg = v => String(v).replace(".", ",");
+  const partes = [`planos de ${virg($("#m-plano_min").value)} a ${virg($("#m-plano_max").value)} s`, `${$("#m-fps").value} fps`,
+    ligado("#m-conform") ? "conform" : "", ligado("#m-speed_ramp") ? "speed ramp" : "",
+    { lugar: "por lugar", voo: "ordem do voo" }[$("#m-ordem").value] || "", ligado("#m-repetir") ? "repete cenas" : "",
+    ligado("#m-marca") ? "marca" : "", ligado("#m-vinheta") ? "vinheta" : ""];
+  $("#g-mais-resumo").textContent = "· " + partes.filter(Boolean).join(" · ");
+  pv("mostrarEstilo");
 }
 $("#aba-montar").addEventListener("change", resumoGrupos);
 
@@ -982,19 +965,28 @@ async function carregarStoryboard() {
   renderStoryboard();
 }
 const ocupado = { v: false };
-async function editarPlano(corpo, msg) {
+// `sel`: o plano que fica selecionado depois; `url`: desfazer e refazer usam a deles (sem `acao`)
+async function editarPlano(corpo, msg, { sel = 0, url = "/api/plano/editar" } = {}) {
+  if (corpo.acao && corpo.acao !== "trecho") await pv("edDescarregar");   // o trecho que ainda não foi guardado
   if (ocupado.v) return;
   if (corpo.n && typeof PV !== "undefined" && !PV.alvo) PV.alvo = { n: corpo.para || corpo.n };
   ocupado.v = true; $("#storyboard").classList.add("ocupado");
   try {
-    const r = await api("/api/plano/editar", { pasta: E.pasta, formato: E.formato, recorte: E.recorte, ...corpo });
+    const r = await api(url, { pasta: E.pasta, formato: E.formato, recorte: E.recorte, ...corpo });
     E.sb = r;
-    E.sbChave = chaveSb();  // outra versão do mesmo storyboard: os campos ficam como estão
+    if (corpo.acao) E.sbChave = chaveSb();  // outra versão do mesmo storyboard: os campos ficam como estão
+    else preencherOpcoes();                 // desfez um "montar": voltam as opções daquele storyboard
+    if (typeof PV !== "undefined") {
+      if (sel) { PV.sel = Math.min(sel, r.plano.planos.length); PV.alvo = { n: PV.sel }; }
+      else if (corpo.acao === "mover" && PV.sel === corpo.n) PV.sel = corpo.para;
+    }
     renderStoryboard();
     if (msg) aviso(typeof msg === "function" ? msg(r) : msg, "info", typeof msg === "function" ? 6000 : 3000);
     return r;
-  } catch (e) { aviso(e.message); }
-  finally { ocupado.v = false; $("#storyboard").classList.remove("ocupado"); }
+  } catch (e) {
+    aviso(e.message);
+    if (corpo.acao === "trecho") renderStoryboard();   // a tela já mostrava o trecho recusado
+  } finally { ocupado.v = false; $("#storyboard").classList.remove("ocupado"); }
 }
 async function montarStoryboard(nova = false) {
   if (!exigeTriagem()) return false;
@@ -1037,6 +1029,7 @@ const PAPEIS = { gancho: "abre o vídeo: a cena de mais impacto", drop: "entra n
 function renderStoryboard() {
   const box = $("#sb-planos"), p = E.sb?.plano;
   $("#bt-regerar").disabled = $("#bt-previa").disabled = !p;
+  pv("edHistorico");
   if (!p) {
     avisoDuracao(null);
     $("#sb-resumo").textContent = "";
@@ -1059,7 +1052,7 @@ function renderStoryboard() {
       : (p.opcoes?.rampa ?? 1) > 1 ? ` · <span title="a rampa só entra nas cenas mais calmas do voo, com material de sobra">speed ramp: nenhuma cena serviu</span>` : "")
     + (trav ? ` · ${trav} travado${trav > 1 ? "s" : ""}` : "") + (p.editado ? " · editado à mão" : "")
     + (p.final ? ` · <span class="ok">gerado</span>` : "")
-    + (proibidos ? ` · <span class="alerta" title="cenas marcadas ⛔ na triagem depois de montar: clique ⛔ ou ↻ no plano">${proibidos} plano${proibidos > 1 ? "s" : ""} com cena ⛔</span>` : "")
+    + (proibidos ? ` · <span class="alerta" title="cenas marcadas ⛔ na triagem depois de montar: selecione o plano e troque a cena">${proibidos} plano${proibidos > 1 ? "s" : ""} com cena ⛔</span>` : "")
     + (velho ? ` · <span class="alerta" title="as opções acima mudaram depois de montar">opções mudaram — monte de novo para aplicar</span>` : "");
   avisoDuracao(p);
   const vert = recortado(p.formato), fi = infoFmt(p.formato);
@@ -1084,23 +1077,7 @@ function renderStoryboard() {
         ${v.nunca ? '<span class="sb-nunca" title="cena marcada ⛔ nunca usar: troque este plano">⛔</span>' : ""}
       </div>
       <div class="sb-info"><b>${pl.cena}</b> <span class="mudo">${esc(v.curto || curto(pl.arquivo))}${v.manobra ? " · " + esc(v.manobra) : ""}</span>
-        <div class="mudo">${fmtS(pl.dur_saida)} · nota ${(+pl.nota).toFixed(1)}${pl.rampa > 1 ? " · rampa" : ""}${v.sumiu ? " · cena saiu da triagem" : ""}${v.nunca ? " · marcada ⛔" : ""}</div></div>
-      <div class="sb-ctl">
-        <button class="ic menos" title="uma batida a menos">−</button>
-        <span class="bat" title="duração em batidas da música">${pl.batidas}</span>
-        <button class="ic mais" title="uma batida a mais">+</button>
-        <button class="ic trava" title="${pl.travado ? "destravar" : "travar: Outra versão não mexe neste plano"}">${pl.travado ? "🔒" : "🔓"}</button>
-        <button class="ic troca" title="ver as cenas que cabem neste plano (logo abaixo do storyboard)">⇄</button>
-        <button class="ic sugere" title="trocar pela cena sugerida (clique de novo para outra)">↻</button>
-        <button class="ic proibe" title="não usar esta cena: marca ⛔ na triagem (fica fora de todas as gerações) e troca este plano pela sugerida">⛔</button>
-      </div>`;
-    $(".menos", el).onclick = () => pl.batidas > 1 && editarPlano({ acao: "batidas", n: pl.n, batidas: pl.batidas - 1 });
-    $(".mais", el).onclick = () => editarPlano({ acao: "batidas", n: pl.n, batidas: pl.batidas + 1 });
-    $(".trava", el).onclick = () => editarPlano({ acao: "travar", n: pl.n, travado: !pl.travado });
-    $(".troca", el).onclick = () => { pv("pvSelecionar", pl.n); pv("pvIrPlano", pl.n); };
-    $(".sugere", el).onclick = () => editarPlano({ acao: "sugerir", n: pl.n }, r =>
-      `Plano ${String(pl.n).padStart(2, "0")}: ${r.sugerida.saiu} → ${r.sugerida.entrou} (${r.sugerida.motivo}). ↻ de novo para outra.`);
-    $(".proibe", el).onclick = () => proibirDoPlano(pl);
+        <div class="mudo">${fmtS(pl.dur_saida)} · nota ${(+pl.nota).toFixed(1)}${pl.rampa > 1 ? " · rampa" : ""}${v.sumiu ? " · cena saiu da triagem" : ""}${v.nunca ? " · marcada ⛔" : ""}</div></div>`;
     arrastavel(el, $(".sb-img", el), pl.n, () => { pv("pvSelecionar", pl.n); pv("pvIrPlano", pl.n); });
     if (typeof PV !== "undefined") el.classList.toggle("sel", PV.sel === pl.n);
     box.appendChild(el);
@@ -1540,4 +1517,5 @@ function acompanhar(j) {
 $("#bt-log").onclick = () => $("#tarefa-log").classList.toggle("oculto");
 $("#bt-cancelar").onclick = () => api("/api/job/cancelar", {});
 
-iniciar().catch(e => aviso(e.message));
+// depois dos outros arquivos (previa.js, estilos.js, editar.js)
+document.addEventListener("DOMContentLoaded", () => iniciar().catch(e => aviso(e.message)));

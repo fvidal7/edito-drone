@@ -137,7 +137,7 @@ function pvAjuste(inv) {
 }
 // mede num quadro de verdade: o mesmo quadro de um proxy no navegador e no ffmpeg; a curva vai para PV.calibracao
 async function pvCalibrar() {
-  const p = PV.d?.pecas.find(x => x.proxy);
+  const p = PV.d?.pecas.find(x => x.proxy), pasta = E.pasta;  // o voo pode trocar no meio da medida
   if (!p || !PV.gl || PV.calibrando || PV.calibrado) return;
   PV.calibrando = true;
   const v = document.createElement("video");
@@ -150,7 +150,7 @@ async function pvCalibrar() {
       new Promise((_, erro) => setTimeout(() => erro(new Error("tempo esgotado")), 8000))]);
     v.currentTime = p.inicio + Math.min(1, p.dur_fonte / 2);
     const t = await quadro;
-    const r = await fetch(`/api/previa/quadro?pasta=${enc(E.pasta)}&arquivo=${enc(p.arquivo)}&t=${t}`);
+    const r = await fetch(`/api/previa/quadro?pasta=${enc(pasta)}&arquivo=${enc(p.arquivo)}&t=${t}`);
     if (!r.ok) throw new Error(`erro ${r.status}`);
     const [w, h] = (r.headers.get("X-Tamanho") || "0x0").split("x").map(Number);
     const ref = new Uint8Array(await r.arrayBuffer());
@@ -461,7 +461,7 @@ function pvFechar() {
   if (PV.tocando) pvTocar(false);
   PV.d = null; PV.sel = null;
   $("#pv-col").hidden = true;
-  $("#sb-fita").hidden = $("#sb-conferencia").hidden = $("#sb-candidatas").hidden = true;
+  $("#sb-fita").hidden = $("#sb-conferencia").hidden = $("#sb-painel").hidden = true;
   clearTimeout(PV.poll);
 }
 
@@ -569,9 +569,9 @@ function renderFita() {
   f.hidden = false;
   f.innerHTML = d.pecas.map(p => {
     const img = miniatura(p.arquivo, p.inicio + p.dur_fonte / 2);
-    return `<button class="ft${p.travado ? " travado" : ""}${ruins.has(p.n) ? " ruim" : ""}${p.papel ? " " + p.papel : ""}" data-n="${p.n}"
+    return `<div class="ft${p.travado ? " travado" : ""}${ruins.has(p.n) ? " ruim" : ""}${p.papel ? " " + p.papel : ""}" data-n="${p.n}"
       style="flex-grow:${p.duracao.toFixed(3)};${img ? `background-image:url('${img}')` : ""}"
-      title="plano ${String(p.n).padStart(2, "0")} · ${p.cena} · ${fmtS(p.duracao)}${p.travado ? " · travado" : ""}${ruins.has(p.n) ? " · tem aviso" : ""}"><span>${p.n}</span></button>`;
+      title="plano ${String(p.n).padStart(2, "0")} · ${p.cena} · ${fmtS(p.duracao)}${p.travado ? " · travado" : ""}${ruins.has(p.n) ? " · tem aviso" : ""}"><span>${p.n}</span></div>`;
   }).join("") + '<div class="cursor"></div>';
   f.onclick = ev => {
     const r = f.getBoundingClientRect();
@@ -596,30 +596,31 @@ function pvIrPlano(n, tocar = false) {
 }
 
 // ------------------------------------------------------------------ candidatas à vista (2.3)
-// selecionar um plano mostra as cenas que cabem nele logo abaixo: passar o mouse toca, clicar troca
+// selecionar um plano abre o painel dele (editar.js) com as cenas que cabem: passar o mouse toca, clicar troca
 async function pvSelecionar(n) {
-  PV.sel = n;
+  const outro = PV.selVisto !== n;
+  PV.sel = PV.selVisto = n;
   $$("#sb-planos .sb-plano").forEach(el => el.classList.toggle("sel", +el.dataset.n === n));
   const box = $("#sb-candidatas");
-  if (n == null || !E.sb?.plano) { box.hidden = true; box.innerHTML = ""; return; }
-  const pl = E.sb.plano.planos.find(x => x.n === n);
-  if (!pl) { box.hidden = true; return; }
-  box.hidden = false;
-  box.innerHTML = `<div class="cand-topo"><b>Plano ${String(n).padStart(2, "0")}</b> <span class="mudo">${fmtS(pl.dur_saida)} · trocar por:</span>
-    <span class="espaco"></span><button class="sec mini" id="cand-fechar" title="fechar">✕</button></div><div class="cand-lista"><div class="mudo">carregando…</div></div>`;
-  $("#cand-fechar").onclick = () => pvSelecionar(null);
+  const pl = n == null ? null : E.sb?.plano?.planos.find(x => x.n === n);
+  pv("edPainel", pl);
+  if (!pl) { box.innerHTML = ""; return; }
+  // depois de uma edição no mesmo plano, a lista antiga fica até a nova chegar (sem piscar)
+  if (outro || !$(".cand-lista", box)) box.innerHTML = '<div class="mudo cand-topo">Trocar por:</div><div class="cand-lista"><div class="mudo">carregando…</div></div>';
+  const pedido = PV.candPedido = (PV.candPedido || 0) + 1;
   let r;
   try { r = await api(`/api/plano/sugestoes?pasta=${enc(E.pasta)}&formato=${E.formato}&recorte=${enc(E.recorte)}&n=${n}`); }
   catch (e) { $(".cand-lista", box).innerHTML = `<div class="vazio">${esc(e.message)}</div>`; return; }
-  if (PV.sel !== n) return;
+  if (PV.sel !== n || pedido !== PV.candPedido) return;
   const lista = $(".cand-lista", box);
   lista.innerHTML = r.cenas.length ? "" : '<div class="vazio">Nenhuma outra cena tem material para esta duração.</div>';
-  const vert = recortado(E.formato);
+  const fi = infoFmt(E.formato);
+  lista.style.setProperty("--asp", recortado(E.formato) ? `${fi.largura} / ${fi.altura}` : "16 / 9");   // a proporção do vídeo
   for (const c of r.cenas) {
     const b = document.createElement("button");
     b.className = "tr-cena" + (c.selecionada ? "" : " fora") + (c.usada ? " usada" : "") + (c.sugerida ? " sugerida" : "");
     const img = c.miniatura ? arq("_saida/triagem/" + c.miniatura) : "";
-    b.innerHTML = `<div class="img${vert && c.orientacao === "vertical" ? " vert" : ""}" style="background-image:url('${img}')">
+    b.innerHTML = `<div class="img" style="background-image:url('${img}')">
         <span class="nota">${c.nota.toFixed(1)}</span>${c.estrela ? '<span class="tag">★</span>' : ""}
         ${c.sugerida ? '<span class="sug">sugerida</span>' : ""}
         <span class="ic proibe" role="button" title="não usar esta cena: marca ⛔ na triagem (fica fora de todas as gerações)">⛔</span></div>

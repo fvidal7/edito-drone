@@ -1161,9 +1161,15 @@ def _pedacos(ctx: Contexto, doc: dict, fora: dict | None = None) -> list[tuple[i
     return out
 
 
+def _dentro(c: dict, ini: float, L: float) -> float:
+    """O início mais perto de `ini` em que um pedaço de L s cabe na cena."""
+    return max(float(c["inicio"]), min(ini, float(c["fim"]) - L))
+
+
 def _encaixar(ctx: Contexto, doc: dict, p: dict, c: dict | None, refazer_inicio: bool) -> None:
     """Acerta o trecho do arquivo de um plano depois de mudar a duração ou a cena: mantém o início se o
-    pedaço ainda cabe na cena; senão (ou com `refazer_inicio`) escolhe o melhor pedaço pela curva."""
+    pedaço ainda cabe na cena; senão (ou com `refazer_inicio`) escolhe o melhor pedaço pela curva. O início
+    escolhido à mão (`deslizar`) só recua ou avança o que for preciso para caber."""
     d = float(p["dur_saida"])
     if c is None:  # cena sumiu da triagem: mantém o trecho, só não deixa passar do fim do arquivo
         p["dur_fonte"] = round(d * float(p.get("fator", 1.0)) * _fator_rampa(p.get("rampa", 1.0)), 3)
@@ -1181,10 +1187,14 @@ def _encaixar(ctx: Contexto, doc: dict, p: dict, c: dict | None, refazer_inicio:
     L = d * f * _fator_rampa(pico)
     ini = float(p["inicio_fonte"])
     cabe = c["inicio"] - 0.05 <= ini and ini + L <= c["fim"] + 0.1
-    if refazer_inicio or not cabe:
+    if p.get("trecho_manual") and not refazer_inicio:
+        ini = _dentro(c, ini, L)
+    elif refazer_inicio or not cabe:
         ja = [float(q["inicio_fonte"]) for q in doc["planos"] if q is not p and q["cena"] == c["id"]]
         evitar = _evitador(c, L, [o for _, o in _pedacos(ctx, doc, p)], ctx.vistas) if refazer_inicio else None
         ini = _melhor_inicio(c, L, ja, None, p.get("papel", ""), evitar)
+    if refazer_inicio:
+        p.pop("trecho_manual", None)
     dur_arq = projeto.duracao_arquivo(ctx.triagem, c["arquivo"])
     if dur_arq:
         ini = max(0.0, min(ini, dur_arq - L - 0.05))
@@ -1196,23 +1206,29 @@ def _encaixar(ctx: Contexto, doc: dict, p: dict, c: dict | None, refazer_inicio:
 def recalcular(ctx: Contexto, doc: dict) -> dict:
     """Refaz a linha do tempo a partir das batidas de cada plano (cortes sempre na batida, posições
     arredondadas em quadros sem deriva), o tipo de final da música (fade só sem final natural) e o papel
-    de cada plano, e encaixa o trecho de cada plano na sua cena."""
+    de cada plano, e encaixa o trecho de cada plano na sua cena. O final fora da batida (o vídeo que termina com a
+    música) fica onde está enquanto o total de batidas não mudar."""
     num, den = fps_de(doc)
     fps_v = num / den
     bt = ctx.m.batidas
     k = indice_batida(ctx.m, doc["musica_inicio"])
     t0 = float(bt[k])
+    fim = float(doc.get("musica_fim") or 0.0)
+    k_fim = k + sum(int(p["batidas"]) for p in doc["planos"])
+    if k_fim < len(bt) and indice_batida(ctx.m, fim) != k_fim:
+        fim = float(bt[k_fim])
     cortes = [t0]
     for i, p in enumerate(doc["planos"], 1):
         k2 = k + int(p["batidas"])
         if k2 >= len(bt):
             raise midia.ErroMidia("a música acaba antes: tire batidas de algum plano")
-        qa, qb = round((float(bt[k]) - t0) * fps_v), round((float(bt[k2]) - t0) * fps_v)
+        corte = fim if i == len(doc["planos"]) else float(bt[k2])
+        qa, qb = round((float(bt[k]) - t0) * fps_v), round((corte - t0) * fps_v)
         p.update(n=i, quadros=qb - qa, dur_saida=round((qb - qa) / fps_v, 3), inicio_saida=round(qa / fps_v, 3),
                  musica_inicio=round(float(bt[k]), 3))
         k = k2
-        cortes.append(float(bt[k]))
-    doc["musica_inicio"], doc["musica_fim"] = round(t0, 3), round(float(bt[k]), 3)
+        cortes.append(corte)
+    doc["musica_inicio"], doc["musica_fim"] = round(t0, 3), round(fim, 3)
     doc["duracao"] = round(doc["musica_fim"] - doc["musica_inicio"], 3)
     if ctx.m.tem_estrutura or "fade_audio" in doc:  # planos de antes da Fase D ficam como eram
         tr = ritmo.trecho_de(ctx.m, doc["musica_inicio"], doc["musica_fim"])
@@ -1241,12 +1257,15 @@ def mover(ctx: Contexto, doc: dict, de: int, para: int) -> dict:
     return recalcular(ctx, doc)
 
 
+MAX_BATIDAS = 32
+
+
 def mudar_batidas(ctx: Contexto, doc: dict, n: int, batidas: int) -> dict:
     """Duração de um plano em batidas da música. O vídeo fica mais longo ou mais curto."""
     p = _plano_n(doc, n)
     batidas = int(batidas)
-    if not 1 <= batidas <= 32:
-        raise midia.ErroMidia("um plano tem de 1 a 32 batidas")
+    if not 1 <= batidas <= MAX_BATIDAS:
+        raise midia.ErroMidia(f"um plano tem de 1 a {MAX_BATIDAS} batidas")
     c = _cena_atual(ctx, p)
     periodo = 60.0 / float(doc["bpm"])
     if c is not None and batidas > p["batidas"] and batidas * periodo > _material(c) + 0.1:
@@ -1265,6 +1284,114 @@ def mudar_batidas(ctx: Contexto, doc: dict, n: int, batidas: int) -> dict:
         raise
     doc["editado"] = True
     return doc
+
+
+def deslizar(ctx: Contexto, doc: dict, n: int, inicio: float) -> dict:
+    """Usa outro pedaço da mesma cena no plano `n`, começando em `inicio` (s do take): a duração e os cortes não
+    mudam. O início fica marcado como escolhido à mão, para as próximas edições não o trocarem."""
+    p = _plano_n(doc, n)
+    c = _cena_atual(ctx, p)
+    if c is None:
+        raise midia.ErroMidia(f"a cena {p['cena']} saiu da triagem: troque a cena do plano {n}")
+    if not math.isfinite(inicio):
+        raise ValueError("início inválido")
+    p["inicio_fonte"], p["trecho_manual"] = round(_dentro(c, inicio, float(p["dur_fonte"])), 3), True
+    doc["editado"] = True
+    return recalcular(ctx, doc)
+
+
+def _sobra(ctx: Contexto, doc: dict, p: dict) -> int:
+    """Quantas batidas o plano ainda pode ganhar com o material da cena dele."""
+    c = _cena_atual(ctx, p)
+    if c is None:
+        return 0
+    cabem = int((_material(c) + 0.1) / (60.0 / float(doc["bpm"])) + 1e-6)
+    return max(0, min(MAX_BATIDAS, cabem) - int(p["batidas"]))
+
+
+def tirar(ctx: Contexto, doc: dict, n: int) -> dict:
+    """Tira o plano `n`. O tempo dele passa a um vizinho e o vídeo não muda de tamanho nem de final da música: fica
+    com o vizinho não travado mais curto que tiver material; se nenhum tiver para tudo, reparte do mais perto para
+    o mais longe."""
+    p = _plano_n(doc, n)
+    planos = doc["planos"]
+    if len(planos) == 1:
+        raise midia.ErroMidia("é o único plano do vídeo: troque a cena dele em vez de tirar")
+    faltam = int(p["batidas"])
+    outros = [(abs(k - (n - 1)), q) for k, q in enumerate(planos) if q is not p]
+    ordem = sorted(outros, key=lambda o: (bool(o[1].get("travado")), o[0], o[1]["batidas"]))
+    inteiro = next((q for d, q in ordem if d == 1 and _sobra(ctx, doc, q) >= faltam
+                    and not q.get("travado")), None)
+    ganhos = []
+    for q in [inteiro] if inteiro else [q for _, q in ordem]:
+        g = min(faltam, _sobra(ctx, doc, q))
+        ganhos.append((q, g))
+        faltam -= g
+    if faltam:
+        raise midia.ErroMidia(f"as outras cenas não têm material para ocupar o tempo do plano {n}: troque a cena dele "
+                              "ou tire batidas dele, que encurta o vídeo")
+    for q, g in ganhos:
+        q["batidas"] = int(q["batidas"]) + g
+    planos.remove(p)
+    doc["editado"] = True
+    return recalcular(ctx, doc)
+
+
+def _onde_dividir(ctx: Contexto, p: dict, em: float | None) -> int:
+    """Batidas do primeiro pedaço: a batida mais perto de `em` (s do vídeo), se cair dentro do plano; senão a do
+    meio, de preferência no começo de um compasso."""
+    b = int(p["batidas"])
+    k0 = indice_batida(ctx.m, p["musica_inicio"])
+    bt = ctx.m.batidas[k0:k0 + b + 1] - ctx.m.batidas[k0]
+    if em is not None:
+        k = int(np.argmin(np.abs(bt - (em - float(p["inicio_saida"])))))
+        if 1 <= k < b:
+            return k
+    comp = np.asarray(ctx.m.compassos, np.float64) - ctx.m.batidas[k0]
+    fortes = [k for k in range(2, b - 1) if abs(k - b / 2) <= b / 4 and len(comp) and np.min(np.abs(comp - bt[k])) < 0.05]
+    return min(fortes or range(1, b), key=lambda k: abs(k - b / 2))
+
+
+def dividir(ctx: Contexto, doc: dict, n: int, em: float | None = None) -> dict:
+    """Divide o plano `n` em dois com a mesma cena, o segundo continuando de onde o primeiro parou (a imagem não
+    muda até você mexer num deles). `em`: instante do vídeo onde cortar (s); sem ele, no meio."""
+    p = _plano_n(doc, n)
+    b = int(p["batidas"])
+    if b < 2:
+        raise midia.ErroMidia("o plano só tem uma batida: não dá para dividir")
+    k = _onde_dividir(ctx, p, em)
+    if float(p.get("rampa", 1.0)) > 1:   # meia rampa em cada pedaço daria um tranco no corte
+        p["rampa"] = 1.0
+    novo = json.loads(json.dumps(p))
+    p["batidas"], novo["batidas"] = k, b - k
+    doc["planos"].insert(n, novo)
+    fixo = p.get("trecho_manual")
+    novo["trecho_manual"] = p["trecho_manual"] = True   # os dois pedaços ficam onde estão
+    recalcular(ctx, doc)
+    novo["inicio_fonte"] = round(float(p["inicio_fonte"]) + float(p["dur_fonte"]), 3)
+    recalcular(ctx, doc)
+    if not fixo:
+        del p["trecho_manual"], novo["trecho_manual"]
+    doc["editado"] = True
+    return doc
+
+
+def inserir(ctx: Contexto, doc: dict, n: int, id_cena: str | None = None, em: float | None = None) -> tuple[dict, str]:
+    """Põe um plano novo depois do `n`, no tempo dele: divide o plano em dois e o segundo recebe a cena pedida ou,
+    sem ela, a sugerida. Devolve (cena que entrou, motivo)."""
+    dividir(ctx, doc, n, em)
+    novo = doc["planos"][n]
+    novo["travado"] = False
+    novo.pop("evitar", None)
+    motivo = ""
+    if id_cena is None:
+        c, motivo = sugerida(ctx, doc, n + 1)
+        if c is None:
+            raise midia.ErroMidia(f"nenhuma outra cena tem material para os {novo['dur_saida']:.1f} s do plano novo")
+        id_cena = c["id"]
+    trocar(ctx, doc, n + 1, id_cena)
+    novo.pop("evitar", None)
+    return ctx.por_id[id_cena], motivo
 
 
 def trocar(ctx: Contexto, doc: dict, n: int, id_cena: str) -> dict:

@@ -14,7 +14,7 @@ from unittest import mock
 
 import numpy as np
 
-from dronetools import cor, midia, montagem, previa, projeto, proxy, revisao
+from dronetools import config, cor, midia, montagem, previa, projeto, proxy, revisao
 
 TEM_FFMPEG = bool(shutil.which("ffmpeg"))
 PARA_RGB = "scale=in_color_matrix=bt709:in_range=tv:out_range=pc:flags=accurate_rnd+full_chroma_int,format=rgb24"
@@ -233,7 +233,9 @@ class Etapa2(unittest.TestCase):
 @unittest.skipUnless(TEM_FFMPEG, "sem ffmpeg")
 class FilaDeProxies(unittest.TestCase):
     def test_gera_na_ordem_e_poda_os_mais_antigos(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        # `podar` olha todos os voos da pasta configurada: sem isolar, o teste apagava as versões leves de verdade
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(config, "pasta_voos", return_value=Path(tmp).resolve()):
             voo = Path(tmp).resolve() / "voo"
             voo.mkdir()
             for n in (1, 2):

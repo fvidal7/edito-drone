@@ -50,16 +50,37 @@ um: clique, dê o nome, e ele já vem com as cenas boas dali. Se a triagem rodar
 pelo trecho do arquivo.
 
 **Storyboard (Gerar vídeo).** "Montar storyboard" planeja em segundos, sem renderizar, e mostra os planos
-na ordem (com o recorte 9:16 de cada um no Reels). Arraste um plano pela imagem para mudar a ordem; **−/+**
-muda a duração em batidas da música; clicar no plano (ou **⇄**) mostra logo abaixo as cenas que cabem nele, com
-o motivo da sugerida: passar o mouse toca a cena, clicar troca, ⛔ tira a cena de todas as gerações;
-**🔓/🔒** trava o plano. "Outra versão" sorteia de novo só os planos não travados (com nenhum travado, é uma
-versão nova inteira) sem apagar os vídeos já gerados. "prévia em arquivo" ainda renderiza em 540p com a
+na ordem (com o recorte 9:16 de cada um no Reels). Arraste um plano pela imagem para mudar a ordem. Clicar no
+plano abre o painel dele, com:
+
+- **− batida / + batida**: a duração, em batidas da música. O vídeo fica mais curto ou mais longo.
+- **Travar**: "Outra versão" não mexe nele.
+- **Trecho**: a tira mostra a cena inteira, e a janela clara é o pedaço usado. Arraste (ou Alt + setas, 0,5 s por vez)
+  para escolher outro; a duração e as batidas não mudam, e o início escolhido por você não é mais mexido sozinho.
+- **Sugerir outra cena** e **Trocar por**: as cenas que cabem no plano, com o motivo da sugerida. Passar o mouse toca a
+  cena, clicar troca.
+- **Dividir**: corta o plano em dois numa batida. **Inserir cena**: divide e põe outra cena na segunda metade.
+- **Tirar**: o plano vizinho ocupa o tempo. Nos três casos o final da música não muda.
+- **⛔ Nunca usar**: troca a cena e a tira de todas as gerações.
+
+"Outra versão" sorteia de novo só os planos não travados (com nenhum travado, é uma
+versão nova inteira) sem apagar os vídeos já gerados. "prévia em arquivo" (em Mais opções) ainda renderiza em 540p com a
 música em ~15–25 s, para quem quiser o arquivo; "Gerar vídeo" renderiza o storyboard em qualidade final. Se você mudar música, duração ou planos
 depois de montar, o storyboard avisa. Se faltarem cenas para a duração pedida, o vídeo sai mais curto, sem repetir
 nenhuma, e um botão oferece repetir para chegar ao tempo todo; sem edições suas, ele é montado de novo sozinho ao gerar. O plano que
 abre o vídeo leva a etiqueta **gancho**, o que entra no salto de energia da música leva **drop**, o que fecha leva
 **final** (cena calma, de preferência se afastando, subindo ou vista de cima), e os planos em câmera lenta mostram a velocidade (0,8x, 0,5x…).
+
+**Desfazer e atalhos.** **Ctrl+Z** e **Ctrl+Y** (ou os botões) voltam e refazem as últimas 50 edições do storyboard,
+inclusive montar de novo e a marca ⛔ posta por ali, mesmo depois de fechar o programa. Cada formato e cada recorte tem o
+seu histórico. **Espaço** toca, **← →** mudam de plano, **+ −** mudam as batidas, **T** trava, **Del** tira e **?**
+mostra a lista. Dentro de um campo de texto, as teclas são do campo.
+
+**Estilos.** O campo Estilo preenche de uma vez duração, planos, fps, câmera lenta, speed ramp, ordem, cor e modelo do
+título. Vêm três: **Cinematográfico** (35 s, planos de 3 a 8 s, 24 fps, look dramático com a LUT CityScape; é o padrão),
+**Batida** (20 s, planos curtos, 30 fps) e **Viagem** (por lugar). Mudou algum campo? Ele mostra "ajustado à mão", e
+**Salvar como meu padrão** faz os voos novos abrirem assim. Voo que já tem storyboard abre com as opções dele. Como criar
+outros: [estilos/README.md](estilos/README.md).
 
 **Prévia ao vivo.** Ao lado do storyboard o vídeo toca na hora, sem renderizar: as versões leves dos takes na
 ordem dos planos, com a música, a cor (look e LUT, aplicados pela mesma conta do render), o recorte 9:16, o
@@ -199,7 +220,7 @@ O que só você pode refazer. Se mover ou copiar o voo, leve esta pasta junto.
 | pasta | conteúdo |
 |---|---|
 | `triagem\` | `triagem.json` (edite `selecionada`, `inicio`, `fim`), a triagem anterior e `escolhas.jsonl` (o que você incluiu, tirou e trocou) |
-| `planos\` | storyboard de cada formato (`reels.json`…) |
+| `planos\` | storyboard de cada formato (`reels.json`…) e, em `historico\`, as últimas 50 edições de cada um |
 | `reels\<musica>\`, `youtube\<musica>\` | `montagem.json`: o plano que gerou cada vídeo e se ele está ★ postado |
 | `recortes\<recorte>\` | `recorte.json` (as cenas do recorte) e os storyboards e montagens dele |
 | `vertical\enquadramento.json` | recorte 9:16 de cada cena (edite `x` e ponha `"manual": true`) |

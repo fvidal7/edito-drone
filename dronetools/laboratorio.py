@@ -167,7 +167,7 @@ def confronto_trocas(pasta: Path, cenas: list[dict]) -> dict | None:
                                               "dur_fonte": e["fim"] - e["inicio"]})
 
     r = {"trocas": 0, "com_vizinhos": 0, "vista": 0, "final": 0, "lugar": 0, "alguma": 0, "para_tras": 0}
-    for ev in gabarito.ler(pasta):
+    for ev in gabarito.validas(gabarito.ler(pasta)):
         for t in ev.get("trocas") or []:
             if not isinstance(t.get("saiu"), dict):
                 continue

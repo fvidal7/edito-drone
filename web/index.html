@@ -138,30 +138,96 @@
   <!-- MONTAR -->
   <section class="aba" id="aba-montar">
     <header>
-      <h1>Gerar vídeo</h1>
-      <p>Monta as melhores cenas cortando na batida da música. A prévia toca o storyboard ao lado, com a música e a cor:
-         troque cenas, mude a duração em batidas, arraste para mudar a ordem e trave o que quer manter.</p>
+      <h1>Gerar vídeo <button id="bt-atalhos" class="sec mini" title="atalhos do teclado (?)">? atalhos</button></h1>
     </header>
-    <div class="barra">
-      <label class="inline" title="selecionadas na triagem = vídeo geral do voo; um recorte = só as cenas dele (crie na aba Triagem)">Cenas
-        <select id="m-recorte" class="sel-recorte"></select></label>
-      <span id="m-recorte-info" class="mudo"></span>
+    <div class="mt-campos">
+      <label title="selecionadas na triagem = vídeo geral do voo; um recorte = só as cenas dele (crie na aba Triagem)">Cenas
+        <select id="m-recorte" class="sel-recorte"></select>
+        <small id="m-recorte-info" class="mudo"></small></label>
+      <div class="campo largo2">Formato
+        <div class="segmentos" id="formatos">
+          <button data-fmt="reels" class="ativo" title="Reels, Shorts e TikTok · 1080x1920 · H.264 · até 3 min">Reels 9:16</button>
+          <button data-fmt="feed45" title="1080x1350 · H.264 · ocupa mais tela no feed">Feed 4:5</button>
+          <button data-fmt="quadrado" title="1080x1080 · H.264">Feed 1:1</button>
+          <button data-fmt="youtube" title="16:9 · 3840x2160 · H.265 10 bits">YouTube 4K</button>
+          <button data-fmt="youtube1080" title="16:9 · 1920x1080 · H.265 10 bits">YouTube 1080p</button>
+        </div></div>
+      <div class="campo">Estilo
+        <span class="linha"><select id="m-estilo" title="preenche duração, planos, quadros por segundo, ordem, cor e modelo do título; depois dá para mudar qualquer um"></select></span>
+        <small id="m-estilo-info" class="mudo"></small>
+        <button id="bt-estilo-padrao" class="sec mini" title="os voos novos passam a abrir com as opções que estão na tela" hidden>Salvar como meu padrão</button></div>
+      <label class="largo2">Música
+        <span class="linha"><input id="m-musica" placeholder="caminho do mp3/m4a/wav"><button id="bt-musica" class="sec">Escolher…</button></span>
+        <small id="m-info" class="mudo"></small></label>
+      <label><span>Duração <output id="o-duracao">20</output> s</span>
+        <input type="range" id="m-duracao" min="15" max="60" step="1" value="20"></label>
+      <label>Título na tela
+        <span class="linha"><input id="m-titulo" placeholder="ex.: Saquarema · RJ"><button id="bt-local" class="sec" title="cidade · UF pelo GPS do voo (sem internet)">📍 local</button></span></label>
     </div>
-    <div class="cartoes compactos" id="formatos">
-      <button data-fmt="reels" class="ativo"><b>Reels / Shorts / TikTok</b><span>9:16 · 1080x1920 · H.264 · até 3 min</span></button>
-      <button data-fmt="feed45"><b>Feed 4:5</b><span>1080x1350 · H.264 · ocupa mais tela no feed</span></button>
-      <button data-fmt="quadrado"><b>Feed 1:1</b><span>1080x1080 · H.264</span></button>
-      <button data-fmt="youtube"><b>YouTube 4K</b><span>16:9 · 3840x2160 · H.265 10 bits</span></button>
-      <button data-fmt="youtube1080"><b>YouTube 1080p</b><span>16:9 · 1920x1080 · H.265 10 bits</span></button>
+    <div class="onda" id="m-onda">
+      <canvas id="m-canvas" title="arraste o trecho (ou clique) para escolher onde o vídeo começa; duplo clique volta ao automático"></canvas>
+      <div class="onda-ctl">
+        <button id="m-ouvir" class="sec mini" title="ouvir o trecho escolhido">▶ ouvir o trecho</button>
+        <button id="m-auto" class="sec mini" title="o trecho volta a ser escolhido sozinho (a parte mais forte)">automático</button>
+        <span id="m-trecho" class="mudo"></span>
+      </div>
+      <audio id="m-audio" preload="none"></audio>
     </div>
+
+    <details class="grupo" id="g-mais">
+      <summary>Mais opções <span class="mudo resumo-grupo" id="g-mais-resumo"></span></summary>
+      <h2 class="sub">Planos e ritmo</h2>
+      <div class="grade-campos">
+        <label><span>Planos de <output id="o-plano_min">1.5</output> a <output id="o-plano_max">3.5</output> s</span>
+          <span class="linha"><input type="range" id="m-plano_min" min="1" max="8" step="0.5" value="1.5" title="plano mais curto">
+          <input type="range" id="m-plano_max" min="1" max="8" step="0.5" value="3.5" title="plano mais longo"></span>
+          <small class="mudo">música forte = planos curtos · calma = longos</small></label>
+        <label>Ordem dos takes
+          <select id="m-ordem">
+            <option value="musica">casar com a música (agito ↔ movimento)</option>
+            <option value="lugar">por lugar (junta os planos de cada lugar)</option>
+            <option value="voo">ordem do voo (cronológica)</option>
+          </select></label>
+        <label>Início na música (s)<input type="number" id="m-inicio_musica" step="0.01" placeholder="automático (refrão)"></label>
+        <label class="check" title="desligado: se faltarem cenas para a duração pedida, o vídeo sai mais curto, sem repetir"><input type="checkbox" id="m-repetir"> Repetir cenas para chegar à duração pedida</label>
+        <label class="check"><input type="checkbox" id="m-speed_ramp"> Speed ramp nos takes lentos</label>
+        <label class="check" title="aproxima o brilho e o balanço de branco das cenas entre si (sem saltos de exposição nem de cor entre os planos)"><input type="checkbox" id="m-normalizar" checked> Igualar brilho e cor entre as cenas</label>
+      </div>
+      <h2 class="sub">Título, marca d'água e vinheta</h2>
+      <div class="grade-campos">
+        <label>Subtítulo<input id="m-subtitulo" placeholder="ex.: pôr do sol na lagoa"></label>
+        <label>Modelo do título
+          <select id="m-modelo_titulo">
+            <option value="minimo">mínimo — negrito com sombra</option>
+            <option value="cinema">cinematográfico — maiúsculas espaçadas</option>
+            <option value="legenda">legenda inferior — faixa escura</option>
+          </select></label>
+        <div class="marca-opcoes">
+          <label class="check" title="o logo das Configurações, num canto dentro da zona segura"><input type="checkbox" id="m-marca" checked> Marca d'água</label>
+          <label class="check" title="abertura e/ou encerramento das Configurações, adaptados ao formato"><input type="checkbox" id="m-vinheta" checked> Vinheta</label>
+          <small id="m-marca-info" class="mudo"></small>
+        </div>
+        <label class="check"><input type="checkbox" id="m-sem_fade"> Sem escurecer no final</label>
+      </div>
+      <h2 class="sub">Quadros por segundo e câmera lenta</h2>
+      <div class="grade-campos">
+        <label>Quadros por segundo
+          <select id="m-fps">
+            <option value="30">30 (29,97)</option>
+            <option value="25">25</option>
+            <option value="24">24 (23,976) — cinema</option>
+          </select></label>
+        <label class="check" title="cada quadro gravado vira um quadro na tela: 30 → 24 fps fica em câmera lenta de 0,8x (como nas suas anotações)"><input type="checkbox" id="m-conform"> Conform (30 → 24 = câmera lenta 0,8x)</label>
+        <label class="check" title="takes gravados a 50 fps ou mais entram em câmera lenta (60 → 30 = 0,5x)"><input type="checkbox" id="m-camera_lenta" checked> Câmera lenta nos takes de 60/100 fps</label>
+      </div>
+      <div class="barra"><button id="bt-previa" class="sec mini" title="renderiza o storyboard em 540p, com a música (a prévia ao vivo já mostra o vídeo sem renderizar)">Prévia em arquivo</button></div>
+    </details>
 
     <div class="barra">
       <button id="bt-montar" class="sec">Montar storyboard</button>
       <button id="bt-regerar" class="sec" title="outra versão: mantém os planos travados e sorteia o resto (sem apagar os vídeos já gerados)">Outra versão</button>
       <button id="bt-gerar" class="pri grande">Gerar vídeo</button>
       <span class="mudo" id="m-resumo"></span>
-      <span class="espaco"></span>
-      <button id="bt-previa" class="sec mini" title="renderiza o storyboard em 540p, com a música (a prévia ao vivo já mostra o vídeo sem renderizar)">prévia em arquivo</button>
     </div>
     <section id="storyboard" class="storyboard">
       <div class="sb-grade">
@@ -184,89 +250,34 @@
           <div id="pv-info" class="mudo pv-info"></div>
         </div>
         <div class="sb-col">
-          <div class="sb-topo"><b>Storyboard</b> <span id="sb-resumo" class="mudo"></span></div>
+          <div class="sb-topo"><div><b>Storyboard</b> <span id="sb-resumo" class="mudo"></span></div>
+            <span class="sb-hist" id="sb-hist" hidden><button id="bt-desfazer" class="sec mini">↶ Desfazer</button>
+            <button id="bt-refazer" class="sec mini">↷ Refazer</button></span></div>
           <div id="sb-duracao" class="sb-duracao" hidden></div>
           <div id="sb-fita" class="fita" hidden></div>
+          <div id="sb-painel" class="painel" hidden>
+            <div class="pn-topo"><b id="pn-titulo"></b> <span id="pn-info" class="mudo"></span>
+              <span class="espaco"></span><button id="pn-fechar" class="ic" title="fechar (Esc)">✕</button></div>
+            <div class="pn-acoes" id="pn-acoes">
+              <button class="sec mini" data-acao="menos" title="uma batida a menos (−)">− batida</button>
+              <button class="sec mini" data-acao="mais" title="uma batida a mais (+)">+ batida</button>
+              <button class="sec mini" data-acao="travar" title="travado: Outra versão não mexe neste plano (T)">Travar</button>
+              <button class="sec mini" data-acao="sugerir" title="trocar pela cena sugerida; clique de novo para outra">Sugerir outra cena</button>
+              <button class="sec mini" data-acao="dividir" title="corta o plano em dois onde a prévia está parada (no começo do plano: no meio dele)">Dividir</button>
+              <button class="sec mini" data-acao="inserir" title="divide o plano e põe outra cena na segunda metade">Inserir cena</button>
+              <button class="sec mini" data-acao="tirar" title="tira o plano: o vizinho ocupa o tempo e o final da música não muda (Del)">Tirar</button>
+              <button class="sec mini" data-acao="nunca" title="não usar esta cena: marca ⛔ na triagem (fica fora de todas as gerações) e troca este plano pela sugerida">⛔ Nunca usar</button>
+            </div>
+            <div class="pn-trecho" id="pn-trecho" hidden></div>
+            <div id="sb-candidatas" class="candidatas"></div>
+          </div>
           <div id="sb-conferencia" class="conferencia" hidden></div>
           <div id="sb-planos" class="sb-planos"></div>
-          <div id="sb-candidatas" class="candidatas" hidden></div>
         </div>
       </div>
       <div id="sb-previa"></div>
     </section>
     <div id="res-montar"></div>
-
-    <details class="grupo" id="g-musica">
-      <summary>Música e duração <span class="mudo resumo-grupo" id="g-musica-resumo"></span></summary>
-      <div class="grade-campos">
-        <label class="largo">Música
-          <span class="linha"><input id="m-musica" placeholder="caminho do mp3/m4a/wav"><button id="bt-musica" class="sec">Escolher…</button></span>
-          <small id="m-info" class="mudo"></small></label>
-        <div class="largo onda" id="m-onda">
-          <canvas id="m-canvas" title="arraste o trecho (ou clique) para escolher onde o vídeo começa; duplo clique volta ao automático"></canvas>
-          <div class="onda-ctl">
-            <button id="m-ouvir" class="sec mini" title="ouvir o trecho escolhido">▶ ouvir o trecho</button>
-            <button id="m-auto" class="sec mini" title="o trecho volta a ser escolhido sozinho (a parte mais forte)">automático</button>
-            <span id="m-trecho" class="mudo"></span>
-          </div>
-          <audio id="m-audio" preload="none"></audio>
-        </div>
-        <label><span>Duração <output id="o-duracao">20</output> s</span>
-          <input type="range" id="m-duracao" min="15" max="60" step="1" value="20"></label>
-        <label>Início na música (s)<input type="number" id="m-inicio_musica" step="0.01" placeholder="automático (refrão)"></label>
-      </div>
-    </details>
-    <details class="grupo" id="g-titulo">
-      <summary>Título, marca d'água e vinheta <span class="mudo resumo-grupo" id="g-titulo-resumo"></span></summary>
-      <div class="grade-campos">
-        <label>Título na tela
-          <span class="linha"><input id="m-titulo" placeholder="ex.: Saquarema · RJ"><button id="bt-local" class="sec" title="cidade · UF pelo GPS do voo (sem internet)">📍 local</button></span></label>
-        <label>Subtítulo<input id="m-subtitulo" placeholder="ex.: pôr do sol na lagoa"></label>
-        <label>Modelo do título
-          <select id="m-modelo_titulo">
-            <option value="minimo">mínimo — negrito com sombra</option>
-            <option value="cinema">cinematográfico — maiúsculas espaçadas</option>
-            <option value="legenda">legenda inferior — faixa escura</option>
-          </select></label>
-        <div class="marca-opcoes">
-          <label class="check" title="o logo das Configurações, num canto dentro da zona segura"><input type="checkbox" id="m-marca" checked> Marca d'água</label>
-          <label class="check" title="abertura e/ou encerramento das Configurações, adaptados ao formato"><input type="checkbox" id="m-vinheta" checked> Vinheta</label>
-          <small id="m-marca-info" class="mudo"></small>
-        </div>
-        <label class="check"><input type="checkbox" id="m-sem_fade"> Sem escurecer no final</label>
-      </div>
-    </details>
-    <details class="grupo" id="g-planos">
-      <summary>Planos e ritmo <span class="mudo resumo-grupo" id="g-planos-resumo"></span></summary>
-      <div class="grade-campos">
-        <label><span>Planos de <output id="o-plano_min">1.5</output> a <output id="o-plano_max">3.5</output> s</span>
-          <span class="linha"><input type="range" id="m-plano_min" min="1" max="8" step="0.5" value="1.5" title="plano mais curto">
-          <input type="range" id="m-plano_max" min="1" max="8" step="0.5" value="3.5" title="plano mais longo"></span>
-          <small class="mudo">música forte = planos curtos · calma = longos</small></label>
-        <label>Ordem dos takes
-          <select id="m-ordem">
-            <option value="musica">casar com a música (agito ↔ movimento)</option>
-            <option value="lugar">por lugar (junta os planos de cada lugar)</option>
-            <option value="voo">ordem do voo (cronológica)</option>
-          </select></label>
-        <label class="check" title="desligado: se faltarem cenas para a duração pedida, o vídeo sai mais curto, sem repetir"><input type="checkbox" id="m-repetir"> Repetir cenas para chegar à duração pedida</label>
-        <label class="check"><input type="checkbox" id="m-speed_ramp"> Speed ramp nos takes lentos</label>
-        <label class="check" title="aproxima o brilho e o balanço de branco das cenas entre si (sem saltos de exposição nem de cor entre os planos)"><input type="checkbox" id="m-normalizar" checked> Igualar brilho e cor entre as cenas</label>
-      </div>
-    </details>
-    <details class="grupo" id="g-fps">
-      <summary>Quadros por segundo e câmera lenta <span class="mudo resumo-grupo" id="g-fps-resumo"></span></summary>
-      <div class="grade-campos">
-        <label>Quadros por segundo
-          <select id="m-fps">
-            <option value="30">30 (29,97) — padrão</option>
-            <option value="25">25</option>
-            <option value="24">24 (23,976) — cinema</option>
-          </select></label>
-        <label class="check" title="cada quadro gravado vira um quadro na tela: 30 → 24 fps fica em câmera lenta de 0,8x (como nas suas anotações)"><input type="checkbox" id="m-conform"> Conform (30 → 24 = câmera lenta 0,8x)</label>
-        <label class="check" title="takes gravados a 50 fps ou mais entram em câmera lenta (60 → 30 = 0,5x)"><input type="checkbox" id="m-camera_lenta" checked> Câmera lenta nos takes de 60/100 fps</label>
-      </div>
-    </details>
   </section>
 
   <!-- TAKES -->
@@ -402,6 +413,24 @@
 </dialog>
 
 
+<dialog id="atalhos">
+  <div class="ed-topo"><b>Atalhos da aba Gerar vídeo</b>
+    <button id="at-fechar" class="sec mini" title="fechar (Esc)">✕</button></div>
+  <table class="at-lista">
+    <tr><td><kbd>Espaço</kbd></td><td>tocar e pausar a prévia</td></tr>
+    <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>plano anterior e seguinte</td></tr>
+    <tr><td><kbd>Alt</kbd> + <kbd>←</kbd> <kbd>→</kbd></td><td>deslizar o trecho dentro da cena, 0,5 s por vez</td></tr>
+    <tr><td><kbd>+</kbd> <kbd>−</kbd></td><td>uma batida a mais ou a menos</td></tr>
+    <tr><td><kbd>T</kbd></td><td>travar ou destravar o plano</td></tr>
+    <tr><td><kbd>Del</kbd></td><td>tirar o plano</td></tr>
+    <tr><td><kbd>Ctrl</kbd> + <kbd>Z</kbd></td><td>desfazer (as últimas 50 edições, mesmo depois de fechar o programa)</td></tr>
+    <tr><td><kbd>Ctrl</kbd> + <kbd>Y</kbd></td><td>refazer</td></tr>
+    <tr><td><kbd>Esc</kbd></td><td>fechar o painel do plano</td></tr>
+    <tr><td><kbd>?</kbd></td><td>esta lista</td></tr>
+  </table>
+  <p class="mudo">Valem para o plano selecionado ou, sem nenhum selecionado, para o que está na prévia.</p>
+</dialog>
+
 <dialog id="espaco">
   <div class="ed-topo"><b>Liberar espaço</b> <span class="mudo">pasta _saida deste voo</span>
     <button id="esp-fechar" class="sec mini" title="fechar (Esc)">✕</button></div>
@@ -425,5 +454,7 @@
 
 <script src="/web/app.js"></script>
 <script src="/web/previa.js"></script>
+<script src="/web/estilos.js"></script>
+<script src="/web/editar.js"></script>
 </body>
 </html>

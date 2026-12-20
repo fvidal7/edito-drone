@@ -1,8 +1,8 @@
 # Edito Drone — plano de ação
 
 > 13/12/2026. Reúne num plano só tudo o que a análise de estilo e interface encontrou.
-> **Situação (19/12/2026):** Etapa 1 pronta e testada (1.0 a 1.14). Etapas 2 e 3 feitas e medidas em cópias
-> (resultados no fim de cada uma); falta o seu teste das duas num vídeo de verdade. A próxima é a Etapa 4.
+> **Situação (19/12/2026):** Etapa 1 pronta e testada (1.0 a 1.14). Etapas 2, 3 e 4 feitas e medidas em cópias
+> (resultados no fim de cada uma); falta o seu teste das três num vídeo de verdade. A próxima é a Etapa 5.
 > A ordem abaixo substitui a das Fases F, G e H de [analise-e-plano.md](analise-e-plano.md); o diagnóstico e o
 > histórico das Fases A a E continuam lá. Os nomes de funções são os da versão da Fase E.
 
@@ -279,6 +279,28 @@ aparecem só no plano selecionado. As miniaturas seguem a proporção do vídeo.
 *Pronto quando:* você edita um vídeo inteiro sem sair da aba, qualquer ação volta com Ctrl+Z e um voo novo abre no seu
 estilo.
 
+**Feito (19/12/2026), conferido em cópias do Paraty, de Saquarema e do Trilhão.** Falta você editar um vídeo de verdade.
+
+| Aba Gerar vídeo, Paraty | Antes (main, a63e016) | Depois |
+|---|---|---|
+| Controles à vista, 15 planos | 128 | 25 |
+| Com um plano selecionado | 128 | 34, mais as cenas candidatas numa faixa |
+| Um voo novo abre com | 20 s, planos de 1,5 a 3,5 s, 30 fps | 35 s, planos de 3 a 8 s, 24 fps, dramático com a CityScape |
+| Lista de candidatas (mediana de 28 pedidos) | 1,8 s | 1,8 s |
+
+- **4.1 e 4.2.** `montagem.deslizar`, `tirar`, `dividir` e `inserir`. Cada edição responde em cerca de 0,3 s. Em 1.379
+  edições sorteadas sobre três storyboards seus, nenhuma deixou buraco na linha do tempo e só mudar as batidas mexeu no
+  final da música. Um storyboard de 15 planos com trecho ajustado, plano dividido, cena inserida e plano tirado
+  renderizou (em 540p) com a conta exata de quadros.
+- **4.3.** `historico.py`: um arquivo por formato em `_edicao/planos/historico/`. "Montar storyboard", "Outra versão" e a
+  ⛔ posta pelo storyboard também voltam. A troca desfeita deixa de contar no gabarito.
+- **4.4.** `estilo.py` e `estilos/`. O seu padrão fica em `%APPDATA%\Edito Drone\estilos\meu-padrao.json`. Voo que já tem
+  storyboard continua abrindo com as opções dele.
+- **4.5 e 4.6.** `web/editar.js` e `web/estilos.js`. Edições seguidas no teclado entram numa fila, nenhuma se perde.
+- **Três defeitos antigos corrigidos.** Editar um vídeo que termina com a música puxava o final para a batida e encurtava
+  o último plano (0,25 s no Paraty). Gravar um arquivo enquanto a prévia o lia dava "acesso negado" no Windows; agora
+  espera até 2 s. Um teste da Etapa 2 apagava as versões leves de todos os voos da pasta configurada.
+
 ---
 
 ## Etapa 5 — Movimento e enquadramento · 1 a 2 sessões
@@ -348,7 +370,7 @@ você tiver pressa.
 | Final mexido à mão | 3 de 4 vídeos | 1 de 3 |
 | Pares com a mesma vista em seis versões | 5 no "cachu", 3 no "praia" | 0, ou com aviso |
 | Planos com speed ramp, quando pedido | 0 de 29 | Pelo menos 1 por vídeo, ou aviso do motivo |
-| Controles à vista na aba, com 15 planos | 121 | Até 40 |
+| Controles à vista na aba, com 15 planos | 121 (25 depois da Etapa 4) | Até 40 |
 | Vídeos com pico de som acima de 0 dB | 1 de 14 | 0 |
 | Voos sem histórico | 2 de 3 | 0 |
 

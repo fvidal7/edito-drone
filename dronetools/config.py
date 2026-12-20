@@ -34,6 +34,8 @@ PADRAO: dict = {
     "vinheta": {"abertura": "", "encerramento": "", "max_s": 6.0},
     # cada plano solto, sem título nem marca, em clipes\ (para montar no CapCut): ocupa mais que o próprio vídeo
     "clipes_limpos": False,
+    # estilo em que um voo novo abre (estilo.py; "Salvar como meu padrão" troca para meu-padrao)
+    "estilo": "cinematografico",
 }
 
 

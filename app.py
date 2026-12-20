@@ -32,7 +32,7 @@ PYTHON = sys.executable
 EXTENSOES_AUDIO = {".mp3", ".m4a", ".wav", ".flac", ".aac", ".ogg"}
 # ajustes que a interface guarda por voo em <pasta>/_edicao/projeto.json
 CHAVES_PROJETO = {"titulo": str, "subtitulo": str, "musica": str, "inicio_musica": str, "cor": dict,
-                  "perfil_cor": str, "modelo_titulo": str}
+                  "perfil_cor": str, "modelo_titulo": str, "estilo": str}
 PERFIS_COR = ("auto", "normal", "dlogm", "hlg")
 
 app = Flask(__name__, static_folder=None)
@@ -372,7 +372,29 @@ def api_inicio():
         "modelos_titulo": titulo.MODELOS,
         "zona_916": titulo.ZONA_916,
         "marca": _resumo_marca(),
+        **_estilos(),
     })
+
+
+def _estilos() -> dict:
+    from dronetools import estilo
+
+    lista = estilo.listar()
+    return {"estilos": lista, "estilo_padrao": estilo.padrao(lista)}
+
+
+@app.post("/api/estilo/padrao")
+def api_estilo_padrao():
+    """"Salvar como meu padrão": as opções da tela viram o estilo em que os voos novos abrem."""
+    from dronetools import estilo
+
+    try:
+        estilo.salvar_meu_padrao((request.get_json() or {}).get("estilo") or {})
+    except midia.ErroMidia as e:
+        abort(422, str(e))
+    except OSError as e:
+        abort(400, f"não consegui salvar: {e}")
+    return jsonify(_estilos())
 
 
 def _resumo_marca() -> dict:
@@ -630,8 +652,9 @@ def _formato(valor: str | None) -> str:
 
 
 def _plano_para_tela(pasta: Path, doc: dict | None) -> dict:
-    """Rascunho + o que a tela precisa para desenhar cada plano (miniatura, recorte 9:16, manobra)."""
-    from dronetools import montagem, vertical
+    """Rascunho + o que a tela precisa para desenhar cada plano (miniatura, recorte 9:16, manobra, até onde a cena
+    vai) e o que dá para desfazer."""
+    from dronetools import historico, montagem, vertical
 
     if not doc:
         return {"plano": None}
@@ -658,9 +681,11 @@ def _plano_para_tela(pasta: Path, doc: dict | None) -> dict:
             x = round(vertical.posicao(pv, meio), 3) if pv else None
         visual.append({"img": _rel(pasta, img) if img else None, "x": x,
                        "manobra": (c or {}).get("manobra", ""), "estrela": bool((c or {}).get("estrela")),
+                       "cena_ini": c["inicio"] if c else None, "cena_fim": c["fim"] if c else None,
                        "nunca": bool((c or {}).get("nunca")), "sumiu": c is None, "curto": midia.nome_curto(p["arquivo"])})
     previa = projeto.arq_previa(pasta, doc["formato"], doc.get("recorte"))
     return {"plano": doc, "visual": visual, "resumo": montagem.resumo_plano(doc).strip(),
+            "historico": historico.resumo(pasta, doc["formato"], doc.get("recorte")),
             "previa": {"rel": _rel(pasta, previa), "mtime": previa.stat().st_mtime} if previa.exists() else None}
 
 
@@ -675,7 +700,7 @@ def api_plano():
 @app.post("/api/plano/montar")
 def api_plano_montar():
     """Planeja (sem renderizar) com as opções da tela e guarda como storyboard deste formato."""
-    from dronetools import montagem
+    from dronetools import historico, montagem
 
     d = request.get_json()
     pasta = _pasta(d.get("pasta"))
@@ -707,36 +732,50 @@ def api_plano_montar():
         except midia.ErroMidia as e:
             abort(422, str(e))
         projeto.salvar_rascunho(pasta, formato, doc)
+        if atual:
+            historico.guardar(pasta, formato, atual, "montar de novo")
     gabarito.registrar(pasta, "storyboard_montar", None, formato=formato, versao=doc["versao_montagem"],
                        planos=[p["cena"] for p in doc["planos"]], **({"recorte": recorte} if recorte else {}))
     return jsonify(_plano_para_tela(pasta, doc))
 
 
+ACOES_PLANO = {  # ação -> o que aparece no desfazer
+    "travar": "travar o plano {n}", "mover": "mover o plano {n}", "batidas": "mudar a duração do plano {n}",
+    "trecho": "mudar o trecho do plano {n}", "trocar": "trocar a cena do plano {n}", "sugerir": "trocar a cena do plano {n}",
+    "nunca": "marcar ⛔ a cena do plano {n}", "tirar": "tirar o plano {n}", "dividir": "dividir o plano {n}",
+    "inserir": "inserir depois do plano {n}", "regerar": "outra versão"}
+MARCAS_CENA = ("nunca", "selecionada", "estrela")
+
+
 @app.post("/api/plano/editar")
 def api_plano_editar():
     """Edições do storyboard: mover, trocar, sugerir (troca pela cena sugerida), nunca (marca a cena do
-    plano ⛔ na triagem e troca os planos que a usavam), batidas, travar, regerar (só os não travados)."""
-    from dronetools import montagem
+    plano ⛔ na triagem e troca os planos que a usavam), batidas, trecho (desliza dentro da cena), tirar, dividir,
+    inserir, travar, regerar (só os não travados). Cada uma vira um passo do desfazer."""
+    from dronetools import historico, montagem
 
     d = request.get_json()
     pasta = _pasta(d.get("pasta"))
     formato = _formato(d.get("formato"))
     recorte = _recorte(d.get("recorte"))
     acao = d.get("acao")
-    if acao not in ("travar", "mover", "batidas", "trocar", "sugerir", "nunca", "regerar"):
+    if acao not in ACOES_PLANO:
         abort(400, "ação inválida")
     if acao == "nunca" and JOB.rodando and JOB.comando == "triagem":
         abort(409, "aguarde a triagem terminar")
     extra: dict = {}
     eventos_cena: list = []
+    marcas = None
     with _trava_plano:
         doc = projeto.carregar_rascunho(pasta, formato, recorte) or abort(404, "monte o storyboard primeiro")
-        antes = [dict(p) for p in doc["planos"]]
+        doc_antes = json.loads(json.dumps(doc))
+        antes = doc_antes["planos"]
         try:
             if acao == "nunca":
                 id_cena = montagem._plano_n(doc, int(d["n"]))["cena"]
                 with _trava_triagem:
                     tri = projeto.ler_triagem(pasta) or abort(404, "rode a triagem primeiro")
+                    era = {c["id"]: {k: bool(c.get(k)) for k in MARCAS_CENA} for c in tri["cenas"]}
                     try:
                         cena, eventos_cena = projeto.editar_cena(tri, id_cena, {"nunca": True})
                     except KeyError:
@@ -745,6 +784,8 @@ def api_plano_editar():
                 trocas = montagem.tirar_cena(montagem.contexto(pasta, doc), doc, id_cena)
                 doc["editado"] = True
                 d["cena"] = id_cena
+                marcas = {"id": id_cena, "arquivo": cena["arquivo"], "antes": era[id_cena],
+                          "depois": {k: bool(cena.get(k)) for k in MARCAS_CENA}}
                 extra = {"triagem": {"cena": cena, "resumo": tri["resumo"]},
                          "trocas": [{"n": n, "cena": c} for n, c in trocas]}
             elif acao == "travar":
@@ -755,6 +796,16 @@ def api_plano_editar():
                     montagem.mover(ctx, doc, int(d["n"]), int(d["para"]))
                 elif acao == "batidas":
                     montagem.mudar_batidas(ctx, doc, int(d["n"]), int(d["batidas"]))
+                elif acao == "trecho":
+                    montagem.deslizar(ctx, doc, int(d["n"]), float(d["inicio"]))
+                elif acao == "tirar":
+                    montagem.tirar(ctx, doc, int(d["n"]))
+                elif acao == "dividir":
+                    montagem.dividir(ctx, doc, int(d["n"]), _segundos(d.get("em")))
+                elif acao == "inserir":
+                    c, motivo = montagem.inserir(ctx, doc, int(d["n"]), d.get("cena"), _segundos(d.get("em")))
+                    d["cena"] = c["id"]
+                    extra = {"inserido": {"n": int(d["n"]) + 1, "cena": c["id"], "motivo": motivo}}
                 elif acao == "trocar":
                     montagem.trocar(ctx, doc, int(d["n"]), str(d["cena"]))
                 elif acao == "sugerir":
@@ -768,14 +819,56 @@ def api_plano_editar():
         except midia.ErroMidia as e:
             abort(422, str(e))
         projeto.salvar_rascunho(pasta, formato, doc)
+        historico.guardar(pasta, formato, doc_antes, ACOES_PLANO[acao].format(n=d.get("n")), marcas)
     for evento, ex in eventos_cena:
         gabarito.registrar(pasta, evento, cena, **ex, origem="storyboard")
     trocados = gabarito.trocas(antes, doc["planos"]) if acao in ("trocar", "sugerir", "nunca") else []
     gabarito.registrar(pasta, f"storyboard_{acao}", None, formato=formato, versao=doc["versao_montagem"],
-                       **{("id_cena" if k == "cena" else k): d[k] for k in ("n", "para", "batidas", "cena", "travado")
-                          if k in d}, **({"trocas": trocados, "planos_antes": gabarito.planos(antes)} if trocados else {}),
+                       **{("id_cena" if k == "cena" else k): d[k] for k in ("n", "para", "batidas", "cena", "travado", "inicio")
+                          if k in d}, **({"tirada": gabarito.planos([antes[int(d["n"]) - 1]])[0]} if acao == "tirar" else {}), **({"trocas": trocados, "planos_antes": gabarito.planos(antes)} if trocados else {}),
                        **({"recorte": recorte} if recorte else {}))
     return jsonify(_plano_para_tela(pasta, doc) | extra)
+
+
+def _segundos(v) -> float | None:
+    return None if v is None else float(v)
+
+
+@app.post("/api/plano/desfazer")
+def api_plano_desfazer():
+    """Ctrl+Z (ou, com `refazer`, Ctrl+Y): o storyboard volta uma edição e, se ela marcou uma cena ⛔, a triagem
+    também."""
+    from dronetools import historico
+
+    d = request.get_json()
+    pasta = _pasta(d.get("pasta"))
+    formato = _formato(d.get("formato"))
+    recorte = _recorte(d.get("recorte"))
+    refazer = bool(d.get("refazer"))
+    if JOB.rodando and JOB.comando == "triagem":
+        abort(409, "aguarde a triagem terminar")
+    extra: dict = {}
+    eventos: list = []
+    with _trava_plano:
+        doc = projeto.carregar_rascunho(pasta, formato, recorte) or abort(404, "monte o storyboard primeiro")
+        try:
+            doc, passo = historico.voltar(pasta, formato, doc, refazer)
+        except midia.ErroMidia as e:
+            abort(422, str(e))
+        projeto.salvar_rascunho(pasta, formato, doc)
+        if marcas := passo.get("triagem"):
+            with _trava_triagem:
+                tri = projeto.ler_triagem(pasta) or {"cenas": []}
+                cena = next((c for c in tri["cenas"] if (c["id"], c["arquivo"]) == (marcas["id"], marcas["arquivo"])), None)
+                if cena is not None:   # a triagem pode ter sido refeita no meio
+                    cena, eventos = projeto.editar_cena(tri, cena["id"], marcas["depois" if refazer else "antes"])
+                    projeto.salvar_triagem(pasta, tri)
+                    extra = {"triagem": {"cena": cena, "resumo": tri["resumo"]}}
+    for evento, ex in eventos:
+        gabarito.registrar(pasta, evento, cena, **ex, origem="storyboard")
+    gabarito.registrar(pasta, "storyboard_refazer" if refazer else "storyboard_desfazer", None, formato=formato,
+                       versao=doc["versao_montagem"], acao=passo.get("texto", ""), **({"recorte": recorte} if recorte else {}))
+    return jsonify(_plano_para_tela(pasta, doc) | extra | {"voltou": passo.get("texto", "")})
 
 
 @app.get("/api/plano/sugestoes")

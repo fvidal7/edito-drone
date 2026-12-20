@@ -45,6 +45,31 @@ def trocas(antes: list[dict], depois: list[dict]) -> list[dict]:
             for a, b in zip(antes, depois) if a["cena"] != b["cena"]]
 
 
+def validas(eventos: list[dict]) -> list[dict]:
+    """Sem as edições do storyboard que você desfez (Ctrl+Z): o que não ficou no vídeo não conta como preferência."""
+    feitas: dict[tuple, list[int]] = {}
+    desfeitas: dict[tuple, list[int]] = {}
+    for i, e in enumerate(eventos):
+        nome = str(e.get("evento", ""))
+        if not nome.startswith("storyboard_"):
+            continue
+        k = (e.get("formato"), e.get("recorte"))
+        f, d = feitas.setdefault(k, []), desfeitas.setdefault(k, [])
+        if nome == "storyboard_desfazer":
+            if f:
+                d.append(f.pop())
+        elif nome == "storyboard_refazer":
+            if d:
+                f.append(d.pop())
+        else:
+            f.append(i)
+            fora = desfeitas.setdefault(("fora", *k), [])   # editar depois de desfazer: não dá mais para refazer
+            fora += d
+            d.clear()
+    fora = {i for v in desfeitas.values() for i in v}
+    return [e for i, e in enumerate(eventos) if i not in fora]
+
+
 def ler(pasta: Path) -> list[dict]:
     arq = arquivo(pasta)
     if not arq.exists():

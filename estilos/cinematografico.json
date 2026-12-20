@@ -1,0 +1,12 @@
+{
+  "titulo": "Cinematográfico",
+  "descricao": "planos longos a 24 fps, look dramático com a LUT CityScape",
+  "duracao": { "vertical": 35, "horizontal": 60 },
+  "planos": { "vertical": [3, 8], "horizontal": [3, 8] },
+  "fps": "24",
+  "camera_lenta": false,
+  "rampa": true,
+  "ordem": "musica",
+  "cor": { "look": "dramatico", "intensidade": 1, "lut": "CityScape", "lut_intensidade": 0.7 },
+  "modelo_titulo": "minimo"
+}

@@ -21,7 +21,7 @@ import shutil
 import threading
 from pathlib import Path
 
-from . import midia
+from . import finais, midia
 
 SCHEMA_MONTAGEM = 2   # 2: planos com batidas e trava (storyboard)
 PASTA_RECORTES = "recortes"
@@ -30,10 +30,16 @@ SLUG_RECORTE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 
 # --------------------------------------------------------------------------- JSON
 
+def em_uso(acao):
+    """Insiste por até 2 s enquanto o arquivo está aberto em outro pedido da página: no Windows não dá para trocar um
+    arquivo que alguém está lendo, e a prévia lê a triagem e o storyboard enquanto você edita."""
+    return finais.insistir(acao, 40, 0.05)
+
+
 def ler_json(arq: Path) -> dict | None:
     if not arq.exists():
         return None
-    return json.loads(arq.read_text(encoding="utf-8"))
+    return json.loads(em_uso(lambda: arq.read_text(encoding="utf-8")))
 
 
 def ler_json_ou_nada(arq: Path) -> dict | None:
@@ -44,12 +50,12 @@ def ler_json_ou_nada(arq: Path) -> dict | None:
         return None
 
 
-def gravar_json(arq: Path, dados: dict) -> None:
+def gravar_json(arq: Path, dados: dict, compacto: bool = False) -> None:
     """Grava num temporário e troca: um arquivo nunca fica pela metade."""
     arq.parent.mkdir(parents=True, exist_ok=True)
     tmp = arq.with_name(arq.name + ".tmp")
-    tmp.write_text(json.dumps(dados, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, arq)
+    tmp.write_text(json.dumps(dados, ensure_ascii=False, indent=None if compacto else 2), encoding="utf-8")
+    em_uso(lambda: os.replace(tmp, arq))
 
 
 # --------------------------------------------------------------------------- pastas do voo

@@ -1,0 +1,12 @@
+{
+  "titulo": "Viagem",
+  "descricao": "um lugar de cada vez, com legenda embaixo",
+  "duracao": { "vertical": 45, "horizontal": 90 },
+  "planos": { "vertical": [2.5, 6], "horizontal": [3, 6] },
+  "fps": "30",
+  "camera_lenta": true,
+  "rampa": false,
+  "ordem": "lugar",
+  "cor": { "look": "natural", "intensidade": 1 },
+  "modelo_titulo": "legenda"
+}
