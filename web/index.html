@@ -79,6 +79,7 @@
       <button id="bt-recorte-apagar" class="sec mini" hidden title="apaga o recorte e o storyboard dele (vídeos prontos ficam)">apagar recorte</button>
     </div>
     <div id="faixa-recorte" class="faixa-recorte" hidden></div>
+    <div id="faixa-lugares" class="faixa-lugares" hidden></div>
     <details id="alertas-triagem" class="alertas" hidden><summary></summary><ul></ul></details>
     <div id="grade-triagem" class="grade"></div>
   </section>
@@ -184,6 +185,7 @@
         </div>
         <div class="sb-col">
           <div class="sb-topo"><b>Storyboard</b> <span id="sb-resumo" class="mudo"></span></div>
+          <div id="sb-duracao" class="sb-duracao" hidden></div>
           <div id="sb-fita" class="fita" hidden></div>
           <div id="sb-conferencia" class="conferencia" hidden></div>
           <div id="sb-planos" class="sb-planos"></div>
@@ -244,8 +246,10 @@
         <label>Ordem dos takes
           <select id="m-ordem">
             <option value="musica">casar com a música (agito ↔ movimento)</option>
+            <option value="lugar">por lugar (junta os planos de cada lugar)</option>
             <option value="voo">ordem do voo (cronológica)</option>
           </select></label>
+        <label class="check" title="desligado: se faltarem cenas para a duração pedida, o vídeo sai mais curto, sem repetir"><input type="checkbox" id="m-repetir"> Repetir cenas para chegar à duração pedida</label>
         <label class="check"><input type="checkbox" id="m-speed_ramp"> Speed ramp nos takes lentos</label>
         <label class="check" title="aproxima o brilho e o balanço de branco das cenas entre si (sem saltos de exposição nem de cor entre os planos)"><input type="checkbox" id="m-normalizar" checked> Igualar brilho e cor entre as cenas</label>
       </div>

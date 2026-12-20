@@ -624,7 +624,7 @@ async function pvSelecionar(n) {
         ${c.sugerida ? '<span class="sug">sugerida</span>' : ""}
         <span class="ic proibe" role="button" title="não usar esta cena: marca ⛔ na triagem (fica fora de todas as gerações)">⛔</span></div>
       <div><b>${c.id}</b> <span class="mudo">${curto(c.arquivo)} · ${c.duracao.toFixed(1)}s</span></div>
-      <div class="mudo">${esc(c.manobra || "")}${c.usada ? " · já no vídeo" : ""}${c.selecionada ? "" : (E.sb?.plano?.recorte ? " · fora do recorte" : " · fora da seleção")}${c.saiu ? " · já passou por este plano" : ""}</div>
+      <div class="mudo">${esc(c.manobra || "")}${c.usada ? " · já no vídeo" : ""}${c.selecionada ? "" : (E.sb?.plano?.recorte ? " · fora do recorte" : " · fora da seleção")}${c.saiu ? " · já passou por este plano" : ""}${c.vista ? ` · <span class="alerta" title="mostra quase o mesmo que o plano ${String(c.vista).padStart(2, "0")}">vista do plano ${String(c.vista).padStart(2, "0")}</span>` : ""}</div>
       ${c.sugerida ? `<div class="motivo">${esc(c.motivo)}</div>` : ""}`;
     b.onclick = async () => {
       if (PV.tocando) pvTocar(false);

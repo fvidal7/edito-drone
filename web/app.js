@@ -106,7 +106,7 @@ async function carregarVoo() {
   for (const a of E.voo.avisos || []) aviso(a, "erro", 12000);
   E.recorte = guardado("recorte:" + E.pasta, "");
   renderRecortes();
-  renderTriagem(); renderCorRes(); renderFinais();
+  renderTriagem(); renderCorRes(); renderFinais(); renderLugares();
   E.perfil = null; if ($("#aba-cor").classList.contains("ativa")) carregarPerfil();
   carregarStoryboard();
   if ($("#aba-vertical").classList.contains("ativa")) carregarVertical();
@@ -338,7 +338,35 @@ function infoRecorte() {
   const dur = +$("#m-duracao").value;
   el.innerHTML = `<b>✂ ${esc(r.nome)}</b>: ${n} cena${n === 1 ? "" : "s"}${horiz ? " horizontais" : ""} · ${fmtS(mat)} de material`
     + (!n ? ` · <span class="alerta">nenhuma cena pode entrar neste formato</span>`
-      : mat < dur ? ` · <span class="alerta">pouco para ${dur} s: as cenas vão se repetir em outros trechos — diminua a duração ou ponha mais cenas</span>` : "");
+      : mat < dur ? ` · <span class="alerta">pouco para ${dur} s: ${$("#m-repetir").checked ? "as cenas vão se repetir em outros trechos" : "o vídeo vai sair mais curto, para não repetir cena"}</span>` : "");
+}
+// um recorte por lugar do voo (GPS): clique, dê um nome e ele já vem com as cenas dali
+async function renderLugares() {
+  const faixa = $("#faixa-lugares"), pasta = E.pasta;
+  faixa.hidden = true;
+  if (!pasta || !E.voo?.triagem || E.recorte) return;
+  let lista;
+  try { lista = (await api(`/api/recortes/sugestoes?pasta=${enc(pasta)}`)).sugestoes; }
+  catch { return; }  // é só uma sugestão: sem ela a triagem segue igual
+  if (pasta !== E.pasta || E.recorte || !lista.length) return;
+  faixa.innerHTML = `<span class="mudo">Este voo passou por mais de um lugar. Fazer um vídeo só de um deles:</span>`;
+  for (const s of lista) {
+    const b = document.createElement("button");
+    b.className = "sec mini";
+    b.title = "cria um recorte com as cenas boas deste lugar; depois você tira ou põe as que quiser";
+    b.innerHTML = `<span class="mini-lugar" style="background-image:url('${s.miniatura ? arq("_saida/triagem/" + s.miniatura) : ""}')"></span>${esc(s.nome)} · ${s.ids.length} cenas · ${fmtS(s.duracao_s)}`;
+    b.onclick = async () => {
+      const nome = prompt("Nome do recorte:", s.nome);
+      if (!nome || !nome.trim()) return;
+      try {
+        const r = await api("/api/recortes", { pasta: E.pasta, acao: "criar", nome, ids: s.ids });
+        E.voo.recortes = r.recortes; escolherRecorte(r.criado);
+        aviso(`Recorte criado com ${s.ids.length} cenas: clique numa cena para pôr ou tirar.`, "info", 6000);
+      } catch (e) { aviso(e.message); }
+    };
+    faixa.appendChild(b);
+  }
+  faixa.hidden = false;
 }
 async function escolherRecorte(v) {
   if (v === "__novo") {
@@ -355,6 +383,7 @@ async function escolherRecorte(v) {
   renderRecortes();
   $$("#grade-triagem .cena").forEach(d => d.atualizar?.());
   aplicarFiltro();
+  renderLugares();
   carregarStoryboard();
 }
 $$(".sel-recorte").forEach(sel => sel.onchange = () => escolherRecorte(sel.value));
@@ -677,6 +706,7 @@ function montarFormato() {
   $("#m-speed_ramp").onchange = e => { guardar("m-speed_ramp", e.target.checked); marcarDesatualizado(); };
   $("#m-normalizar").onchange = marcarDesatualizado;
   $("#m-ordem").onchange = e => { guardar("m-ordem", e.target.value); marcarDesatualizado(); };
+  $("#m-repetir").onchange = marcarDesatualizado;
   $("#m-fps").onchange = e => { guardar("m-fps", e.target.value); marcarDesatualizado(); };
   for (const k of ["conform", "camera_lenta"]) {
     $("#m-" + k).onchange = e => { guardar("m-" + k, e.target.checked); marcarDesatualizado(); };
@@ -859,7 +889,7 @@ function desenharOnda(tocando) {
 }
 function opcoesPlano() {
   const o = { musica: $("#m-musica").value.trim(), duracao: $("#m-duracao").value,
-    plano_min: $("#m-plano_min").value, plano_max: $("#m-plano_max").value, ordem: $("#m-ordem").value,
+    plano_min: $("#m-plano_min").value, plano_max: $("#m-plano_max").value, ordem: $("#m-ordem").value, repetir: $("#m-repetir").checked,
     speed_ramp: $("#m-speed_ramp").checked, normalizar: $("#m-normalizar").checked,
     fps: $("#m-fps").value, conform: $("#m-conform").checked, camera_lenta: $("#m-camera_lenta").checked };
   const ini = $("#m-inicio_musica").value; if (ini !== "") o.inicio_musica = ini;
@@ -890,6 +920,7 @@ function preencherOpcoes() {
     $("#m-plano_min").value = p.plano_min; $("#m-plano_max").value = p.plano_max;
     $("#m-ordem").value = p.ordem_takes || "musica";
     $("#m-speed_ramp").checked = (o.rampa ?? 1) > 1;
+    $("#m-repetir").checked = !!o.repetir;
     $("#m-normalizar").checked = o.normalizar ?? true;
     if (o.fps !== undefined) {  // planos de antes da Fase D não guardavam estas opções
       $("#m-fps").value = o.fps; $("#m-conform").checked = !!o.conform; $("#m-camera_lenta").checked = !!o.camera_lenta;
@@ -911,6 +942,7 @@ function preencherOpcoes() {
 function preferencias() {
   $("#m-speed_ramp").checked = guardado("m-speed_ramp", false);
   $("#m-ordem").value = guardado("m-ordem", "musica");
+  $("#m-repetir").checked = false;  // vale só para o vídeo em que foi pedido
   $("#m-fps").value = guardado("m-fps", "30");
   for (const k of ["conform", "camera_lenta"]) $("#m-" + k).checked = guardado("m-" + k, k === "camera_lenta");
 }
@@ -979,10 +1011,34 @@ async function montarStoryboard(nova = false) {
   } catch (e) { aviso(e.message); renderStoryboard(); return false; }
   finally { ocupado.v = false; $("#storyboard").classList.remove("ocupado"); }
 }
+// faltaram cenas para a duração pedida: diz o que foi feito e oferece a outra saída
+function avisoDuracao(p) {
+  const el = $("#sb-duracao"), pedido = p?.pedido?.duracao, sem = p?.sem_repetir_s;
+  el.hidden = true;
+  if (!p || p.editado) return;  // depois de mexer à mão, quem avisa é a conferência
+  if (p.encurtado) {
+    el.innerHTML = `O vídeo ficou com <b>${fmtS(p.duracao)}</b>, e não ${fmtS(pedido)}: faltam cenas para não repetir nenhuma.
+      <button class="sec mini">Repetir cenas e fazer os ${fmtS(pedido)}</button>`;
+    $("button", el).onclick = () => { $("#m-repetir").checked = true; montarStoryboard(); };
+  } else if (sem) {
+    el.innerHTML = `Com esta duração alguma ${p.opcoes?.repetir ? "cena" : "vista"} se repete. Até <b>${fmtS(sem)}</b> dá para montar sem repetir.
+      <button class="sec mini">Montar com ${fmtS(sem)}</button>`;
+    $("button", el).onclick = () => {
+      const d = $("#m-duracao"); d.value = Math.round(sem); $("#o-duracao").textContent = d.value;
+      $("#m-repetir").checked = false; analisarMusica(); montarStoryboard();
+    };
+  } else if (!p.opcoes?.repetir && new Set(p.planos.map(x => x.cena)).size < p.planos.length) {
+    el.textContent = "Faltam cenas até para o vídeo mais curto deste formato: algumas se repetem. Ponha mais cenas na triagem" + (p.recorte ? " ou no recorte." : ".");
+  } else return;
+  el.hidden = false;
+}
+const PAPEIS = { gancho: "abre o vídeo: a cena de mais impacto", drop: "entra no salto de energia da música",
+  final: "fecha o vídeo: cena calma, de preferência se afastando, subindo ou vista de cima" };
 function renderStoryboard() {
   const box = $("#sb-planos"), p = E.sb?.plano;
   $("#bt-regerar").disabled = $("#bt-previa").disabled = !p;
   if (!p) {
+    avisoDuracao(null);
     $("#sb-resumo").textContent = "";
     vazio(box, E.voo?.triagem ? (recorteAtual() ? `Storyboard do recorte <b>✂ ${esc(recorteAtual().nome)}</b>: ` : "")
       + "Clique em <b>Montar storyboard</b> para ver o plano antes de renderizar (leva segundos)."
@@ -1005,6 +1061,7 @@ function renderStoryboard() {
     + (p.final ? ` · <span class="ok">gerado</span>` : "")
     + (proibidos ? ` · <span class="alerta" title="cenas marcadas ⛔ na triagem depois de montar: clique ⛔ ou ↻ no plano">${proibidos} plano${proibidos > 1 ? "s" : ""} com cena ⛔</span>` : "")
     + (velho ? ` · <span class="alerta" title="as opções acima mudaram depois de montar">opções mudaram — monte de novo para aplicar</span>` : "");
+  avisoDuracao(p);
   const vert = recortado(p.formato), fi = infoFmt(p.formato);
   const frac = (fi.largura / fi.altura) / (16 / 9);  // largura do recorte (9:16, 4:5, 1:1) num quadro 16:9
   box.className = "sb-planos " + (vert ? "vert" : "horiz");
@@ -1020,7 +1077,7 @@ function renderStoryboard() {
     el.innerHTML = `
       <div class="sb-img" style="background-image:url('${v.img ? arq(v.img) : ""}');background-size:${tam};background-position:${pos}">
         <span class="tag">${String(pl.n).padStart(2, "0")}</span>
-        ${(pl.papel || (k === 0 ? "gancho" : "")) ? `<span class="papel ${pl.papel || "gancho"}" title="${(pl.papel || "gancho") === "drop" ? "entra no salto de energia da música" : "abre o vídeo: a cena de mais impacto"}">${pl.papel || "gancho"}</span>` : ""}
+        ${(pl.papel || (k === 0 ? "gancho" : "")) ? `<span class="papel ${pl.papel || "gancho"}" title="${PAPEIS[pl.papel || "gancho"] || ""}">${pl.papel || "gancho"}</span>` : ""}
         ${(pl.fator ?? 1) < 0.999 ? `<span class="lenta" title="câmera lenta">${(+pl.fator).toFixed(2).replace(".", ",")}x</span>` : ""}
         ${v.estrela ? '<span class="sb-estrela" title="★ obrigatória">★</span>' : ""}
         ${pl.travado ? '<span class="sb-cad" title="travado">🔒</span>' : ""}

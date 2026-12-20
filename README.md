@@ -45,7 +45,8 @@ vídeo e Takes soltos, "Cenas: ✂ <recorte>" monta e renderiza só com as cenas
 triagem descartou (um take "rápido" pode ser o melhor da moto); as ⛔ continuam de fora. O recorte tem
 storyboard, prévia, versões (v2, v3…) e "postados" próprios, e o vídeo pronto leva o nome dele
 (`<voo>_<recorte>_<musica>_reels.mp4`). A tela avisa quando o material do recorte é pouco para a duração
-pedida (as cenas se repetem em outros trechos). Se a triagem rodar de novo, o recorte reencontra as cenas
+pedida (o vídeo sai mais curto). Num voo que passou por mais de um lugar (GPS), a Triagem sugere um recorte para cada
+um: clique, dê o nome, e ele já vem com as cenas boas dali. Se a triagem rodar de novo, o recorte reencontra as cenas
 pelo trecho do arquivo.
 
 **Storyboard (Gerar vídeo).** "Montar storyboard" planeja em segundos, sem renderizar, e mostra os planos
@@ -55,9 +56,10 @@ o motivo da sugerida: passar o mouse toca a cena, clicar troca, ⛔ tira a cena 
 **🔓/🔒** trava o plano. "Outra versão" sorteia de novo só os planos não travados (com nenhum travado, é uma
 versão nova inteira) sem apagar os vídeos já gerados. "prévia em arquivo" ainda renderiza em 540p com a
 música em ~15–25 s, para quem quiser o arquivo; "Gerar vídeo" renderiza o storyboard em qualidade final. Se você mudar música, duração ou planos
-depois de montar, o storyboard avisa; sem edições suas, ele é montado de novo sozinho ao gerar. O plano que
-abre o vídeo leva a etiqueta **gancho**, o que entra no salto de energia da música leva **drop**, e os planos
-em câmera lenta mostram a velocidade (0,8x, 0,5x…).
+depois de montar, o storyboard avisa. Se faltarem cenas para a duração pedida, o vídeo sai mais curto, sem repetir
+nenhuma, e um botão oferece repetir para chegar ao tempo todo; sem edições suas, ele é montado de novo sozinho ao gerar. O plano que
+abre o vídeo leva a etiqueta **gancho**, o que entra no salto de energia da música leva **drop**, o que fecha leva
+**final** (cena calma, de preferência se afastando, subindo ou vista de cima), e os planos em câmera lenta mostram a velocidade (0,8x, 0,5x…).
 
 **Prévia ao vivo.** Ao lado do storyboard o vídeo toca na hora, sem renderizar: as versões leves dos takes na
 ordem dos planos, com a música, a cor (look e LUT, aplicados pela mesma conta do render), o recorte 9:16, o
@@ -173,7 +175,8 @@ Os arquivos entram na ordem natural do nome (`voo-2` antes de `voo-10`).
 `drone.py laboratorio <pasta> [--tremor-max 0.15 ...] [--pesos outros.json]` reavalia um voo já triado pelo cache,
 em segundos e sem gravar nada: mostra quantas cenas passariam com outros limites ou pesos, a faixa das notas, as
 manobras, o top 5, quanto a velocidade medida pela imagem acompanha a telemetria e o acerto contra as suas
-escolhas (falsos positivos e negativos, quantas das cenas que você incluiu estão no top 10).
+escolhas (falsos positivos e negativos, quantas das cenas que você incluiu estão no top 10). Também confronta as suas trocas no storyboard com as regras da
+montagem: em quantas a regra já apontava para a cena que você escolheu.
 
 ## Testes
 
@@ -251,10 +254,13 @@ nenhum plano passa do trecho bom da sua cena. `--versao nova` (botão **Gerar ou
 alternativa com outras cenas e cortes, salva como `..._v2.mp4`, `..._v3.mp4` sem apagar as anteriores
 (a numeração é do voo: evita as cenas de todos os vídeos já gerados dele, com qualquer música).
 
-Escolha das cenas: ranking pela nota da triagem, uma cena por arquivo e sem cenas visualmente parecidas;
-a de maior nota abre o vídeo (gancho). Com `--ordem musica` (padrão) a música também conta: música agitada
+Escolha das cenas: ranking pela nota da triagem, uma cena por arquivo e sem vista repetida (pela telemetria: posição,
+altura e direção da câmera no pedaço usado; sem telemetria, pela cor da miniatura); a de maior impacto abre o vídeo
+(gancho) e uma cena calma fecha (final). Com `--ordem musica` (padrão) a música também conta: música agitada
 favorece cenas com mais movimento (até +0,5 na nota) e os trechos fortes da música recebem as cenas que mais
-andam, os calmos as tomadas lentas. `--ordem voo` mantém a ordem cronológica.
+andam, os calmos as tomadas lentas. Pular de um lugar para outro tem um custo pequeno; com
+`--ordem lugar` ele é alto, e os planos de cada lugar ficam juntos (vídeo de viagem). `--ordem voo` mantém a ordem
+cronológica. Faltando cenas, o vídeo sai mais curto; `--repetir` repete cenas para chegar à duração pedida.
 
 ### Montagem musical
 

@@ -139,6 +139,10 @@ body.com-recorte #grade-triagem .cena.no-recorte .rec-tag { display: block; }
 .faixa-recorte b { color: var(--recorte); }
 .faixa-recorte .alerta, #m-recorte-info .alerta { color: #e6b43c; }
 #m-recorte-info b { color: var(--recorte); }
+.faixa-lugares { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 12px; font-size: 13px; }
+.faixa-lugares[hidden], .sb-duracao[hidden] { display: none; }
+.faixa-lugares button { display: inline-flex; align-items: center; gap: 7px; }
+.mini-lugar { width: 30px; height: 30px; border-radius: 5px; background: center / cover; }
 select.sel-recorte { width: auto; }
 body.com-recorte select.sel-recorte { border-color: var(--recorte); color: var(--recorte); }
 button.rec.ativo { border-color: var(--recorte); color: var(--recorte); }
@@ -325,6 +329,10 @@ dialog::backdrop { background: rgba(0,0,0,.65); }
 @media (max-width: 800px) { .comp-lados { grid-template-columns: 1fr; } }
 .sb-img .papel { position: absolute; bottom: 4px; left: 5px; background: var(--pri); color: var(--pri-txt); border-radius: 5px; padding: 0 6px; font-size: 11px; font-weight: 600; }
 .sb-img .papel.drop { background: #7b5cff; color: #fff; }
+.sb-img .papel.final { background: #2f8f6b; color: #fff; }
+.sb-duracao { margin: 8px 0; padding: 8px 12px; border: 1px solid #e6b43c; border-radius: 8px; font-size: 13px; }
+.sb-duracao button { margin-left: 6px; }
+.tr-cena .alerta { color: #e6b43c; }
 .sb-img .lenta { position: absolute; top: 24px; left: 5px; background: rgba(0,0,0,.72); border-radius: 5px; padding: 0 6px; font-size: 11px; }
 
 /* Fase E: perfil de cor, marca/vinheta, zonas seguras, capa, configurações */

@@ -17,7 +17,7 @@ from unittest import mock
 
 import numpy as np
 
-from dronetools import midia, montagem, projeto, triagem, vertical
+from dronetools import midia, montagem, projeto, triagem, vertical, vista
 from tests.test_storyboard import _cena, _ctx, _musica
 
 TEM_FFMPEG = bool(shutil.which("ffmpeg"))
@@ -176,7 +176,7 @@ class Render(unittest.TestCase):
         triagem.analisar(info, cache, "cpu", 27.0, False)
         nomes = sorted(f.name for f in (cache / "take1").glob("*.jpg"))
         self.assertGreaterEqual(len(nomes), 5)
-        self.assertIsNotNone(montagem._hist(cache / "take1" / nomes[0]))
+        self.assertIsNotNone(vista.histograma(cache / "take1" / nomes[0]))
         with mock.patch.object(midia, "ler_frames", side_effect=AssertionError("decodificou de novo")):
             self.assertGreaterEqual(len(vertical._quadros_da_cena(cache, info, 1.0, 4.0)), 3)
         shutil.rmtree(cache / "take1")  # voo triado antes da correção: medições em cache, sem miniaturas

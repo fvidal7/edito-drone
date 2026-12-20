@@ -10,7 +10,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from . import midia, titulo
+from . import midia, titulo, vista
 
 MAX_POR_TIPO = 3
 PARADO_PCT_S = 1.0       # %/s de velocidade da imagem abaixo do qual a cena está quase parada
@@ -58,32 +58,21 @@ def antes(pasta: Path, doc: dict, titulo_txt: str | None = None, subtitulo: str 
         cenas.append(c if c is not None and c["arquivo"] == p["arquivo"] else montagem.cena_do_plano(tri["cenas"], p))
 
     # cena repetida
-    vistas: dict[str, int] = {}
+    onde: dict[str, int] = {}
     rep = []
     for p in planos:
-        if p["cena"] in vistas:
-            rep.append((p, vistas[p["cena"]]))
-        vistas.setdefault(p["cena"], p["n"])
+        if p["cena"] in onde:
+            rep.append((p, onde[p["cena"]]))
+        onde.setdefault(p["cena"], p["n"])
     for p, primeiro in rep[:MAX_POR_TIPO]:
         _diz(out, False, f"{_n(p)}: a cena {p['cena']} já está no plano {primeiro:02d}", p["n"], "repetida")
 
-    # vista repetida: mesmo critério da escolha automática (cor da miniatura; a Etapa 3 troca pela telemetria)
-    hists = {}
-    dir_tri = pasta / midia.PASTA_SAIDA / "triagem"
-    for c in cenas:
-        if c and c["id"] not in hists:
-            hists[c["id"]] = montagem._hist(dir_tri / c["miniatura"]) if c.get("miniatura") else None
-    pares = []
-    for i in range(len(planos)):
-        for j in range(i + 1, len(planos)):
-            a, b = cenas[i], cenas[j]
-            if not a or not b or a["id"] == b["id"]:
-                continue
-            ha, hb = hists.get(a["id"]), hists.get(b["id"])
-            if ha is not None and hb is not None:
-                import cv2
-                if cv2.compareHist(ha, hb, cv2.HISTCMP_CORREL) > 0.92:
-                    pares.append((planos[j], planos[i]))
+    # vista repetida: mesmo critério da escolha automática (vista.py), no pedaço usado de cada cena
+    vistas = vista.Vistas(pasta / midia.PASTA_SAIDA / "triagem")
+    pedacos = [montagem.Pedaco(c, float(p["inicio_fonte"]), float(p.get("rampa", 1.0)), float(p["dur_saida"]))
+               if c else None for p, c in zip(planos, cenas)]
+    pares = [(planos[j], planos[i]) for i, j in montagem.pares_de_vista(pedacos, vistas)
+             if planos[i]["cena"] != planos[j]["cena"]]
     for p, q in pares[:MAX_POR_TIPO]:
         _diz(out, False, f"{_n(p)}: vista parecida com a do plano {q['n']:02d}", p["n"], "vista")
 
@@ -138,8 +127,9 @@ def antes(pasta: Path, doc: dict, titulo_txt: str | None = None, subtitulo: str 
              None, "duracao")
     pedido = (doc.get("pedido") or {}).get("duracao")
     if pedido and float(doc["duracao"]) < float(pedido) - 3:
-        _diz(out, None, f"o vídeo ficou com {_s(float(doc['duracao']))} (pedido: {float(pedido):.0f} s), para "
-             "fechar na frase da música", None, "duracao")
+        _diz(out, None, f"o vídeo ficou com {_s(float(doc['duracao']))} (pedido: {float(pedido):.0f} s), "
+             + ("para não repetir cena" if doc.get("encurtado") and not doc.get("editado")
+                else "para fechar na frase da música"), None, "duracao")
 
     # speed ramp
     if float((doc.get("opcoes") or {}).get("rampa", 1)) > 1:

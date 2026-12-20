@@ -1,8 +1,8 @@
 # Edito Drone — plano de ação
 
 > 13/12/2026. Reúne num plano só tudo o que a análise de estilo e interface encontrou.
-> **Situação (14/12/2026):** Etapa 1 pronta e testada (1.0 a 1.14). Etapa 2 feita e medida na cópia do Paraty
-> (2.1 a 2.6, resultados no fim dela); falta o seu teste num vídeo de verdade. A próxima é a Etapa 3.
+> **Situação (19/12/2026):** Etapa 1 pronta e testada (1.0 a 1.14). Etapas 2 e 3 feitas e medidas em cópias
+> (resultados no fim de cada uma); falta o seu teste das duas num vídeo de verdade. A próxima é a Etapa 4.
 > A ordem abaixo substitui a das Fases F, G e H de [analise-e-plano.md](analise-e-plano.md); o diagnóstico e o
 > histórico das Fases A a E continuam lá. Os nomes de funções são os da versão da Fase E.
 
@@ -159,13 +159,14 @@ final sai igual ao que tocou.
 - Cor: tabela 25³ contra a cadeia do render num take real, sem cor 0,0; natural 0,8; dramático + CityScape 0,7 com
   brilho e balanço igualados 0,7; quente 0,9 (em 255). No navegador, o WebGL contra o mesmo quadro decodificado
   pelo ffmpeg + tabela: 0,3. Contra o vídeo final gerado, a média de cada canal ficou a até 1,1 de diferença em três
-  pontos; o erro por pixel (6 a 13) é de quadro e detalhe, do mesmo tamanho que entre dois renders do mesmo plano.
+  pontos. O erro por pixel foi 5,8 (aos 12 s), 7,6 (30 s) e 13,2 (45 s); entre dois renders do mesmo plano, 6,9
+  (12 s) e 9,6 (30 s). Nos dois primeiros pontos é do mesmo tamanho; o de 45 s não foi comparado nem explicado.
   A página confere a decodificação do navegador num quadro de verdade ao abrir e corrige se precisar (aqui, 0,07).
 - Tempo: medido a cada quadro mostrado (913 quadros), o vídeo fica a 12 ms da música na mediana, 33 ms no p95 e
   65 ms no pior caso; o plano seguinte começa a tocar escondido 0,35 s antes do corte. No plano com speed ramp, pior
   caso 126 ms (o navegador demora a mudar a velocidade).
 - Conferência antes (`revisao.antes`) e depois (`revisao.depois`, guardada no `montagem.json` e mostrada no cartão).
-  No Paraty, trocar o plano 06 pela c003 acusou "vista parecida com a do plano 09". O vídeo gerado na cópia: duração
+  No Paraty, trocar o plano 06 pela c003 acusou, no plano 09, "vista parecida com a do plano 06". O vídeo gerado na cópia: duração
   57,1 s, -13,9 LUFS, pico -5,7 dB, tudo certo. Limitador em `audio_final`: mede o pico depois do AAC e refaz com
   `alimiter` se passar de -1 dB.
 - A troca de cena (`<dialog id="trocar">`) virou a lista de candidatas embaixo do storyboard; música, título, planos
@@ -213,6 +214,41 @@ evitado. `laboratorio.confronto_gabarito`.
 
 *Pronto quando:* seis versões do voo inteiro e de cada recorte saem sem vista repetida, ou com aviso; e você mantém o
 último plano sugerido em pelo menos 2 de 3 vídeos.
+
+**Feito (19/12/2026), medido em cópias do Paraty, de Saquarema e do Trilhão.** Seis versões de cada vídeo, antes
+(main, a5de711) e depois:
+
+| Paraty | Pares com a mesma vista, pela regra nova | Pela minha anotação à mão | Pulos de lugar |
+|---|---|---|---|
+| Voo inteiro, 60 s | 5 → 0 | 8 → 5 | 51 → 36 |
+| Voo inteiro, 35 s | 0 → 0 | 0 → 0 | 28 → 20 |
+| cachu, 35 s | 4 → 0 | 4 → 3 | – |
+| praia, 35 s | 6 → 1, com aviso | 16 → 18 | – |
+
+- **Como ler as duas colunas.** A anotação foi feita olhando a cena inteira, antes de existir a regra; a regra olha só o
+  pedaço usado. Conferi os quadros de uma rodada quase igual a esta: nos pares do canal (c034, c035 e c037) e da praia
+  (c039, c069 e c070) os pedaços mostram quadros diferentes. Em c073–c074, da cachoeira, as margens ainda se parecem, e
+  a regra não acusa.
+- **3.1.** `vista.py`: câmera a menos de 30° de diferença, perto (35% da distância do que se filma) e em altura
+  parecida, em pelo menos metade de um dos trechos. Do alto, olhando o horizonte, só a posição não separa: com a
+  distância folgada, as cores dos quadros também precisam bater (0,90). Dos 24 pares anotados entre cenas inteiras, a
+  regra da telemetria acha 19 e acusa outros 15; a da cor achava 9 e acusava outros 16. Os limites foram escolhidos no
+  Paraty. Em Saquarema, que não usei para isso, os pares caíram de 10 para 0 pela regra. O Trilhão não tem telemetria.
+- **3.2.** O vídeo sai na maior duração sem cena repetida, com um botão para repetir e chegar à pedida ("praia" com 60 s
+  pedidos: 34,7 s). Se nem o mínimo do formato couber sem repetir, ele repete e avisa. Montar leva até 1,3 s nos
+  recortes; o pior caso medido, um Reels de 3 min do voo inteiro, levou de 8 a 9 s.
+- **3.3.** Papel "final". A c056 ficou em 4º entre as selecionadas, e o automático não a pôs no fim em nenhuma das 24
+  versões. Este critério só se confirma com os seus vídeos.
+- **3.4.** Peso 0,12. O casamento com a música no voo inteiro caiu de 0,82 para 0,66 (correlação de postos): cerca de
+  metade por causa deste peso, metade pelas outras regras. Em Saquarema o peso não compensou: 35 pulos antes, 38
+  depois (46 sem ele), porque o fechamento costuma ficar num lugar e a música pede o outro. Com a ordem "por lugar",
+  o Paraty vai a 35 pulos, contra 56 no padrão.
+- **3.5.** Sugestões na Triagem, com as cenas boas do lugar. Pede só o nome; some quando o lugar já tem recorte.
+- **3.6. Medido e não ligado.** Nenhum corte salta mais de 25 pontos de brilho em 100, antes ou depois.
+- **3.7.** `laboratorio.confronto_trocas`. Há uma troca sua registrada com as duas cenas, e sem os planos vizinhos: não
+  dá para concluir nada ainda. A partir de agora cada troca guarda o storyboard inteiro.
+- **Defeito antigo corrigido.** Quando escolha e cortes não chegavam a um acordo, um plano podia pedir mais material do
+  que a cena tem, e o render pararia com erro (2 de 224 planos antes, 0 de 908 depois).
 
 ---
 

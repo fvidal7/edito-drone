@@ -28,13 +28,20 @@ def registrar(pasta: Path, evento: str, cena: dict | None = None, **extra) -> No
         f.write(json.dumps(linha, ensure_ascii=False) + "\n")
 
 
+def _cena(p: dict) -> dict:
+    return {"id": p["cena"], "arquivo": p["arquivo"], "inicio": p["inicio_fonte"],
+            "fim": round(p["inicio_fonte"] + p["dur_fonte"], 3), "nota": p.get("nota")}
+
+
+def planos(doc_planos: list[dict]) -> list[dict]:
+    """As cenas do storyboard inteiro, para saber com quem a cena trocada dividia o vídeo."""
+    return [{k: v for k, v in _cena(p).items() if k != "nota"} for p in doc_planos]
+
+
 def trocas(antes: list[dict], depois: list[dict]) -> list[dict]:
     """O que mudou de cena entre duas versões dos planos: posição, papel, a cena que saiu e a que entrou (com
     arquivo e trecho, que continuam valendo se a triagem renumerar as cenas) e as notas das duas."""
-    def cena(p: dict) -> dict:
-        return {"id": p["cena"], "arquivo": p["arquivo"], "inicio": p["inicio_fonte"],
-                "fim": round(p["inicio_fonte"] + p["dur_fonte"], 3), "nota": p.get("nota")}
-    return [{"n": a["n"], "de": len(antes), "papel": a.get("papel") or "", "saiu": cena(a), "entrou": cena(b)}
+    return [{"n": a["n"], "de": len(antes), "papel": a.get("papel") or "", "saiu": _cena(a), "entrou": _cena(b)}
             for a, b in zip(antes, depois) if a["cena"] != b["cena"]]
 
 

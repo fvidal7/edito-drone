@@ -18,7 +18,7 @@ import shutil
 from datetime import datetime
 from pathlib import Path
 
-from . import cor, midia, projeto
+from . import cor, midia, projeto, vista
 
 ARQ = "recorte.json"
 
@@ -60,7 +60,8 @@ def salvar(pasta: Path, doc: dict) -> None:
     projeto.gravar_json(_arq(pasta, doc["recorte"]), doc)
 
 
-def criar(pasta: Path, nome: str) -> dict:
+def criar(pasta: Path, nome: str, cenas: list[dict] | None = None, ids: list[str] | None = None) -> dict:
+    """Recorte novo, vazio ou já com as cenas `ids` (das `cenas` da triagem)."""
     nome = " ".join((nome or "").split())[:60]
     base = cor.slug(nome)[:36].strip("-")
     if not base:
@@ -72,6 +73,8 @@ def criar(pasta: Path, nome: str) -> dict:
     while recorte in existentes or projeto.dir_edicao(pasta, recorte).exists():
         recorte, k = f"{base}-{k}", k + 1
     doc = {"nome": nome, "recorte": recorte, "criado_em": datetime.now().isoformat(timespec="seconds"), "cenas": []}
+    if ids:
+        doc = alterar(doc, cenas or [], ids, True)
     salvar(pasta, doc)
     return doc
 
@@ -155,3 +158,23 @@ def resumo(doc: dict, cenas: list[dict]) -> dict:
             "duracao_s": round(sum(float(c["duracao"]) for c in validas), 1),
             "duracao_horizontais_s": round(sum(float(c["duracao"]) for c in validas
                                                if c["orientacao"] == "horizontal"), 1)}
+
+
+def sugestoes(pasta: Path, cenas: list[dict]) -> list[dict]:
+    """Um recorte por lugar do voo: [{nome, ids, miniatura, duracao_s}], só com as cenas selecionadas. Vazio num voo
+    de um lugar só. Sai da lista o lugar que já tem um recorte (metade das cenas dele num recorte só dali)."""
+    vistas = vista.Vistas(pasta / midia.PASTA_SAIDA / "triagem")
+    boas = [[c for c in g if c["selecionada"] and not c.get("nunca")] for g in vistas.lugares(cenas)]
+    boas = [g for g in boas if len(g) >= 2]
+    if len(boas) < 2:
+        return []
+    feitos = [ids_do_recorte(pasta, r["recorte"], cenas) for r in listar(pasta)]
+    out = []
+    for k, g in enumerate(boas, 1):
+        ids = {c["id"] for c in g}
+        if any(len(ids & f) >= 0.5 * len(ids) and len(ids & f) >= 0.5 * len(f) for f in feitos):
+            continue
+        melhor = max(g, key=lambda c: c["nota"])
+        out.append({"nome": f"lugar {k}", "ids": [c["id"] for c in g], "miniatura": melhor.get("miniatura"),
+                    "duracao_s": round(sum(float(c["duracao"]) for c in g), 1)})
+    return out

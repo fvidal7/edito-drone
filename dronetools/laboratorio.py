@@ -14,7 +14,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import gabarito, midia, projeto, telemetria, triagem
+from . import gabarito, midia, projeto, telemetria, triagem, vista
 
 
 def _info_do_resumo(pasta: Path, a: dict) -> midia.InfoVideo:
@@ -152,6 +152,54 @@ def confronto_gabarito(pasta: Path, cenas: list[dict]) -> dict | None:
             "erro_de_corte": _erro_de_corte(pasta)}
 
 
+def confronto_trocas(pasta: Path, cenas: list[dict]) -> dict | None:
+    """As cenas que você trocou no storyboard contra as regras da escolha automática: em quantas trocas a regra já
+    apontava para o seu lado. `vista`: a que saiu repetia a vista de outro plano e a que entrou não; `final`: no
+    último plano, a que entrou fecha melhor; `lugar`: a troca tirou pulos entre lugares. `para_tras`: trocas em que
+    alguma regra apontava para o lado contrário. Eventos antigos, sem os planos vizinhos, só contam no `final`."""
+    from . import montagem
+
+    vistas = vista.Vistas(pasta / midia.PASTA_SAIDA / "triagem")
+    vista.marcar_lugares(cenas, vistas)
+
+    def achar(e: dict) -> dict | None:
+        return montagem.cena_do_plano(cenas, {"cena": e["id"], "arquivo": e["arquivo"], "inicio_fonte": e["inicio"],
+                                              "dur_fonte": e["fim"] - e["inicio"]})
+
+    r = {"trocas": 0, "com_vizinhos": 0, "vista": 0, "final": 0, "lugar": 0, "alguma": 0, "para_tras": 0}
+    for ev in gabarito.ler(pasta):
+        for t in ev.get("trocas") or []:
+            if not isinstance(t.get("saiu"), dict):
+                continue
+            a, b = achar(t["saiu"]), achar(t["entrou"])
+            if a is None or b is None:
+                continue
+            r["trocas"] += 1
+            saldo: dict[str, int] = {}
+            if t["n"] == t.get("de"):
+                saldo["final"] = int(np.sign(montagem.fechamento(b) - montagem.fechamento(a)))
+            planos = ev.get("planos_antes") or []
+            if planos:
+                r["com_vizinhos"] += 1
+                k = t["n"] - 1
+
+                def repete(c: dict, e: dict) -> bool:
+                    return any(vistas.pedacos_iguais(c, e["inicio"], e["fim"] - e["inicio"], o, p["inicio"],
+                                                     p["fim"] - p["inicio"])
+                               for j, p in enumerate(planos) if j != k and (o := achar(p)) is not None)
+
+                def pulos(c: dict) -> int:
+                    viz = [achar(planos[j]) for j in (k - 1, k + 1) if 0 <= j < len(planos)]
+                    return sum(v is not None and v.get("_lugar") != c.get("_lugar") for v in viz)
+                saldo["vista"] = int(repete(a, t["saiu"])) - int(repete(b, t["entrou"]))
+                saldo["lugar"] = int(np.sign(pulos(a) - pulos(b)))
+            for regra, v in saldo.items():
+                r[regra] += v > 0
+            r["alguma"] += any(v > 0 for v in saldo.values())
+            r["para_tras"] += any(v < 0 for v in saldo.values())
+    return r if r["trocas"] else None
+
+
 def correlacao_movimento(r: dict) -> dict | None:
     """Velocidade da imagem (por cena aprovada, %/s) contra a da telemetria, por correlação de postos
     (Spearman): contra a velocidade do drone (m/s) e contra a velocidade angular estimada da cena
@@ -214,6 +262,13 @@ def executar(pasta: Path, mudancas: dict, manter_manuais: bool = True, arq_pesos
         if g["erro_de_corte"]:
             print(f"  erro de corte: você moveu início/fim {g['erro_de_corte']['ajustes']} vezes, "
                   f"{g['erro_de_corte']['media_s']} s em média")
-    else:
+    t = confronto_trocas(pasta, r["cenas"])
+    if t:
+        print(f"trocas no storyboard: {t['trocas']}; as regras já apontavam para a sua escolha em {t['alguma']} "
+              f"(vista repetida {t['vista']}, plano final {t['final']}, menos pulos {t['lugar']}) e para o lado "
+              f"contrário em {t['para_tras']}"
+              + (f" · {t['trocas'] - t['com_vizinhos']} antigas, sem os planos vizinhos"
+                 if t["com_vizinhos"] < t["trocas"] else ""))
+    if not g:
         print("gabarito: nenhuma escolha registrada ainda (incluir/tirar cenas na interface vai registrando)")
     return 0

@@ -573,6 +573,15 @@ def api_recortes_lista():
     return jsonify({"recortes": _recortes(pasta, tri)})
 
 
+@app.get("/api/recortes/sugestoes")
+def api_recortes_sugestoes():
+    """Um recorte por lugar do voo (pelo GPS), para os lugares que ainda não têm um."""
+    from dronetools import recortes
+
+    pasta = _pasta(request.args.get("pasta"))
+    return jsonify({"sugestoes": recortes.sugestoes(pasta, (projeto.ler_triagem(pasta) or {}).get("cenas", []))})
+
+
 @app.post("/api/recortes")
 def api_recortes():
     """Recortes do voo: criar, apagar, pôr/tirar cenas. Não mexe na triagem (usar/não usar, ★, ⛔) nem no
@@ -589,7 +598,10 @@ def api_recortes():
         criado = None
         try:
             if acao == "criar":
-                criado = recortes.criar(pasta, str(d.get("nome") or ""))["recorte"]
+                ids = d.get("ids") or []
+                if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+                    abort(400, "ids inválidos")
+                criado = recortes.criar(pasta, str(d.get("nome") or ""), tri["cenas"], ids)["recorte"]
             elif acao == "apagar":
                 if JOB.rodando:
                     abort(409, "aguarde a tarefa atual terminar")
@@ -685,10 +697,11 @@ def api_plano_montar():
                 pasta, formato, musica, num("duracao", 20.0), num("inicio_musica"),
                 num("rampa", 2.0) if o.get("speed_ramp") else 1.0, num("lento"), num("plano_min"),
                 num("plano_max"), o.get("modo") or "fixo", versao,
-                o.get("ordem") if o.get("ordem") in ("musica", "voo") else "musica",
+                o.get("ordem") if o.get("ordem") in montagem.ORDENS else "musica",
                 o.get("normalizar") is not False, atual,
                 str(o.get("fps")) if str(o.get("fps")) in montagem.FPS_SAIDA else "30",
-                bool(o.get("conform")), o.get("camera_lenta") is not False, recorte)
+                bool(o.get("conform")), o.get("camera_lenta") is not False, recorte,
+                bool(o.get("repetir")))
         except (TypeError, ValueError):
             abort(400, "opções inválidas")
         except midia.ErroMidia as e:
@@ -760,7 +773,7 @@ def api_plano_editar():
     trocados = gabarito.trocas(antes, doc["planos"]) if acao in ("trocar", "sugerir", "nunca") else []
     gabarito.registrar(pasta, f"storyboard_{acao}", None, formato=formato, versao=doc["versao_montagem"],
                        **{("id_cena" if k == "cena" else k): d[k] for k in ("n", "para", "batidas", "cena", "travado")
-                          if k in d}, **({"trocas": trocados} if trocados else {}),
+                          if k in d}, **({"trocas": trocados, "planos_antes": gabarito.planos(antes)} if trocados else {}),
                        **({"recorte": recorte} if recorte else {}))
     return jsonify(_plano_para_tela(pasta, doc) | extra)
 
