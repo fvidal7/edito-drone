@@ -4,7 +4,7 @@ ordem, com a música por cima, sem renderizar nada (web/previa.js).
 Tudo sai das mesmas funções e números do render (montagem.renderizar_montagem): o trecho de cada take, a
 velocidade (câmera lenta, conform, speed ramp), o recorte 9:16 que anda com a cena, o título, a marca d'água e o
 escurecimento do fim. A cor vai como uma tabela 3D por plano, feita passando uma imagem com todas as cores pela
-própria `cor.cadeia_cor` (brilho e balanço de branco do plano, LUT e look); o escurecimento das bordas do look
+própria `cor.cadeia_cor` (brilho e balanço de branco do plano, ajuste da cena, LUT e look); o escurecimento das bordas do look
 dramático depende da posição no quadro e é aplicado à parte pela página. As vinhetas de abertura e encerramento
 não tocam: a prévia só avisa que elas entram.
 """
@@ -27,12 +27,14 @@ TAM_TABELA = 25           # pontos por canal da tabela de cor (25³ ≈ 15 mil c
 
 # --------------------------------------------------------------------------- tabela de cor
 
+# RGB (como o navegador decodifica o proxy, BT.709 faixa limitada) -> YUV
+IDA = "scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv444p"
+
+
 def _cadeia_tabela(trat: cor.Tratamento | None, gama: float, wb) -> str:
-    """RGB (como o navegador decodifica o proxy, BT.709 faixa limitada) -> YUV -> a cadeia do render sem a
-    vinheta -> RGB de novo."""
-    ida = "scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv444p"
+    """RGB -> YUV -> a cadeia do render sem a vinheta -> RGB de novo."""
     volta = "scale=in_color_matrix=bt709:in_range=tv:out_range=pc:flags=accurate_rnd+full_chroma_int,format=rgb24"
-    return f"{ida},{cor.cadeia_cor(trat, gama, 'yuv444p', None, wb, vinheta=False)},{volta}"
+    return f"{IDA},{cor.cadeia_cor(trat, gama, 'yuv444p', None, wb, vinheta=False)},{volta}"
 
 
 def identidade(n: int = TAM_TABELA) -> np.ndarray:
@@ -42,18 +44,26 @@ def identidade(n: int = TAM_TABELA) -> np.ndarray:
     return np.stack([r, g, b], -1).reshape(-1, 3)
 
 
+def passar(cores: np.ndarray, vf: str, saida: str = "rgb24") -> np.ndarray:
+    """As cores (N, 3), em 8 ou 16 bits, passadas pelos filtros `vf` do ffmpeg."""
+    entrada, prof = ("rgb24", np.uint8) if cores.dtype == np.uint8 else ("rgb48le", np.uint16)
+    n = len(cores)
+    w = next(k for k in range(int(n ** 0.5) + 1, n + 1) if n % k == 0)   # um retângulo sem sobra
+    r = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "rawvideo", "-pix_fmt", entrada, "-s", f"{w}x{n // w}",
+                        "-i", "-", "-vf", vf, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", saida, "-"],
+                       input=cores.astype(prof).tobytes(), capture_output=True)
+    out = np.frombuffer(r.stdout, np.uint8 if saida == "rgb24" else np.uint16) if r.returncode == 0 else np.empty(0)
+    if out.size != n * 3:
+        raise midia.ErroMidia(f"falha na tabela de cor da prévia: {r.stderr.decode(errors='replace')[-300:]}")
+    return out.reshape(-1, 3)
+
+
 def tabela(trat: cor.Tratamento | None, gama: float = 1.0, wb=None, n: int = TAM_TABELA) -> bytes:
     """A tabela de cor (n³ x RGB, 8 bits) que leva a cor do proxy à cor do vídeo final."""
     ident = identidade(n)
     if trat is None and abs(gama - 1) < 1e-3 and cor.neutro(wb):
         return ident.tobytes()
-    w, h = n * n, n
-    r = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}",
-                        "-i", "-", "-vf", _cadeia_tabela(trat, gama, wb), "-frames:v", "1", "-f", "rawvideo",
-                        "-pix_fmt", "rgb24", "-"], input=ident.tobytes(), capture_output=True)
-    if r.returncode != 0 or len(r.stdout) != w * h * 3:
-        raise midia.ErroMidia(f"falha na tabela de cor da prévia: {r.stderr.decode(errors='replace')[-300:]}")
-    return r.stdout
+    return passar(ident, _cadeia_tabela(trat, gama, wb)).tobytes()
 
 
 def aplicar_tabela(rgb: np.ndarray, tab: bytes, n: int = TAM_TABELA) -> np.ndarray:
@@ -106,7 +116,7 @@ class _Tabelas:
         if trat and trat.lut:
             st = trat.lut.stat()
             lut = [str(trat.lut), st.st_size, st.st_mtime_ns]
-        # a vinheta não entra na tabela: ela é aplicada à parte
+        # a vinheta não entra na tabela: ela é aplicada à parte. O ajuste da cena já tem a receita no nome
         desc = [asdict(trat) | {"lut": lut, "vinheta": 0} if trat else None, round(float(gama), 4),
                 [round(float(v), 4) for v in wb] if not cor.neutro(wb) else None, TAM_TABELA]
         k = hashlib.sha1(json.dumps(desc, default=str).encode()).hexdigest()[:20]
@@ -183,9 +193,8 @@ def montar(pasta: Path, doc: dict, trat: cor.Tratamento | None, titulo_txt: str 
     hiperlapse.exigir_videos(pasta, [p.arquivo for p in planos])
     modo = doc.get("opcoes", {}).get("modo", "fixo")
     enq = montagem._enquadramentos(pasta, fmt, planos, modo)
-    vig = cor.vinheta_de(trat)
     pecas, arquivos = [], []
-    for p, pv in zip(planos, enq):
+    for p, pv, trat_p in zip(planos, enq, montagem.cores_dos_planos(pasta, planos, trat)):
         info = midia.probe(midia.caminho_take(pasta, p.arquivo))
         arquivos.append(p.arquivo)
         px = proxy.pronto(pasta, p.arquivo)
@@ -197,7 +206,7 @@ def montar(pasta: Path, doc: dict, trat: cor.Tratamento | None, titulo_txt: str 
             "orientacao": p.orientacao, "largura": info.largura_exib, "altura": info.altura_exib,
             "dur_arquivo": round(info.duracao, 3),
             "recorte": _recorte(fmt, info, pv, p),
-            "cor": TABELAS.chave(trat, p.gama, p.wb),
+            "cor": TABELAS.chave(trat_p, p.gama, p.wb), "vinheta": round(cor.vinheta_de(trat_p), 4),
             "proxy": {"rel": _rel(pasta, px), "v": int(px.stat().st_mtime)} if px else None,
         })
         if px:
@@ -223,7 +232,7 @@ def montar(pasta: Path, doc: dict, trat: cor.Tratamento | None, titulo_txt: str 
         "versao": doc.get("versao_montagem", 1), "planejado_em": doc.get("planejado_em"),
         "musica": {"caminho": doc["musica"], "inicio": float(doc["musica_inicio"]), "fade": round(fade_a, 3)},
         "pecas": pecas, "faltam": [a for a in dict.fromkeys(arquivos) if proxy.pronto(pasta, a) is None],
-        "tabela_n": TAM_TABELA, "vinheta_look": round(vig, 4), "fade_final": float(fade_final),
+        "tabela_n": TAM_TABELA, "fade_final": float(fade_final),
         "titulo": tit, "marca": mc, "vinhetas": vinhetas,
         "conferencia": revisao.antes(pasta, doc, titulo_txt, subtitulo, modelo_titulo, vinhetas),
     }

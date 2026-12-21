@@ -40,7 +40,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from . import (config, cor, finais, hiperlapse, marca, midia, movimento, perfil_cor, progresso, projeto, recortes,
+from . import (config, cor, cor_cena, finais, hiperlapse, marca, midia, movimento, perfil_cor, progresso, projeto, recortes,
                revisao, ritmo, titulo, vertical, vista)
 from .cor_preview import balanco_branco, gamas_normalizacao
 from .projeto import carregar_triagem
@@ -2033,6 +2033,8 @@ def assinatura(pasta: Path, p: Plano, fmt: Formato, pv: dict | None, trat: cor.T
         d["perfil"] = [perfil, str(perfil_cor.lut_dlogm()) if perfil == "dlogm" else None]
     if not cor.neutro(p.wb):
         d["wb"] = [round(float(v), 4) for v in p.wb]
+    if trat and trat.ajuste:   # o nome do .cube muda com a correção
+        d["ajuste"] = trat.ajuste.name
     if p.zoom:
         d["zoom"] = [movimento.VERSAO, *p.zoom]
     if p.giro:
@@ -2099,15 +2101,24 @@ def podar_cache(pasta: Path, limite: float = LIMITE_CACHE, manter: set[Path] | N
 
 # --------------------------------------------------------------------------- render
 
+def _cenas_ou_nada(pasta: Path) -> list[dict]:
+    try:
+        return carregar_triagem(pasta)["cenas"]
+    except midia.ErroMidia:
+        return []
+
+
+def cores_dos_planos(pasta: Path, planos: list[Plano], trat: cor.Tratamento | None) -> list[cor.Tratamento | None]:
+    """A cor de cada plano: a do vídeo com o ajuste da cena dele, lido na hora do render."""
+    return cor_cena.dos_planos(pasta, planos, trat, _cenas_ou_nada(pasta))
+
+
 def _enquadramentos(pasta: Path, fmt: Formato, planos: list[Plano], modo: str) -> list[dict | None]:
     """Recorte 9:16 de cada plano, lido na hora do render (um ajuste no passo 3 vale para o rascunho)."""
     if not fmt.recortado:
         return [None] * len(planos)
     existentes = vertical.carregar_planos(projeto.arq_enquadramento(pasta))
-    try:
-        tri = carregar_triagem(pasta)["cenas"]
-    except midia.ErroMidia:
-        tri = []
+    tri = _cenas_ou_nada(pasta)
     dir_cache = pasta / midia.PASTA_SAIDA / "triagem" / "cache"
     out, calculados = [], {}
     for p in planos:
@@ -2326,6 +2337,8 @@ def _renderizar_tudo(pasta, doc, fmt, planos, trat, tit: Titulo, fade_final, dir
     com_clipes = config.carregar()["clipes_limpos"] and not previa
 
     enquadramentos = _enquadramentos(pasta, fmt, planos, modo)
+    trats = cores_dos_planos(pasta, planos, trat)
+    n_cor = sum(1 for t in trats if t != trat)
     gs = [p.gama for p in planos]
     n_wb = sum(1 for p in planos if not cor.neutro(p.wb))
     perfis = {perfil_cor.de(midia.probe(midia.caminho_take(pasta, p.arquivo))) for p in planos}
@@ -2334,17 +2347,18 @@ def _renderizar_tudo(pasta, doc, fmt, planos, trat, tit: Titulo, fade_final, dir
           + (f", cor: {trat.rotulo()}" if trat else "") + (f", título: {tit.texto!r} ({tit.modelo})" if tit.texto else "")
           + (f", brilho igualado (γ {min(gs):.2f}–{max(gs):.2f})" if any(abs(g - 1) > 1e-3 for g in gs) else "")
           + (f", balanço de branco igualado em {n_wb}" if n_wb else "")
+          + (f", cor própria em {n_cor}" if n_cor else "")
           + (f", {'/'.join(perfil_cor.PERFIS[x] for x in sorted(perfis - {'normal'}))} -> Rec.709"
              if perfis - {"normal"} else "")
           + (f", marca d'água ({marca_.posicao})" if marca_ else "")
           + (f", vinheta: {', '.join(vinhetas)}" if vinhetas else ""),
           flush=True)
 
-    # tarefas por assinatura: (plano, enquadramento, filtros extras). No final, cada plano tem a versão
+    # tarefas por assinatura: (plano, enquadramento, cor, filtros extras). No final, cada plano tem a versão
     # limpa (CapCut) e, se tiver título/marca/fade, a versão com eles; na prévia, só a que entra no vídeo.
     tarefas: dict[str, tuple] = {}
     limpos, com_extras = [], []
-    for p, pv in zip(planos, enquadramentos):
+    for p, pv, trat_p in zip(planos, enquadramentos, trats):
         extras = _drawtext(tit, fmt, p.inicio_saida, p.dur_saida)
         desc = {"titulo": tit.texto, "subtitulo": tit.subtitulo, "offset": p.inicio_saida,
                 **({"modelo": tit.modelo} if tit.modelo != "minimo" else {})} if extras else None
@@ -2354,15 +2368,15 @@ def _renderizar_tudo(pasta, doc, fmt, planos, trat, tit: Titulo, fade_final, dir
         if fade_final > 0 and p is planos[-1]:
             extras.append(f"fade=t=out:st={max(0.0, p.dur_saida - fade_final):.3f}:d={fade_final:.3f}")
             desc = {**(desc or {}), "fade": fade_final}
-        k_limpo = assinatura(pasta, p, fmt, pv, trat, enc_args, None, lado, fps)
+        k_limpo = assinatura(pasta, p, fmt, pv, trat_p, enc_args, None, lado, fps)
         if not extras or com_clipes:
-            tarefas.setdefault(k_limpo, (p, pv, []))
+            tarefas.setdefault(k_limpo, (p, pv, trat_p, []))
             limpos.append(k_limpo)
         else:
             limpos.append(None)
         if extras:
-            k = assinatura(pasta, p, fmt, pv, trat, enc_args, desc, lado, fps)
-            tarefas.setdefault(k, (p, pv, extras))
+            k = assinatura(pasta, p, fmt, pv, trat_p, enc_args, desc, lado, fps)
+            tarefas.setdefault(k, (p, pv, trat_p, extras))
             com_extras.append(k)
         else:
             com_extras.append(k_limpo)
@@ -2370,13 +2384,13 @@ def _renderizar_tudo(pasta, doc, fmt, planos, trat, tit: Titulo, fade_final, dir
     arquivos: dict[str, Path] = {}
 
     def fazer(chave: str) -> tuple[str, Path, bool, float]:
-        p, pv, extras = tarefas[chave]
+        p, pv, trat_p, extras = tarefas[chave]
         tp = time.time()
         pronto = dir_cache / f"{chave}.mp4"
         if pronto.exists() and contar_quadros(pronto) < p.quadros:
             pronto.unlink()  # plano curto guardado por uma versão antiga do programa
         arq, veio = _no_cache(dir_cache, chave, ".mp4",
-                              lambda dst: renderizar_plano(pasta, p, fmt, pv, trat, dst, extras, enc_args, lado, fps))
+                              lambda dst: renderizar_plano(pasta, p, fmt, pv, trat_p, dst, extras, enc_args, lado, fps))
         return chave, arq, veio, time.time() - tp
 
     total, feitos, reaproveitados = len(tarefas), 0, 0
@@ -2389,7 +2403,7 @@ def _renderizar_tudo(pasta, doc, fmt, planos, trat, tit: Titulo, fade_final, dir
                 arquivos[chave] = arq
                 feitos += 1
                 reaproveitados += veio
-                p, _, extras = tarefas[chave]
+                p, *_, extras = tarefas[chave]
                 print(f"  {p.n:02d} {p.cena} {Path(p.arquivo).stem[-8:]} @{p.inicio_fonte:6.2f}s  {p.dur_saida:.2f}s  "
                       f"{p.velocidade}{'  com título/marca/fade' if extras else ''}  "
                       f"({'do cache' if veio else f'{seg:.0f}s'})", flush=True)

@@ -9,6 +9,7 @@ divisão, `preparar` leva os arquivos para a _edicao. Dentro da _edicao:
   planos/<formato>.json     rascunho da montagem (storyboard): o plano que o render lê
   <formato>/<musica>/montagem.json   o plano que gerou cada vídeo pronto
   projeto.json              ajustes do voo na interface (título, música, cor)
+  cor_cenas.json            a cor própria de cada cena (ver cor_cena.py)
   recortes/<recorte>/       um recorte (só algumas cenas, ex.: um motoqueiro): recorte.json, planos/<formato>.json
                             e as versões geradas em <formato>/<musica>/ (ver recortes.py)
 """

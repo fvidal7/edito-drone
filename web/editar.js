@@ -1,7 +1,7 @@
 // Edito Drone — editar o storyboard (Etapa 4): o painel do plano selecionado (trecho, batidas, dividir, inserir,
 // tirar), desfazer e refazer, e os atalhos do teclado.
 // Usa de app.js: $, $$, E, aviso, fmtS, pv, editarPlano, proibirDoPlano, sincronizarCena, miniatura, recortado; de
-// previa.js: PV, pvIr, pvIrPlano, pvSelecionar, pvTocar, pvTempo; de enquadrar.js: eqAbrir.
+// previa.js: PV, pvIr, pvIrPlano, pvSelecionar, pvTocar, pvTempo; de enquadrar.js: eqAbrir; de corcena.js: ccPainel, ccGuardar.
 
 const PASSO_TRECHO = 0.5;
 const EP = { pend: null, t: 0, raf: 0, mostrar: null, fila: Promise.resolve() };
@@ -25,6 +25,7 @@ function edPainel(pl) {
   bt("enquadrar").hidden = v.sumiu || pl.orientacao !== "horizontal" || !recortado(E.formato);
   edZoom(pl); edNivel(pl);
   edTrecho(pl, v);
+  ccPainel(pl, v);
 }
 // zoom lento do plano: automático (só nas cenas quase paradas) ou escolhido por você
 function edZoom(pl) {
@@ -201,6 +202,7 @@ function edHistorico() {
 const edDesfazer = (refazer = false) => edFila(() => edVoltar(refazer));
 async function edVoltar(refazer) {
   await edDescarregar();
+  await ccGuardar();
   const h = E.sb?.historico;
   if (!h || !(refazer ? h.refazer : h.desfazer)) { aviso(refazer ? "Nada para refazer." : "Nada para desfazer.", "info", 1800); return; }
   const r = await editarPlano({ refazer }, r => `${refazer ? "Refeito" : "Desfeito"}: ${r.voltou}.`, { url: "/api/plano/desfazer" });

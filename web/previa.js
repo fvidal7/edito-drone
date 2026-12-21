@@ -6,12 +6,12 @@
 // outro já espera parado no começo do próximo plano), e quem manda no tempo é a música, porque os cortes caem na
 // batida. A cor é aplicada por WebGL com a tabela 3D, e o escurecimento das bordas do look, à parte.
 // Usa de app.js: $, $$, E, api, arq, enc, esc, fmtS, fmtT, curto, guardado, guardar, opcoesCor, recortado,
-// infoFmt, miniatura, aviso, editarPlano.
+// infoFmt, miniatura, aviso, editarPlano; de corcena.js: ccLooks.
 
 const PV = {
   d: null, vids: [], ativo: 0, k: -1, tocando: false, t: 0, raf: 0, pedido: 0, tAtualizar: 0,
   gl: null, luts: new Map(), lutPedidas: new Set(), mus: new Audio(), musUrl: "", relogio0: 0, semMusica: false,
-  sel: null, alvo: null, poll: 0, escala: 1,
+  sel: null, alvo: null, poll: 0, escala: 1, aoVivo: null, semAjuste: null,
 };
 PV.mus.preload = "auto";
 
@@ -120,9 +120,31 @@ async function pvTabela(chave) {
     const n = PV.d?.tabela_n || 25;
     if (dados.length !== n * n * n * 3) throw new Error("tabela de cor com tamanho errado");
     PV.luts.set(chave, pvTextura3D(dados, n));
-    if (!PV.tocando) pvDesenhar();
+    if (PV.aoVivo?.ate === chave) pvSolta(true);
+    pvRedesenhar();
   } catch (e) { console.warn("prévia: tabela de cor", e); }
   finally { PV.lutPedidas.delete(chave); }
+}
+
+// ------------------------------------------------------------------ a cor de uma cena enquanto os controles andam
+// (corcena.js): a tabela que veio com o ajuste vale para todas as peças da cena até a gravada chegar
+const pvCena = p => E.sb?.visual?.[p.n - 1]?.cena || p.cena;
+const pvRedesenhar = () => { if (!PV.tocando) pvDesenhar(); };
+const pvTexturaDe = t => ({ tex: pvGl() ? pvTextura3D(t.tab, PV.d?.tabela_n || 25) : null, vinheta: t.vinheta });
+function pvAoVivo(cena, t) {
+  if (PV.aoVivo?.tex) PV.gl.gl.deleteTexture(PV.aoVivo.tex);
+  PV.aoVivo = { cena, ...pvTexturaDe(t), ate: null };
+  pvRedesenhar();
+}
+// o ajuste foi gravado: a tabela ao vivo sai quando a do servidor estiver pronta (sem piscar) ou, com `ja`, agora
+function pvSolta(ja = false) {
+  const a = PV.aoVivo; if (!a) return;
+  const p = ja ? null : PV.d?.pecas.find(x => pvCena(x) === a.cena);
+  if (p && !a.gravada) { a.gravada = true; return; }      // a prévia com a cor gravada ainda vai chegar (pvAbrir)
+  if (p && !PV.luts.has(p.cor)) { a.ate = p.cor; pvTabela(p.cor); return; }
+  if (a.tex) PV.gl.gl.deleteTexture(a.tex);
+  PV.aoVivo = null;
+  pvRedesenhar();
 }
 
 // calibração: a curva (256 valores por canal) que leva o que o navegador mostra ao que o ffmpeg decodifica
@@ -422,13 +444,15 @@ function pvDesenhar(t = PV.t) {
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, v);
   const n = d.tabela_n;
-  let lut = PV.luts.get(p.cor);
-  if (!lut) { pvTabela(p.cor); lut = pvIdentidade(n); }
+  // segurando "sem o ajuste", mexendo num controle ou a cor gravada; enquanto a nova não chega, a que estava antes
+  const solta = [PV.semAjuste, PV.aoVivo].find(x => x?.tex && x.cena === pvCena(p));
+  let lut = solta?.tex || PV.luts.get(p.cor);
+  if (!lut) { pvTabela(p.cor); lut = PV.luts.get(p.corAntes) || pvIdentidade(n); }
   gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_3D, lut);
   gl.uniform4f(u.fonte, ...fonte);
   gl.uniform4f(u.giro, Math.cos(giro), Math.sin(giro), v.videoWidth, v.videoHeight);
   gl.uniform2f(u.tela, d.saida[0], d.saida[1]);
-  gl.uniform1f(u.n, n); gl.uniform1f(u.vinheta, d.vinheta_look); gl.uniform1f(u.fade, fade);
+  gl.uniform1f(u.n, n); gl.uniform1f(u.vinheta, solta ? solta.vinheta : p.vinheta); gl.uniform1f(u.fade, fade);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 }
 function pvLimpar() {
@@ -476,8 +500,33 @@ function pvFechar() {
   clearTimeout(PV.poll);
 }
 
+// a cor que estava em cada plano fica até a nova chegar: trocar de look ou mexer na cor não pisca
+function pvCores(antes, d) {
+  for (const p of d.pecas) {
+    const a = antes?.pecas.find(x => x.n === p.n && x.cena === p.cena);
+    p.corAntes = !a || PV.luts.has(a.cor) ? a?.cor : a.corAntes;
+  }
+  const usadas = new Set(d.pecas.map(p => p.cor)), ficam = new Set([...usadas, ...d.pecas.map(p => p.corAntes)]);
+  if (PV.gl) for (const [k, t] of PV.luts) if (!ficam.has(k)) { PV.gl.gl.deleteTexture(t); PV.luts.delete(k); }
+  for (const c of usadas) pvTabela(c);
+  if (PV.aoVivo?.gravada) pvSolta();
+  pv("ccLooks");        // "o do vídeo (…)" no painel da cena
+}
+const pvSemCor = d => JSON.stringify({ ...d, pecas: d.pecas.map(p => ({ ...p, cor: 0, vinheta: 0, corAntes: 0 })) });
+
 function pvAbrir(d) {
   const antes = PV.d, eraTocando = PV.tocando;
+  if (antes && pvSemCor(antes) === pvSemCor(d)) {   // só a cor mudou: troca as tabelas sem parar nem reposicionar o vídeo
+    PV.d = d;
+    pvCores(antes, d);
+    if (PV.alvo && !PV.tocando) {
+      const p = d.pecas.find(x => x.n === PV.alvo.n);
+      if (p && !(PV.t >= p.no_video && PV.t < p.no_video + p.duracao)) pvIr(p.no_video + 0.01, false);
+    }
+    PV.alvo = null;
+    pvRedesenhar();
+    return;
+  }
   if (eraTocando) { PV.t = pvTempo(); PV.tocando = false; PV.mus.pause(); PV.vids.forEach(v => v.pause()); }
   PV.d = d;
   const [W, H] = d.saida;
@@ -507,11 +556,8 @@ function pvAbrir(d) {
   // música
   const url = `/api/musica/audio?caminho=${enc(d.musica.caminho)}`;
   if (PV.musUrl !== url) { PV.musUrl = url; PV.semMusica = false; PV.mus.src = url; }
-  // tabelas de cor que mudaram
   if (PV.gl === null) pvGl();
-  const usadas = new Set(d.pecas.map(p => p.cor));
-  if (PV.gl) for (const [k, t] of PV.luts) if (!usadas.has(k)) { PV.gl.gl.deleteTexture(t); PV.luts.delete(k); }
-  for (const c of usadas) pvTabela(c);
+  pvCores(antes, d);
   pvInfo();
   pvCalibrar();
   renderFita(); renderConferencia();

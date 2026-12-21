@@ -2,8 +2,8 @@
 
 > 13/12/2026. Reúne num plano só tudo o que a análise de estilo e interface encontrou.
 > **Situação (21/12/2026):** Etapa 1 pronta e testada (1.0 a 1.14). Etapas 2 a 5 feitas e medidas em cópias
-> (resultados no fim de cada uma); falta o seu teste das quatro num vídeo de verdade. Etapa 7 (looks) feita e medida;
-> falta o seu teste.
+> (resultados no fim de cada uma); falta o seu teste das quatro num vídeo de verdade. Etapas 7 (looks) e 8 (cor
+> por cena) feitas e medidas; falta o seu teste das duas.
 > A ordem abaixo substitui a das Fases F, G e H de [analise-e-plano.md](analise-e-plano.md); o diagnóstico e o
 > histórico das Fases A a E continuam lá. Os nomes de funções são os da versão da Fase E.
 
@@ -22,6 +22,7 @@ cenas, a edição à mão e, por último, o movimento e o enquadramento.
 | 5. Movimento e enquadramento | Zoom lento nos planos parados e recorte que segue o assunto (Fase F revista) | 1–2 |
 | 6. Hiperlapse (pedida depois) | As pastas de fotos do hiperlapse viram takes estáveis, prontos para a montagem | 1–2 |
 | 7. Looks (pedida depois) | Galeria com quadros do seu voo, looks suaves e exagerados, e um criador para fazer os seus | 1–2 |
+| 8. Cor por cena (pedida depois) | Acertar luz, cor e look de uma cena só, vendo o resultado ao lado | 1 |
 
 São 8 a 12 sessões no total. Uma sessão é uma conversa de trabalho como as que fizeram as Fases A a E, mais o seu
 teste num vídeo de verdade. É estimativa: as Etapas 2 e 4 têm mais tela do que qualquer fase anterior.
@@ -491,6 +492,39 @@ imagem mudando na hora. Salvar com nome, editar, renomear, apagar, exportar.
 foto de referência; efeitos que uma LUT não faz (brilho difuso, grão, céu separado do chão).
 
 ---
+
+## Etapa 8 — Cor por cena · 1 sessão
+
+Pedida em 21/12/2026. A cor do vídeo é uma só, e uma cena escura, azulada ou forte demais obrigava a trocar o look de todas.
+
+**8.1 O ajuste é da cena, não do plano.** Fica em `_edicao/cor_cenas.json`, por take e trecho, como o enquadramento: vale em
+todos os vídeos, versões, formatos e takes soltos do voo, e continua valendo ao encurtar, dividir ou triar de novo (pelo
+menos metade do trecho em comum). Quem não tem ajuste segue o vídeo, com a mesma cadeia de filtros de antes.
+
+**8.2 Onde ele entra na conta.** Depois da conversão de D-Log/HLG e do brilho e branco igualados, e **antes** da LUT e do
+look: corrige a imagem, e o look cai por cima dela corrigida. Um look próprio substitui o do vídeo naquela cena e entra sem
+a LUT do vídeo, como na miniatura da galeria.
+
+**8.3 Painel do plano.** Sete controles, look e força do look, com a prévia mudando durante o arrasto. Grava sozinho, meio
+segundo depois do último movimento, e cada gravação é um passo do Ctrl+Z.
+
+*Pronto quando:* acertar uma cena sem mexer nas outras, e o vídeo gerado sair igual ao que a tela mostrou.
+
+**Feito (21/12/2026), conferido numa cópia do voo `sol`.**
+
+| Medida | Resultado |
+|---|---|
+| Prévia em arquivo de 38 s, 9 planos (6 com cor própria) contra a tela | 1,0 a 1,6 em 255 em todos os planos, com e sem ajuste |
+| Tabela durante o arrasto contra a do render | diferença média abaixo de 1 em 255, 3 no percentil 99 |
+| Mexer num controle | 17 a 32 ms até a cor nova chegar (120 ms no primeiro toque) |
+| Ajustar com a prévia tocando | não para nem pisca ao gravar |
+| Planos refeitos depois de ajustar uma cena | só os dela; os outros saem do cache |
+
+- Look próprio que foi apagado em Meus looks: a cena volta a usar o do vídeo, e o painel avisa.
+- `cor_cenas.json` ilegível não é tratado como vazio: o programa avisa e não grava por cima.
+- Pela linha de comando não há controle próprio: `drone.py reels`, `youtube`, `takes` e `vertical --render` aplicam o que
+  estiver no arquivo.
+- Testes em `tests/test_etapa8.py`.
 
 ## Depois: Fases G e H
 

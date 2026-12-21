@@ -2,7 +2,8 @@
 
 Fica em _edicao/planos/historico/<formato>.json (ou na pasta do recorte) e continua valendo depois de fechar o
 programa. Cada passo guarda o storyboard inteiro de antes da edição (uns 8 KB), então qualquer ação volta igual,
-inclusive montar de novo e "outra versão". A ação ⛔ também mexe na triagem: o passo guarda as marcas da cena."""
+inclusive montar de novo e "outra versão". Duas ações mexem fora do storyboard, e o passo guarda também isso: a ⛔ (as
+marcas da cena na triagem) e a cor da cena (cor_cena.guardar)."""
 from __future__ import annotations
 
 from datetime import datetime
@@ -32,14 +33,17 @@ def _gravar(arq: Path, h: dict) -> None:
     projeto.gravar_json(arq, {"versao": 1, **h}, compacto=True)
 
 
-def guardar(pasta: Path, formato: str, antes: dict, texto: str, triagem: dict | None = None) -> None:
+def guardar(pasta: Path, formato: str, antes: dict, texto: str, triagem: dict | None = None,
+            cor: dict | None = None) -> None:
     """Anota uma edição já feita: `antes` é o storyboard como estava; `triagem`, as marcas da cena que a ação ⛔
-    mudou ({"id", "arquivo", "antes", "depois"})."""
+    mudou ({"id", "arquivo", "antes", "depois"}); `cor`, a cor da cena que mudou (cor_cena.guardar)."""
     arq = arquivo(pasta, formato, antes.get("recorte"))
     h = _ler(arq)
     passo = {"texto": texto, "quando": datetime.now().isoformat(timespec="seconds"), "doc": antes}
     if triagem:
         passo["triagem"] = triagem
+    if cor:
+        passo["cor"] = cor
     _gravar(arq, {"desfazer": [*h["desfazer"], passo][-LIMITE:], "refazer": []})
 
 

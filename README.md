@@ -70,6 +70,11 @@ plano abre o painel dele, com:
   assunto**: pare onde ele aparece bem e clique nele; o recorte anda junto na cena inteira. **Marcar à mão**: arraste o
   recorte em vários momentos e ele vai de um ponto ao outro. Vale para a cena em todos os formatos e fica fora do Ctrl+Z:
   para desfazer, **Voltar ao automático**.
+- **Cor desta cena**: exposição, contraste, partes claras, sombras, temperatura, verde ↔ magenta e saturação só daquela
+  cena, com a prévia mudando enquanto você arrasta. Dá também para pôr outro look nela, ou deixá-la sem look, e mudar a
+  **força do look**. **Segure: sem o ajuste** mostra como ela estava, **Tirar o ajuste** volta à cor do vídeo e dois
+  cliques num controle o zeram. O ajuste é da cena: vale nos outros vídeos, formatos e takes soltos do voo, continua ao
+  mudar o trecho ou rodar a triagem de novo e entra no Ctrl+Z. Os outros planos não mudam nem são refeitos.
 
 "Outra versão" sorteia de novo só os planos não travados (com nenhum travado, é uma
 versão nova inteira) sem apagar os vídeos já gerados. "prévia em arquivo" (em Mais opções) ainda renderiza em 540p com a
@@ -97,7 +102,8 @@ Infravermelho, Neon, Noite dourada). As LUTs da sua pasta aparecem embaixo e som
 original. **Criar um look a partir deste** abre os controles de luz, cor geral, cada cor (clique na imagem para escolher a
 daquele ponto) e tinta das sombras e das partes claras, com a imagem mudando na hora; o look salvo aparece em **Meus
 looks** em todos os voos e pode ser editado, renomeado, apagado e exportado como `.cube` para o DaVinci ou o Premiere.
-Editou um look? O próximo vídeo refaz só os planos com ele. O formato dos arquivos: [looks/README.md](looks/README.md).
+Editou um look? O próximo vídeo refaz só os planos com ele. Uma cena só ficou escura ou azulada? Acerte no painel do plano,
+em **Cor desta cena**. O formato dos arquivos: [looks/README.md](looks/README.md).
 
 **Prévia ao vivo.** Ao lado do storyboard o vídeo toca na hora, sem renderizar: as versões leves dos takes na
 ordem dos planos, com a música, a cor (look e LUT, aplicados pela mesma conta do render), o recorte 9:16, o
@@ -271,6 +277,7 @@ O que só você pode refazer. Se mover ou copiar o voo, leve esta pasta junto.
 | `recortes\<recorte>\` | `recorte.json` (as cenas do recorte) e os storyboards e montagens dele |
 | `vertical\enquadramento.json` | recorte 9:16 de cada cena, com o assunto seguido e os pontos marcados (ou edite `x` e ponha `"manual": true`) |
 | `projeto.json` | título, música, cor, modelo do título e perfil de cor (se forçado) deste voo (a interface preenche sozinha) |
+| `cor_cenas.json` | a cor própria de cada cena: ajustes, look e força (só as que você mudou) |
 | `hiperlapse.json` | duração, estabilizar e tirar a cintilação de cada hiperlapse do voo |
 
 ### `<pasta>\_saida\` — pode apagar inteira

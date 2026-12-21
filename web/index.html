@@ -318,6 +318,16 @@
               <button class="sec mini" id="pn-nivel-medir" title="mede a linha do horizonte neste trecho; só responde quando ela é clara">medir</button>
             </div>
             <div class="pn-trecho" id="pn-trecho" hidden></div>
+            <details class="pn-cor" id="pn-cor" hidden>
+              <summary><b>Cor desta cena</b> <span id="pn-cor-resumo" class="mudo"></span></summary>
+              <div class="pn-cor-topo">
+                <label class="inline" title="outro look só nesta cena; ele entra sem a LUT do vídeo, como na miniatura dele">Look <select id="pn-look"></select></label>
+                <button class="sec mini" id="pn-cor-ver" title="segure para ver a cena com a cor do resto do vídeo">Segure: sem o ajuste</button>
+                <button class="sec mini" id="pn-cor-zerar" title="a cena volta a seguir a cor do vídeo">Tirar o ajuste</button>
+              </div>
+              <div class="lk-campos" id="pn-cor-campos"></div>
+              <small class="mudo">Vale para esta cena em todos os vídeos deste voo.</small>
+            </details>
             <div id="sb-candidatas" class="candidatas"></div>
           </div>
           <div id="sb-conferencia" class="conferencia" hidden></div>
@@ -531,5 +541,6 @@
 <script src="/web/estilos.js"></script>
 <script src="/web/enquadrar.js"></script>
 <script src="/web/editar.js"></script>
+<script src="/web/corcena.js"></script>
 </body>
 </html>

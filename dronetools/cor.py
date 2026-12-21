@@ -221,6 +221,7 @@ class Tratamento:
     lut_intensidade: float = 0.7
     cubo: Path | None = None          # look por receita: a LUT dele, já na intensidade pedida (looks.cubo)
     vinheta: float = 0.0              # ...e o ângulo do escurecimento das bordas, também com a intensidade
+    ajuste: Path | None = None        # correção só desta cena (.cube), antes da LUT e do look (cor_cena.py)
 
     def rotulo(self) -> str:
         partes = [] if self.look == "neutro" and self.lut else [self.look]
@@ -272,13 +273,8 @@ def _filtros_receita(t: Tratamento, vinheta: bool) -> list[str]:
     return rgb + ([f"vignette=angle={_f(t.vinheta)}"] if t.vinheta and vinheta else [])
 
 
-def cadeia_cor(t: Tratamento | None, gama_cena: float = 1.0, pix_fmt: str = "yuv420p",
-               conversao: str | None = None, wb=None, vinheta: bool = True) -> str:
-    """Filtergraph (1 entrada -> 1 saída): conversão D-Log M/HLG -> Rec.709 (`conversao`, de perfil_cor),
-    normalização de brilho (`gama_cena`) e de balanço de branco (`wb` = ganhos R, G, B), LUT e look.
-    Entrada em YUV (do arquivo), saída em `pix_fmt` BT.709. `t` None = sem look nem LUT. `vinheta` False: sem
-    o escurecimento das bordas (a tabela de cor da prévia ao vivo)."""
-    global _contador
+def _filtros(t: Tratamento | None, gama_cena: float, vinheta: bool) -> tuple[list[str], list[str]]:
+    """(filtros em YUV: brilho da cena e a primeira parte dos looks de antes; filtros do look em RGB)."""
     if t is None:
         yuv, rgb = [], []
     elif t.look in LOOKS:
@@ -289,27 +285,62 @@ def cadeia_cor(t: Tratamento | None, gama_cena: float = 1.0, pix_fmt: str = "yuv
         raise ValueError(f"look '{t.look}' não existe ou veio sem a LUT dele. Opções: {', '.join(nomes_looks())}")
     if abs(gama_cena - 1) > 1e-3:
         yuv.insert(0, f"eq=gamma={_f(gama_cena)}")
+    return yuv, rgb
+
+
+def _filtro_wb(wb) -> list[str]:
+    if neutro(wb):
+        return []
+    r, g, b = (float(v) for v in wb)
+    return [f"colorchannelmixer=rr={_f(r)}:gg={_f(g)}:bb={_f(b)}"]
+
+
+def _por_lut(partes: list[str], lut: Path | None, mistura: float) -> None:
+    """Põe a LUT no fim da cadeia `partes`, misturada com a imagem sem ela."""
+    global _contador
+    if not lut:
+        return
+    filtro = f"lut3d=file={escapar_caminho(lut)}:interp=tetrahedral"
+    if mistura >= 0.999:
+        partes.append(filtro)
+        return
+    _contador += 1
+    a, b, c = (f"lut{_contador}{x}" for x in "abc")
+    # ffmpeg não permite label no meio de uma cadeia: fecha a cadeia antes do split
+    partes[-1] += f",split[{a}][{b}];[{b}]{filtro}[{c}];[{a}][{c}]blend=all_mode=normal:all_opacity={_f(mistura)}"
+
+
+def metades(t: Tratamento | None, gama_cena: float = 1.0, wb=None) -> tuple[str, str]:
+    """A cadeia de `cadeia_cor` (sem a vinheta) partida onde entra a correção da cena: (o que vem antes, de YUV para
+    RGB de 16 bits; o que vem depois, em RGB de 16 bits, "" se nada)."""
+    yuv, rgb = _filtros(t, gama_cena, False)
+    depois = ["format=gbrp16le"]
+    _por_lut(depois, t.lut if t and t.lut_intensidade > 0 else None, t.lut_intensidade if t else 0)
+    depois += rgb
+    return ",".join([*yuv, _PARA_RGB, *_filtro_wb(wb)]), ",".join(depois) if depois != ["format=gbrp16le"] else ""
+
+
+def cadeia_cor(t: Tratamento | None, gama_cena: float = 1.0, pix_fmt: str = "yuv420p",
+               conversao: str | None = None, wb=None, vinheta: bool = True) -> str:
+    """Filtergraph (1 entrada -> 1 saída): conversão D-Log M/HLG -> Rec.709 (`conversao`, de perfil_cor),
+    normalização de brilho (`gama_cena`) e de balanço de branco (`wb` = ganhos R, G, B), correção da cena, LUT e look.
+    Entrada em YUV (do arquivo), saída em `pix_fmt` BT.709. `t` None = sem look nem LUT. `vinheta` False: sem
+    o escurecimento das bordas (a tabela de cor da prévia ao vivo)."""
+    yuv, rgb = _filtros(t, gama_cena, vinheta)
     lut = t.lut if t and t.lut and t.lut_intensidade > 0 else None
+    ajuste = t.ajuste if t else None
     sai_rgb = pix_fmt.startswith(("rgb", "bgr"))
-    if not conversao and neutro(wb) and not lut and not rgb and not sai_rgb:
+    if not conversao and neutro(wb) and not ajuste and not lut and not rgb and not sai_rgb:
         return ",".join(yuv + [f"format={pix_fmt}"])  # nada em RGB: evita a ida e volta
 
     if conversao:  # a conversão vem antes de tudo; o eq (só YUV 8 bits) trabalha na imagem já convertida
         partes = [conversao] + ([_para_yuv("yuv444p")] + yuv + [_PARA_RGB] if yuv else [])
     else:
         partes = list(yuv) + [_PARA_RGB]
-    if not neutro(wb):
-        r, g, b = (float(v) for v in wb)
-        partes.append(f"colorchannelmixer=rr={_f(r)}:gg={_f(g)}:bb={_f(b)}")
-    if lut:
-        filtro = f"lut3d=file={escapar_caminho(lut)}:interp=tetrahedral"
-        if t.lut_intensidade >= 0.999:
-            partes.append(filtro)
-        else:
-            _contador += 1
-            a, b_, c = (f"lut{_contador}{x}" for x in "abc")
-            # ffmpeg não permite label no meio de uma cadeia: fecha a cadeia antes do split
-            partes[-1] += f",split[{a}][{b_}];[{b_}]{filtro}[{c}];[{a}][{c}]blend=all_mode=normal:all_opacity={_f(t.lut_intensidade)}"
+    partes += _filtro_wb(wb)
+    if ajuste:
+        partes.append(f"lut3d=file={escapar_caminho(ajuste)}:interp=tetrahedral")
+    _por_lut(partes, lut, t.lut_intensidade if t else 0)
     partes += rgb
     partes.append(f"format={pix_fmt}" if sai_rgb else _para_yuv(pix_fmt))
     return ",".join(partes)

@@ -358,6 +358,7 @@ def folha_enquadramento(planos: dict, cenas: list[dict], dir_cache: Path, destin
 def executar(pasta: Path, modo: str, ids: list[str] | None, render: bool, trat: cor.Tratamento | None) -> None:
     import time
 
+    from . import cor_cena
     from .cor_preview import carregar_triagem
 
     pasta = pasta.resolve()
@@ -410,10 +411,11 @@ def executar(pasta: Path, modo: str, ids: list[str] | None, render: bool, trat: 
     print(f"renderizando {len(cenas)} takes ({total:.0f}s, ~{estimado / 1e9:.1f} GB) com {enc}"
           + (f", cor: {trat.rotulo()}" if trat else ""))
     t0 = time.time()
+    cores = cor_cena.ler(pasta)
     for k, c in enumerate(cenas, 1):
         nome = f"{c['id']}_{Path(c['arquivo']).stem}.mp4"
         t = time.time()
-        renderizar(pasta, planos[c["id"]], dir_takes / nome, trat)
+        renderizar(pasta, planos[c["id"]], dir_takes / nome, cor_cena.tratamento(trat, cor_cena.da_cena(cores, c)))
         print(f"  [{k:>2}/{len(cenas)}] {nome}  {c['fim'] - c['inicio']:5.1f}s  ({time.time() - t:.0f}s)", flush=True)
         progresso.evento(k / len(cenas), "takes", feitos=k, total=len(cenas))
     print(f"takes em {dir_takes}  ({time.time() - t0:.0f}s)")

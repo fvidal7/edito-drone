@@ -938,12 +938,14 @@ async function carregarStoryboard() {
   renderStoryboard();
 }
 const ocupado = { v: false };
-// `sel`: o plano que fica selecionado depois; `url`: desfazer e refazer usam a deles (sem `acao`)
-async function editarPlano(corpo, msg, { sel = 0, url = "/api/plano/editar" } = {}) {
+// `sel`: o plano que fica selecionado depois; `url`: desfazer e refazer usam a deles (sem `acao`); `calmo`: a tela não
+// escurece nem trava enquanto grava
+async function editarPlano(corpo, msg, { sel = 0, url = "/api/plano/editar", calmo = false } = {}) {
   if (corpo.acao && corpo.acao !== "trecho") await pv("edDescarregar");   // o trecho que ainda não foi guardado
+  if (corpo.acao !== "cor") await pv("ccGuardar");                        // …e a cor da cena
   if (ocupado.v) return;
-  if (corpo.n && typeof PV !== "undefined" && !PV.alvo) PV.alvo = { n: corpo.para || corpo.n, nele: ["zoom", "nivelar"].includes(corpo.acao) };
-  ocupado.v = true; $("#storyboard").classList.add("ocupado");
+  if (corpo.n && typeof PV !== "undefined" && !PV.alvo) PV.alvo = { n: corpo.para || corpo.n, nele: ["zoom", "nivelar", "cor"].includes(corpo.acao) };
+  ocupado.v = true; if (!calmo) $("#storyboard").classList.add("ocupado");
   try {
     const r = await api(url, { pasta: E.pasta, formato: E.formato, recorte: E.recorte, ...corpo });
     E.sb = r;
@@ -965,6 +967,7 @@ async function montarStoryboard(nova = false) {
   if (!exigeTriagem()) return false;
   const o = opcoesPlano();
   if (!o.musica) { aviso("Escolha a música."); return false; }
+  await pv("ccGuardar");
   if (ocupado.v) return false;
   ocupado.v = true; $("#storyboard").classList.add("ocupado");
   $("#sb-resumo").textContent = "montando o storyboard…";
@@ -1018,12 +1021,14 @@ function renderStoryboard() {
   const proibidos = (E.sb.visual || []).filter(v => v.nunca).length;
   const velho = desatualizado();
   const rampas = p.planos.filter(x => x.rampa > 1).length, zooms = p.planos.filter(x => x.zoom).length;
+  const cores = (E.sb.visual || []).filter(v => v.cor).length;
   $("#sb-resumo").innerHTML = (p.recorte ? `<span class="rec">✂ ${esc(p.recorte_nome || p.recorte)}</span> · ` : "")
     + `${esc(p.musica.split("\\").pop())} · ${fmtS(p.duracao)} · ${p.planos.length} planos · versão ${p.versao_montagem}`
     + (p.trecho?.descricao ? ` · <span title="onde o trecho da música começa e termina">${esc(p.trecho.descricao)}</span>` : "")
     + (rampas ? ` · speed ramp em ${rampas} plano${rampas > 1 ? "s" : ""}`
       : (p.opcoes?.rampa ?? 1) > 1 ? ` · <span title="a rampa só entra nas cenas mais calmas do voo, com material de sobra">speed ramp: nenhuma cena serviu</span>` : "")
     + (zooms ? ` · <span title="aproximação leve nos planos quase parados; mude no painel de cada plano">zoom lento em ${zooms}</span>` : "")
+    + (cores ? ` · <span title="cenas com ajuste de cor, look ou força próprios; mude no painel de cada plano">cor própria em ${cores}</span>` : "")
     + (trav ? ` · ${trav} travado${trav > 1 ? "s" : ""}` : "") + (p.editado ? " · editado à mão" : "")
     + (p.final ? ` · <span class="ok">gerado</span>` : "")
     + (proibidos ? ` · <span class="alerta" title="cenas marcadas ⛔ na triagem depois de montar: selecione o plano e troque a cena">${proibidos} plano${proibidos > 1 ? "s" : ""} com cena ⛔</span>` : "")
@@ -1051,7 +1056,7 @@ function renderStoryboard() {
         ${v.nunca ? '<span class="sb-nunca" title="cena marcada ⛔ nunca usar: troque este plano">⛔</span>' : ""}
       </div>
       <div class="sb-info"><b>${pl.cena}</b> <span class="mudo">${esc(v.curto || curto(pl.arquivo))}${v.manobra ? " · " + esc(v.manobra) : ""}</span>
-        <div class="mudo">${fmtS(pl.dur_saida)} · nota ${(+pl.nota).toFixed(1)}${pl.rampa > 1 ? " · rampa" : ""}${pl.zoom ? " · zoom" : ""}${pl.giro ? " · nivelado" : ""}${v.sumiu ? " · cena saiu da triagem" : ""}${v.nunca ? " · marcada ⛔" : ""}</div></div>`;
+        <div class="mudo">${fmtS(pl.dur_saida)} · nota ${(+pl.nota).toFixed(1)}${pl.rampa > 1 ? " · rampa" : ""}${pl.zoom ? " · zoom" : ""}${pl.giro ? " · nivelado" : ""}${v.cor ? ` · <span title="${esc(pv("ccResumo", v.cor) || "")}">cor própria</span>` : ""}${v.sumiu ? " · cena saiu da triagem" : ""}${v.nunca ? " · marcada ⛔" : ""}</div></div>`;
     arrastavel(el, $(".sb-img", el), pl.n, () => { pv("pvSelecionar", pl.n); pv("pvIrPlano", pl.n); });
     if (typeof PV !== "undefined") el.classList.toggle("sel", PV.sel === pl.n);
     box.appendChild(el);
@@ -1133,6 +1138,7 @@ $("#bt-regerar").onclick = () => {
 };
 // garante um storyboard atual antes de renderizar (monta se não houver ou se as opções mudaram sem edições)
 async function storyboardPronto() {
+  await pv("edDescarregar"); await pv("ccGuardar");   // o que você acabou de mexer e ainda não foi gravado
   const p = E.sb?.plano;
   if (!p) return montarStoryboard(false);
   if (!desatualizado()) return true;
@@ -1159,8 +1165,9 @@ $("#bt-gerar").onclick = async () => {
 };
 
 // ------------------------------------------------------------------ 5. takes
-$("#bt-takes").onclick = () => {
+$("#bt-takes").onclick = async () => {
   if (!exigeTriagem()) return;
+  await pv("ccGuardar");
   rodar("takes", { ...opcoesCor(), formato: $("#k-formato").value, uhd: $("#k-uhd").checked,
     normalizar: $("#k-normalizar").checked, recorte: E.recorte });
 };

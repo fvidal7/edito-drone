@@ -464,6 +464,13 @@ details.sb-previa { margin-top: 12px; background: none; border: 0; padding: 0; }
 .at-lista { border-collapse: collapse; margin: 10px 0; }
 .at-lista td { padding: 5px 14px 5px 0; }
 kbd { background: var(--painel2); border: 1px solid var(--borda); border-radius: 5px; padding: 1px 7px; font: inherit; font-size: 12.5px; }
+/* Etapa 8: cor de uma cena, no painel do plano */
+.pn-cor { margin: 10px 0 2px; background: none; }
+.pn-cor summary b { color: var(--texto); }
+.pn-cor-topo { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 12px; }
+.pn-cor .lk-campos { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px 20px; }
+.pn-cor > small { display: block; margin: 12px 0 4px; }
+.ajuste.desligado { opacity: .45; }
 /* Etapa 5: janela do enquadramento */
 #enquadrar { width: min(1100px, 96vw, 130vh); }
 #enquadrar.ocupado .eq-palco { cursor: progress; }

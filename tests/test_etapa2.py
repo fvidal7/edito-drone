@@ -135,7 +135,7 @@ class Etapa2(unittest.TestCase):
             self.assertIsNone(pc["proxy"])
             self.assertIsNotNone(previa.TABELAS.bytes(pc["cor"]))
         self.assertEqual(d["faltam"], ["take1.mp4", "take2.mp4"])
-        self.assertAlmostEqual(d["vinheta_look"], cor.LOOKS["dramatico"].vinheta)
+        self.assertEqual({pc["vinheta"] for pc in d["pecas"]}, {round(cor.LOOKS["dramatico"].vinheta, 4)})
         self.assertEqual(d["saida"], [180, 320])
         proxy.gerar(self.voo, "take2.mp4")
         d = previa.montar(self.voo, doc, None, com_marca=False, com_vinheta=False)

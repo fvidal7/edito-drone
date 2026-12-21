@@ -11,7 +11,7 @@ import os
 import time
 from pathlib import Path
 
-from . import cor, hiperlapse, midia, montagem, progresso, projeto, recortes, vertical
+from . import cor, cor_cena, hiperlapse, midia, montagem, progresso, projeto, recortes, vertical
 from .cor_preview import balanco_branco, carregar_triagem, gamas_normalizacao
 
 
@@ -59,6 +59,7 @@ def executar(pasta: Path, formato: str, ids: list[str] | None, trat: cor.Tratame
 
     hiperlapse.refazer_faltando(pasta, [c["arquivo"] for c in cenas])
     planos_v = vertical.carregar_planos(projeto.arq_enquadramento(pasta))
+    cores = cor_cena.ler(pasta)
     cache = pasta / midia.PASTA_SAIDA / "triagem" / "cache"
     gamas = gamas_normalizacao(doc["cenas"]) if normalizar else {}
     wbs = balanco_branco(doc["cenas"], cache) if normalizar else {}
@@ -81,7 +82,8 @@ def executar(pasta: Path, formato: str, ids: list[str] | None, trat: cor.Tratame
             pv = vertical.plano_da_cena(planos_v, c) or vertical.planejar(c, midia.probe(midia.caminho_take(pasta, c["arquivo"])), cache, "fixo")
         nome = f"{c['id']}_{Path(c['arquivo']).stem}_{'9x16' if em_916 else '16x9'}.mp4"
         q = q_v if em_916 else q_h
-        sig = montagem.assinatura(pasta, p, fmt, pv, trat, q, None, None)
+        trat_c = cor_cena.tratamento(trat, cor_cena.da_cena(cores, c))
+        sig = montagem.assinatura(pasta, p, fmt, pv, trat_c, q, None, None)
         destino = destino_dir / nome
         if feitos.get(nome) == sig and destino.is_file() and destino.stat().st_size:
             pulados += 1
@@ -90,7 +92,7 @@ def executar(pasta: Path, formato: str, ids: list[str] | None, trat: cor.Tratame
             tp = time.time()
             tmp = destino.with_name(destino.stem + montagem.SUFIXO_TMP + ".mp4")
             try:
-                montagem.renderizar_plano(pasta, p, fmt, pv, trat, tmp, [], q)
+                montagem.renderizar_plano(pasta, p, fmt, pv, trat_c, tmp, [], q)
                 os.replace(tmp, destino)
             finally:
                 tmp.unlink(missing_ok=True)
