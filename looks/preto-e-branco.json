@@ -1,0 +1,17 @@
+{
+  "titulo": "Preto e branco",
+  "descricao": "céu escuro e terra clara, como com filtro laranja",
+  "grupo": "suave",
+  "receita": {
+    "contraste": 45,
+    "altas": -15,
+    "saturacao": -100,
+    "vinheta": 25,
+    "cores": {
+      "azul": {"luz": -60},
+      "ciano": {"luz": -45},
+      "laranja": {"luz": 30},
+      "amarelo": {"luz": 15}
+    }
+  }
+}

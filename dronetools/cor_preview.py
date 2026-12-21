@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
-from . import cor, midia, perfil_cor
+from . import cor, midia, perfil_cor, projeto
 from .contato import BRANCO, CINZA, FUNDO, _fonte, _nome_curto
 from .projeto import carregar_triagem  # noqa: F401 — usado por outros módulos daqui
 
@@ -109,6 +109,55 @@ def escolher_amostras(cenas: list[dict], n: int) -> list[dict]:
         if c not in escolhidas:
             escolhidas.append(c)
     return sorted(escolhidas[:n], key=lambda c: (midia.chave_natural(c["arquivo"]), c["inicio"]))
+
+
+def quadros_variados(pasta: Path, n: int = 8) -> list[dict]:
+    """Até `n` quadros do voo o mais diferentes possível em luz e cor, para ver um look em situações variadas:
+    [{cena, arquivo, t}]. Sem triagem, o meio de alguns takes espalhados pelo voo."""
+    tri = projeto.ler_triagem(pasta) or {}
+    todas = [c for c in tri.get("cenas", []) if not c.get("nunca") and midia.caminho_take(pasta, c["arquivo"]).is_file()]
+    cenas = [c for c in todas if c.get("selecionada")] or todas
+    if not cenas:
+        videos = midia.listar_videos(pasta)
+        out = []
+        for v in videos[:: max(1, -(-len(videos) // n))][:n]:
+            try:
+                out.append({"cena": None, "arquivo": v.name, "t": round(midia.probe(v).duracao / 2, 2)})
+            except (midia.ErroMidia, OSError):
+                continue
+        return out
+    med = np.array([[float(c["metricas"].get(k) or 0) for k in ("brilho", "contraste", "cor", "kelvin")] for c in cenas])
+    med = (med - med.mean(0)) / np.maximum(med.std(0), 1e-6)
+    ordem = [max(range(len(cenas)), key=lambda i: float(cenas[i].get("nota") or 0))]
+    while len(ordem) < min(n, len(cenas)):
+        usados = {cenas[i]["arquivo"] for i in ordem}
+        dist = np.min([np.linalg.norm(med - med[i], axis=1) for i in ordem], axis=0)
+        dist = dist + [0.0 if c["arquivo"] in usados else 0.7 for c in cenas]   # de preferência, outro take
+        dist[ordem] = -1
+        ordem.append(int(np.argmax(dist)))
+    return [{"cena": cenas[i]["id"], "arquivo": cenas[i]["arquivo"],
+             "t": round((cenas[i]["inicio"] + cenas[i]["fim"]) / 2, 2)} for i in ordem]
+
+
+_trava_quadros = threading.Semaphore(3)
+
+
+def quadro_jpg(pasta: Path, arquivo: str, t: float, lado: int = 960) -> Path:
+    """Um quadro do take original (já em Rec.709) com `lado` px no lado maior, guardado em _saida/cor/quadros.
+    A data do take vai no nome: o vídeo de um hiperlapse pode ser refeito, e o quadro antigo não vale mais."""
+    info = midia.probe(midia.caminho_take(pasta, arquivo))
+    t = min(max(0.0, t), max(0.0, info.duracao - 0.2))
+    nome = f"{Path(arquivo).stem}_{round(t * 100)}_{perfil_cor.de(info)}_{int(info.caminho.stat().st_mtime)}.jpg"
+    destino = pasta / midia.PASTA_SAIDA / "cor" / "quadros" / nome
+    with _trava_quadros:
+        if not destino.is_file():
+            altura = round(lado * info.altura_exib / max(info.altura_exib, info.largura_exib) / 2) * 2
+            im = _quadro(info, t, None, altura)
+            destino.parent.mkdir(parents=True, exist_ok=True)
+            tmp = destino.with_suffix(f".{threading.get_ident()}.tmp")
+            im.save(tmp, "JPEG", quality=93, subsampling=0)
+            projeto.em_uso(lambda: tmp.replace(destino))
+    return destino
 
 
 def _quadro(info: midia.InfoVideo, t: float, cadeia: str | None, altura: int) -> Image.Image:
@@ -220,14 +269,16 @@ def executar(pasta: Path, looks: list[str] | None, lut: str | None, lut_intensid
         lut_pronta = cor.preparar_lut(origem, pasta / midia.PASTA_SAIDA / "luts")
         print(f"LUT: {origem.name} (intensidade {lut_intensidade:g})")
 
-    for n in looks or []:
-        if n not in cor.LOOKS:
-            raise midia.ErroMidia(f"look '{n}' não existe. Opções: {', '.join(cor.LOOKS)}")
-    nomes = looks or [n for n in cor.LOOKS if n != "neutro"]
+    nomes = looks or [n for n in cor.LOOKS if n != "neutro"]   # os outros: --look nome1,nome2 (ou a galeria da aba Cor)
     variantes: list[tuple[str, cor.Tratamento | None]] = [("original", None)]
     for n in nomes:
         # sem --look: presets puros + uma coluna só com a LUT; com --look: look + LUT combinados
-        t = cor.Tratamento(n, intensidade, lut_pronta if looks else None, lut_intensidade)
+        try:
+            t = cor.tratamento(n, intensidade)
+        except ValueError as e:
+            raise midia.ErroMidia(str(e))
+        if looks:
+            t.lut, t.lut_intensidade = lut_pronta, lut_intensidade
         variantes.append((t.rotulo(), t))
     if lut_pronta and not looks:
         t = cor.Tratamento("neutro", 1.0, lut_pronta, lut_intensidade)

@@ -1,0 +1,18 @@
+{
+  "titulo": "Filme",
+  "descricao": "pretos lavados e cores gastas, cara de película",
+  "grupo": "suave",
+  "receita": {
+    "contraste": 8,
+    "altas": -25,
+    "sombras": 10,
+    "saturacao": -18,
+    "pretos": 55,
+    "tom_sombras": {"matiz": 195, "forca": 14},
+    "tom_altas": {"matiz": 40, "forca": 22},
+    "cores": {
+      "azul": {"matiz": -15, "saturacao": -25},
+      "verde": {"matiz": -15, "saturacao": -25}
+    }
+  }
+}

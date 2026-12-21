@@ -1,0 +1,25 @@
+{
+  "titulo": "Fogo no céu",
+  "descricao": "pôr do sol laranja e vermelho, sombras roxas",
+  "grupo": "exagerado",
+  "receita": {
+    "exposicao": -8,
+    "contraste": 45,
+    "altas": -25,
+    "vibracao": 55,
+    "saturacao": 20,
+    "temperatura": 40,
+    "matiz": 25,
+    "tom_sombras": {"matiz": 275, "forca": 45},
+    "tom_altas": {"matiz": 24, "forca": 70},
+    "vinheta": 30,
+    "cores": {
+      "laranja": {"matiz": -13, "saturacao": 45},
+      "amarelo": {"matiz": -23, "saturacao": 45, "luz": -5},
+      "vermelho": {"saturacao": 30},
+      "azul": {"matiz": 25, "luz": -20},
+      "ciano": {"matiz": 30, "saturacao": -10, "luz": -10},
+      "verde": {"matiz": -18, "saturacao": -25, "luz": -15}
+    }
+  }
+}

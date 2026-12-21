@@ -2025,7 +2025,7 @@ def assinatura(pasta: Path, p: Plano, fmt: Formato, pv: dict | None, trat: cor.T
         **({"fator": round(p.fator, 4), "fps": list(fps)} if p.fator < 0.999 or fps != (FPS_NUM, FPS_DEN) else {}),
         "gama": round(p.gama, 4), "fmt": [fmt.largura, fmt.altura], "lado": lado_maior,
         "pv": {k: pv.get(k) for k in ("modo", "x", "pontos")} if pv else None,
-        "cor": [trat.look, trat.intensidade, lut] if trat else None,
+        "cor": [trat.look, trat.intensidade, lut, *([trat.cubo.name] if trat.cubo else [])] if trat else None,
         "enc": [enc_args[0], enc_args[1], enc_args[2]], "extras": extras,
     }
     perfil = perfil_cor.de(midia.probe(midia.caminho_take(pasta, p.arquivo))) if _dez_bits_ou_hlg(midia.caminho_take(pasta, p.arquivo)) else "normal"

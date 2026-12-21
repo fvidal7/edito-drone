@@ -1,0 +1,17 @@
+{
+  "titulo": "Tropical",
+  "descricao": "claro e fresco: mar e céu puxados para o turquesa",
+  "grupo": "suave",
+  "receita": {
+    "exposicao": 12,
+    "contraste": 15,
+    "sombras": 25,
+    "vibracao": 25,
+    "temperatura": 8,
+    "cores": {
+      "azul": {"matiz": -15, "saturacao": 5, "luz": 10},
+      "ciano": {"matiz": -9, "saturacao": 20, "luz": 12},
+      "verde": {"matiz": -7, "saturacao": 10, "luz": 5}
+    }
+  }
+}

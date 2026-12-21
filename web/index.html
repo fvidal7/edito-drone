@@ -96,7 +96,7 @@
   <section class="aba" id="aba-cor">
     <header>
       <h1>Cor</h1>
-      <p>O look escolhido aqui é usado em todos os vídeos gerados.</p>
+      <p>As miniaturas são do seu voo. O look escolhido vale para todos os vídeos gerados dele.</p>
     </header>
     <div class="perfil-cor">
       <label class="inline" title="D-Log M e HLG saem lavados de propósito: antes do look passam pela conversão para Rec.709 (D-Log M: a LUT oficial da DJI)">Perfil de cor do voo
@@ -108,17 +108,44 @@
         </select></label>
       <span id="c-perfil-info" class="mudo"></span>
     </div>
-    <div class="cartoes" id="looks"></div>
-    <div class="grade-campos">
-      <label><span>Intensidade do look <output id="o-intensidade">1.0</output></span>
-        <input type="range" id="c-intensidade" min="0" max="1.5" step="0.1" value="1"></label>
-      <label>LUT (opcional)<select id="c-lut"><option value="">nenhuma</option></select></label>
-      <label><span>Mistura da LUT <output id="o-lut">0.7</output></span>
-        <input type="range" id="c-lut_intensidade" min="0.1" max="1" step="0.05" value="0.7"></label>
-    </div>
-    <div class="barra">
-      <button id="bt-comparar-looks" class="pri">Comparar todos os looks</button>
-      <button id="bt-antes-depois" class="sec">Clipe antes/depois do look escolhido</button>
+    <div class="cor-grade">
+      <div class="cor-ver">
+        <div class="cor-tela" id="cor-tela">
+          <canvas id="cor-canvas" width="540" height="960"></canvas>
+          <span id="cor-selo" class="cor-selo" hidden>original</span>
+          <div id="cor-msg" class="cor-msg">abrindo o quadro…</div>
+        </div>
+        <div id="cor-cenas" class="cor-cenas" aria-label="Outras cenas do voo com este look"></div>
+        <div class="cor-linha">
+          <b id="cor-nome"></b><span class="espaco"></span>
+          <button id="bt-ver-original" class="sec mini" title="segure para comparar; segurar a imagem faz o mesmo">Segure: original</button>
+        </div>
+        <div id="cor-forca">
+          <label class="ajuste"><span>Intensidade do look <output id="o-intensidade">1.0</output></span>
+            <input type="range" id="c-intensidade" min="0" max="1.5" step="0.1" value="1"></label>
+          <label class="ajuste" id="l-lut"><span>Mistura da LUT <output id="o-lut">0.7</output></span>
+            <input type="range" id="c-lut_intensidade" min="0.1" max="1" step="0.05" value="0.7"></label>
+        </div>
+      </div>
+      <div id="cor-escolha">
+        <div class="barra">
+          <button id="bt-look-novo" class="pri">Criar um look a partir deste</button>
+          <button id="bt-look-editar" class="sec">Editar</button>
+          <button id="bt-look-apagar" class="perigo">Apagar</button>
+          <button id="bt-look-cube" class="sec" title="para usar o look em outro programa (DaVinci, Premiere…)">Exportar .cube</button>
+          <button id="bt-antes-depois" class="sec" title="um trecho de 6 s do voo, metade sem o look e metade com ele">Clipe antes/depois</button>
+        </div>
+        <div id="cor-galeria"></div>
+      </div>
+      <div id="cor-criador" hidden>
+        <div class="cor-linha">
+          <input id="lk-titulo" maxlength="40" placeholder="nome do look" aria-label="Nome do look">
+          <button id="lk-salvar" class="pri">Salvar look</button>
+          <button id="lk-zerar" class="sec">Zerar tudo</button>
+          <button id="lk-cancelar" class="sec">Cancelar</button>
+        </div>
+        <div id="lk-ajustes"></div>
+      </div>
     </div>
     <div id="res-cor"></div>
   </section>
@@ -499,6 +526,7 @@
 <div id="aviso" class="oculto"></div>
 
 <script src="/web/app.js"></script>
+<script src="/web/cor.js"></script>
 <script src="/web/previa.js"></script>
 <script src="/web/estilos.js"></script>
 <script src="/web/enquadrar.js"></script>

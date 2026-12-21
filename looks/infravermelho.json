@@ -1,0 +1,18 @@
+{
+  "titulo": "Infravermelho",
+  "descricao": "a vegetação vira rosa, como em filme infravermelho",
+  "grupo": "exagerado",
+  "receita": {
+    "contraste": 30,
+    "exposicao": 5,
+    "vibracao": 25,
+    "tom_altas": {"matiz": 330, "forca": 15},
+    "cores": {
+      "verde": {"matiz": -84, "saturacao": 70, "luz": 25},
+      "amarelo": {"matiz": -56, "saturacao": 60, "luz": 25},
+      "laranja": {"matiz": -23, "luz": 10},
+      "ciano": {"matiz": 9, "saturacao": 20, "luz": -10},
+      "azul": {"matiz": -13, "saturacao": 10, "luz": -20}
+    }
+  }
+}

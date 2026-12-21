@@ -1,0 +1,21 @@
+{
+  "titulo": "Caribe",
+  "descricao": "mar turquesa aceso, areia clara; para praia de sol",
+  "grupo": "exagerado",
+  "receita": {
+    "exposicao": 14,
+    "contraste": 25,
+    "sombras": 35,
+    "altas": -10,
+    "vibracao": 45,
+    "saturacao": 10,
+    "temperatura": 6,
+    "tom_sombras": {"matiz": 190, "forca": 18},
+    "cores": {
+      "azul": {"matiz": -21, "saturacao": 30, "luz": 25},
+      "ciano": {"matiz": -16, "saturacao": 45, "luz": 45},
+      "verde": {"matiz": 8, "saturacao": 25},
+      "laranja": {"matiz": 8, "saturacao": -5, "luz": 15}
+    }
+  }
+}

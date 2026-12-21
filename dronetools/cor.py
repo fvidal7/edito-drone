@@ -1,4 +1,7 @@
-"""Etapa 2 — cor: looks nomeados (eq/curves/colorbalance), LUT .cube opcional e normalização leve.
+"""Etapa 2 — cor: looks nomeados, LUT .cube opcional e normalização leve.
+
+Os três looks mais antigos (natural, quente, dramatico) são filtros do ffmpeg (eq/curves/colorbalance); os outros,
+do programa ou criados na aba Cor, são receitas que viram uma LUT (looks.py).
 
 O núcleo é `cadeia_cor()`, que devolve um trecho de filtergraph do ffmpeg (1 entrada, 1 saída)
 usado pelas etapas de render. Aplique-o DEPOIS de recortar/redimensionar: o resultado é igual e
@@ -7,13 +10,15 @@ fica muito mais rápido que tratar o 4K inteiro.
 from __future__ import annotations
 
 import math
+import os
 import re
 import shutil
+import threading
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import config
+from . import config, projeto
 
 
 def pasta_luts() -> Path:
@@ -47,17 +52,30 @@ S_SUAVE = ((0, 0), (0.25, 0.235), (0.5, 0.5), (0.75, 0.765), (1, 1))
 S_FORTE = ((0, 0.01), (0.2, 0.165), (0.5, 0.5), (0.8, 0.84), (1, 0.99))
 
 LOOKS: dict[str, Look] = {
-    "neutro": Look("sem look (só LUT/normalização, se pedidos)"),
+    "neutro": Look("a cor como saiu da câmera"),
     "natural": Look("leve: um pouco mais de contraste e saturação", contraste=1.03, saturacao=1.10,
                     curva=S_SUAVE),
-    "quente": Look("golden hour: tons quentes, sombras levemente âmbar", contraste=1.04, saturacao=1.12,
+    "quente": Look("tons quentes, sombras levemente âmbar", contraste=1.04, saturacao=1.12,
                    curva=S_SUAVE,
                    balanco=dict(rs=0.02, bs=-0.03, rm=0.04, gm=0.01, bm=-0.04, rh=0.03, bh=-0.04)),
-    "dramatico": Look("contraste forte, sombras frias e altas quentes (teal & orange), vinheta",
+    "dramatico": Look("contraste forte, sombras frias e bordas escuras",
                       contraste=1.06, saturacao=1.05, gama=0.97, curva=S_FORTE,
                       balanco=dict(rs=-0.04, gs=0.01, bs=0.05, rh=0.05, gh=0.01, bh=-0.05),
                       vinheta=0.3),
 }
+
+
+def nomes_looks() -> list[str]:
+    """Todos os looks que valem, na ordem da tela."""
+    from . import looks
+
+    return [*LOOKS, *(i["nome"] for i in looks.listar() if not i["erro"])]
+
+
+def look_existe(nome) -> bool:
+    from . import looks
+
+    return isinstance(nome, str) and (nome in LOOKS or looks.obter(nome) is not None)
 
 
 def _f(x: float) -> str:
@@ -122,7 +140,10 @@ def preparar_lut(lut: Path, dir_saida: Path) -> Path:
     dir_saida.mkdir(parents=True, exist_ok=True)
     destino = dir_saida / f"{slug(lut.stem) or 'lut'}.cube"
     if not destino.exists() or destino.stat().st_size != lut.stat().st_size:
-        shutil.copyfile(lut, destino)
+        # num temporário e troca: outro pedido da galeria pode estar lendo a mesma LUT
+        tmp = destino.with_suffix(f".{os.getpid()}_{threading.get_ident()}.tmp")
+        shutil.copyfile(lut, tmp)
+        projeto.em_uso(lambda: os.replace(tmp, destino))
     return destino
 
 
@@ -198,6 +219,8 @@ class Tratamento:
     intensidade: float = 1.0
     lut: Path | None = None           # já preparada (nome ASCII)
     lut_intensidade: float = 0.7
+    cubo: Path | None = None          # look por receita: a LUT dele, já na intensidade pedida (looks.cubo)
+    vinheta: float = 0.0              # ...e o ângulo do escurecimento das bordas, também com a intensidade
 
     def rotulo(self) -> str:
         partes = [] if self.look == "neutro" and self.lut else [self.look]
@@ -214,14 +237,24 @@ def tratamento(look: str | None, intensidade: float = 1.0, lut: str | None = Non
     copiada para `dir_luts` com nome simples (o ffmpeg engasga com acentos). Erro em ValueError."""
     if not look and not lut:
         return None
+    from . import looks
+
     look = look or "neutro"
+    receita = None
     if look not in LOOKS:
-        raise ValueError(f"look '{look}' não existe. Opções: {', '.join(LOOKS)}")
+        item = looks.obter(look)
+        if item is None:
+            raise ValueError(f"look '{look}' não existe. Opções: {', '.join(nomes_looks())}")
+        receita = item["receita"]
     pronta = None
     if lut:
         origem = resolver_lut(lut)
         pronta = preparar_lut(origem, dir_luts) if dir_luts is not None else origem
-    return Tratamento(look, float(intensidade), pronta, float(lut_intensidade))
+    k = float(intensidade)
+    if receita is None:
+        return Tratamento(look, k, pronta, float(lut_intensidade))
+    return Tratamento(look, k, pronta, float(lut_intensidade), looks.cubo(look, receita, k) if k else None,
+                      looks.angulo_vinheta(receita, k))
 
 
 _contador = 0
@@ -229,9 +262,14 @@ _contador = 0
 
 def vinheta_de(t: Tratamento | None) -> float:
     """Ângulo do filtro vignette do look (0 = sem), já com a intensidade."""
-    if t is None or t.look not in LOOKS:
+    if t is None:
         return 0.0
-    return LOOKS[t.look].vinheta * t.intensidade
+    return LOOKS[t.look].vinheta * t.intensidade if t.look in LOOKS else t.vinheta
+
+
+def _filtros_receita(t: Tratamento, vinheta: bool) -> list[str]:
+    rgb = [f"lut3d=file={escapar_caminho(t.cubo)}:interp=tetrahedral"] if t.cubo else []
+    return rgb + ([f"vignette=angle={_f(t.vinheta)}"] if t.vinheta and vinheta else [])
 
 
 def cadeia_cor(t: Tratamento | None, gama_cena: float = 1.0, pix_fmt: str = "yuv420p",
@@ -241,9 +279,14 @@ def cadeia_cor(t: Tratamento | None, gama_cena: float = 1.0, pix_fmt: str = "yuv
     Entrada em YUV (do arquivo), saída em `pix_fmt` BT.709. `t` None = sem look nem LUT. `vinheta` False: sem
     o escurecimento das bordas (a tabela de cor da prévia ao vivo)."""
     global _contador
-    if t is not None and t.look not in LOOKS:
-        raise ValueError(f"look '{t.look}' não existe. Opções: {', '.join(LOOKS)}")
-    yuv, rgb = _filtros_look(LOOKS[t.look], t.intensidade, vinheta) if t else ([], [])
+    if t is None:
+        yuv, rgb = [], []
+    elif t.look in LOOKS:
+        yuv, rgb = _filtros_look(LOOKS[t.look], t.intensidade, vinheta)
+    elif t.cubo or not t.intensidade:
+        yuv, rgb = [], _filtros_receita(t, vinheta)
+    else:       # Tratamento feito à mão com um look por receita: falta a LUT que `tratamento` prepara
+        raise ValueError(f"look '{t.look}' não existe ou veio sem a LUT dele. Opções: {', '.join(nomes_looks())}")
     if abs(gama_cena - 1) > 1e-3:
         yuv.insert(0, f"eq=gamma={_f(gama_cena)}")
     lut = t.lut if t and t.lut and t.lut_intensidade > 0 else None

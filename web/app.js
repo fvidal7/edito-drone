@@ -107,7 +107,7 @@ async function carregarVoo() {
   E.recorte = guardado("recorte:" + E.pasta, "");
   renderRecortes();
   renderTriagem(); renderHiperlapses(); renderCorRes(); renderFinais(); renderLugares();
-  E.perfil = null; if ($("#aba-cor").classList.contains("ativa")) carregarPerfil();
+  E.perfil = null; corVooNovo(); if ($("#aba-cor").classList.contains("ativa")) abrirCor();
   carregarStoryboard();
   if ($("#aba-vertical").classList.contains("ativa")) carregarVertical();
 }
@@ -132,8 +132,8 @@ function aplicarProjeto(p) {
   }
   $("#c-perfil").value = p.perfil_cor || "auto";
   // a cor gravada neste voo; num voo sem cor, a do estilo em que ele abre (e não a do voo aberto antes)
-  E.cor = p.cor ? { ...COR_PADRAO, ...p.cor } : corDoEstilo(est);
-  if ($("#looks").children.length) sincronizarCor();  // antes de montar a aba, montarCor sincroniza
+  E.cor = p.cor ? corQueExiste({ ...COR_PADRAO, ...p.cor }, true) : corDoEstilo(est);
+  sincronizarCor();
   analisarMusica();
 }
 // os ajustes esperam 400 ms para irem juntos; cada lote pertence a um voo, e trocar de voo envia o lote na hora
@@ -163,7 +163,7 @@ $$("#passos button").forEach(b => b.onclick = () => {
   if (b.dataset.aba === "vertical") carregarVertical();
   if (b.dataset.aba === "finais") renderFinais();
   if (b.dataset.aba === "montar") carregarStoryboard();
-  if (b.dataset.aba === "cor") carregarPerfil();
+  if (b.dataset.aba === "cor") abrirCor();
   if (b.dataset.aba === "config") carregarConfig();
 });
 
@@ -594,96 +594,6 @@ $("#editor").addEventListener("keydown", ev => {
   if (ev.key === "ArrowRight") { ev.preventDefault(); vizinha(1); }
   if (ev.key === " ") { ev.preventDefault(); $("#ed-play").click(); }
 });
-
-// ------------------------------------------------------------------ 2. cor
-function montarCor() {
-  const box = $("#looks");
-  const nomes = { neutro: "Sem look", natural: "Natural", quente: "Quente", dramatico: "Dramático" };
-  for (const [k, desc] of Object.entries(E.inicio.looks)) {
-    const b = document.createElement("button");
-    b.dataset.look = k;
-    b.innerHTML = `<b>${nomes[k] || k}</b><span>${desc}</span>`;
-    b.onclick = () => { E.cor.look = k; salvarCor(); };
-    box.appendChild(b);
-  }
-  const sel = $("#c-lut");
-  for (const l of E.inicio.luts) sel.add(new Option(l.nome + (l.log ? "  (D-Log — não usar em perfil Normal)" : ""), l.nome));
-  sincronizarCor();
-  $("#c-intensidade").oninput = e => { E.cor.intensidade = +e.target.value; salvarCor(); };
-  $("#c-lut").onchange = e => { E.cor.lut = e.target.value; salvarCor(); };
-  $("#c-lut_intensidade").oninput = e => { E.cor.lut_intensidade = +e.target.value; salvarCor(); };
-  atualizarCor();
-}
-function sincronizarCor() {
-  $("#c-intensidade").value = E.cor.intensidade;
-  $("#c-lut").value = E.cor.lut;
-  $("#c-lut_intensidade").value = E.cor.lut_intensidade;
-  atualizarCor();
-}
-function salvarCor() {
-  salvarProjeto({ cor: { ...E.cor } });
-  atualizarCor();
-  pv("pvAtualizar", { atraso: 250 });   // o look e a LUT aparecem na hora na prévia
-}
-function atualizarCor() {
-  $$("#looks button").forEach(b => b.classList.toggle("ativo", b.dataset.look === E.cor.look));
-  $("#o-intensidade").textContent = (+E.cor.intensidade).toFixed(1);
-  $("#o-lut").textContent = (+E.cor.lut_intensidade).toFixed(2);
-  $("#c-lut_intensidade").disabled = !E.cor.lut;
-  const look = E.cor.look === "neutro" ? "sem look" : `${E.cor.look} ${(+E.cor.intensidade).toFixed(1)}`;
-  pv("mostrarEstilo");
-  $("#resumo-cor").innerHTML = `<b>Cor dos vídeos</b><br>${look}${E.cor.lut ? `<br>LUT ${esc(E.cor.lut)} ${(+E.cor.lut_intensidade).toFixed(2)}` : ""}`;
-}
-// perfil de cor do voo (Normal / D-Log M / HLG): detectado por take; dá para forçar no voo
-async function carregarPerfil() {
-  const info = $("#c-perfil-info");
-  if (!E.pasta) { info.textContent = ""; return; }
-  info.textContent = "conferindo os takes…";
-  try {
-    const r = await api(`/api/perfil?pasta=${enc(E.pasta)}`);
-    E.perfil = r;
-    const det = Object.entries(r.detectado).map(([k, n]) => `${n} ${r.nomes[k] || k}`).join(", ") || "nenhum take";
-    const usaLog = r.forcado ? r.forcado === "dlogm" : !!r.detectado.dlogm;
-    info.innerHTML = `detectado: ${esc(det)}`
-      + (usaLog ? (r.lut_dlogm ? ` · LUT D-Log M: ${esc(r.lut_dlogm.split("\\").pop())}`
-        : ` · <span class="alerta">falta a LUT oficial D-Log M → Rec.709 (Configurações)</span>`) : "")
-      + ((r.forcado || r.detectado.dlogm || r.detectado.hlg) ? " · a conversão vem antes do look; LUTs “D-Log” da lista não são necessárias" : "");
-  } catch (e) { info.textContent = e.message; }
-}
-$("#c-perfil").onchange = e => {
-  salvarProjeto({ perfil_cor: e.target.value });
-  aviso("Perfil de cor do voo mudado. Rode a triagem de novo para as notas e miniaturas usarem a imagem convertida "
-    + "(os takes que mudaram são reanalisados; suas escolhas ficam).", "info", 8000);
-  setTimeout(carregarPerfil, 600);
-};
-function opcoesCor() {
-  const o = {};
-  if (E.cor.look !== "neutro" || E.cor.lut) { o.look = E.cor.look; o.intensidade = E.cor.intensidade; }
-  if (E.cor.lut) { o.lut = E.cor.lut; o.lut_intensidade = E.cor.lut_intensidade; }
-  return o;
-}
-$("#bt-comparar-looks").onclick = () => {
-  if (!exigeTriagem()) return;
-  const o = {};
-  if (E.cor.lut) { o.lut = E.cor.lut; o.lut_intensidade = E.cor.lut_intensidade; }
-  rodar("cor", o, carregarVoo);
-};
-$("#bt-antes-depois").onclick = () => {
-  if (!exigeTriagem()) return;
-  const c = opcoesCor();
-  rodar("cor", { looks: c.look || "neutro", intensidade: c.intensidade, lut: c.lut, lut_intensidade: c.lut_intensidade,
-    antes_depois: true }, carregarVoo);
-};
-function renderCorRes() {
-  const box = $("#res-cor");
-  const lista = E.voo?.cor || [];
-  const img = lista.find(f => f.nome.endsWith(".jpg"));
-  const vid = lista.find(f => f.nome.endsWith(".mp4"));
-  if (!img && !vid) { box.innerHTML = ""; return; }
-  box.innerHTML = `<div class="resultado">
-    ${vid ? `<div><div class="mudo">${esc(vid.nome)}</div><video class="v169" src="${arq(vid.rel, vid.mtime)}" controls loop muted></video></div>` : ""}
-    ${img ? `<div><div class="mudo">${esc(img.nome)}</div><img src="${arq(img.rel, img.mtime)}"></div>` : ""}</div>`;
-}
 
 // ------------------------------------------------------------------ 3. recorte 9:16
 const FRAC = (2160 * 9 / 16) / 3840;  // largura do recorte / largura do quadro
@@ -1581,5 +1491,5 @@ function acompanhar(j) {
 $("#bt-log").onclick = () => $("#tarefa-log").classList.toggle("oculto");
 $("#bt-cancelar").onclick = () => api("/api/job/cancelar", {});
 
-// depois dos outros arquivos (previa.js, estilos.js, editar.js)
+// depois dos outros arquivos (cor.js, previa.js, estilos.js, editar.js)
 document.addEventListener("DOMContentLoaded", () => iniciar().catch(e => aviso(e.message)));

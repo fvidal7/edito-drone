@@ -1,0 +1,17 @@
+{
+  "titulo": "Tempestade",
+  "descricao": "quase sem cor, contraste alto e nuvens pesadas",
+  "grupo": "suave",
+  "receita": {
+    "exposicao": -12,
+    "contraste": 45,
+    "altas": -35,
+    "saturacao": -40,
+    "temperatura": -15,
+    "tom_sombras": {"matiz": 215, "forca": 16},
+    "vinheta": 35,
+    "cores": {
+      "laranja": {"saturacao": 20}
+    }
+  }
+}

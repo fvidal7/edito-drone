@@ -1,0 +1,17 @@
+{
+  "titulo": "Vívido",
+  "descricao": "cores estouradas e sombras abertas; serve para quase tudo",
+  "grupo": "exagerado",
+  "receita": {
+    "contraste": 30,
+    "sombras": 45,
+    "altas": -45,
+    "vibracao": 75,
+    "saturacao": 15,
+    "cores": {
+      "azul": {"matiz": -7, "saturacao": 10, "luz": -12},
+      "verde": {"matiz": 7, "saturacao": 15, "luz": 5},
+      "laranja": {"saturacao": 10, "luz": 5}
+    }
+  }
+}

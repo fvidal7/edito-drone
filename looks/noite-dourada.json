@@ -1,0 +1,22 @@
+{
+  "titulo": "Noite dourada",
+  "descricao": "azul profundo com as luzes da cidade em ouro",
+  "grupo": "exagerado",
+  "receita": {
+    "exposicao": -28,
+    "contraste": 55,
+    "altas": 5,
+    "vibracao": 25,
+    "temperatura": -20,
+    "tom_sombras": {"matiz": 222, "forca": 70},
+    "tom_altas": {"matiz": 40, "forca": 45},
+    "vinheta": 45,
+    "cores": {
+      "azul": {"saturacao": 30, "luz": -25},
+      "ciano": {"matiz": 20, "saturacao": 15, "luz": -25},
+      "verde": {"matiz": 22, "saturacao": -50, "luz": -30},
+      "amarelo": {"matiz": -16, "saturacao": 75, "luz": 20},
+      "laranja": {"matiz": 8, "saturacao": 75, "luz": 20}
+    }
+  }
+}

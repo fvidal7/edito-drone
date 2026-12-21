@@ -106,7 +106,8 @@ class _Tabelas:
         if trat and trat.lut:
             st = trat.lut.stat()
             lut = [str(trat.lut), st.st_size, st.st_mtime_ns]
-        desc = [asdict(trat) | {"lut": lut} if trat else None, round(float(gama), 4),
+        # a vinheta não entra na tabela: ela é aplicada à parte
+        desc = [asdict(trat) | {"lut": lut, "vinheta": 0} if trat else None, round(float(gama), 4),
                 [round(float(v), 4) for v in wb] if not cor.neutro(wb) else None, TAM_TABELA]
         k = hashlib.sha1(json.dumps(desc, default=str).encode()).hexdigest()[:20]
         with self._trava:

@@ -6,6 +6,7 @@ Os vídeos originais nunca são escritos.
 """
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
@@ -348,7 +349,7 @@ def arquivo():
 
 @app.get("/api/inicio")
 def api_inicio():
-    from dronetools import montagem, titulo
+    from dronetools import looks, montagem, titulo
 
     pasta_luts, pasta_voos = cor.pasta_luts(), config.pasta_voos()
     luts = [p.stem for p in sorted(pasta_luts.glob("*.cube"))] if pasta_luts.is_dir() else []
@@ -363,7 +364,7 @@ def api_inicio():
                     voos.append({"pasta": str(d), "nome": d.relative_to(pasta_voos).as_posix(), "videos": n,
                                  "hiperlapses": hls, "triado": projeto.foi_triado(d)})
     return jsonify({
-        "looks": {k: v.descricao for k, v in cor.LOOKS.items()},
+        "looks": looks.para_a_tela(),
         "luts": [{"nome": n, "log": cor.lut_parece_log(Path(n))} for n in luts],
         "voos": voos,
         "encoder_h264": midia.escolher_encoder("h264"),
@@ -427,7 +428,8 @@ def api_voo():
     comparacoes = []
     if (saida / "cor").is_dir():
         for f in sorted((saida / "cor").glob("*"), key=lambda f: -f.stat().st_mtime):
-            comparacoes.append({"nome": f.name, "rel": _rel(pasta, f), "mtime": f.stat().st_mtime})
+            if f.is_file():     # quadros\ são da galeria de looks
+                comparacoes.append({"nome": f.name, "rel": _rel(pasta, f), "mtime": f.stat().st_mtime})
     return jsonify({
         "avisos": avisos,
         "pasta": str(pasta), "nome": pasta.name,
@@ -956,12 +958,114 @@ def api_plano_sugestoes():
     return jsonify({"cenas": lista})
 
 
+# --------------------------------------------------------------------------- cor: galeria e criador de looks
+
+def _tabela_cor(dados: bytes, vinheta: float):
+    r = app.response_class(dados, mimetype="application/octet-stream")
+    r.headers["X-Vinheta"] = f"{vinheta:.4f}"
+    r.headers["Cache-Control"] = "no-store"     # a página guarda as que usa
+    return r
+
+
+@app.get("/api/cor/quadros")
+def api_cor_quadros():
+    """Quadros variados do voo para a galeria de looks (cor_preview.quadros_variados)."""
+    from dronetools import cor_preview
+
+    return jsonify({"quadros": [{**q, "curto": midia.nome_curto(q["arquivo"])}
+                                for q in cor_preview.quadros_variados(_pasta(request.args.get("pasta")))]})
+
+
+@app.get("/api/cor/quadro")
+def api_cor_quadro():
+    """Um quadro do take original, sem look (JPEG, 960 px no lado maior)."""
+    from dronetools import cor_preview
+
+    pasta = _pasta(request.args.get("pasta"))
+    nome = Path(request.args.get("arquivo", "")).name
+    if not nome or not midia.caminho_take(pasta, nome).is_file():
+        abort(404, "take não encontrado")
+    try:
+        t = float(request.args.get("t", 0))
+    except ValueError:
+        abort(400, "instante inválido")
+    return send_file(cor_preview.quadro_jpg(pasta, nome, t), conditional=True, max_age=0)
+
+
+@app.get("/api/cor/tabela")
+def api_cor_tabela():
+    """A tabela de cor (bytes RGB, 25³) de um look, com ou sem LUT, pela mesma conta do render."""
+    from dronetools import looks, previa
+
+    a = request.args
+    trat = _tratamento_da_tela(None, a)
+    item = looks.obter(trat.look) if trat and not trat.lut else None
+    if item:    # look por receita sozinho: a conta direta, sem passar pelo ffmpeg
+        dados = _bytes_tabela(item["receita"], trat.intensidade)
+    else:
+        dados = previa.TABELAS.bytes(previa.TABELAS.chave(trat, 1.0, None))
+    return _tabela_cor(dados, cor.vinheta_de(trat))
+
+
+def _bytes_tabela(receita: dict, intensidade: float = 1.0) -> bytes:
+    from dronetools import looks, previa
+
+    return (looks.tabela(receita, previa.TAM_TABELA, intensidade) * 255 + 0.5).astype("uint8").tobytes()
+
+
+@app.post("/api/cor/receita")
+def api_cor_receita():
+    """A tabela de cor do look que está sendo criado, a cada controle mexido (nada é gravado)."""
+    from dronetools import looks
+
+    r, erros = looks.normalizar((request.get_json() or {}).get("receita"))
+    if erros:
+        abort(422, "; ".join(erros))
+    return _tabela_cor(_bytes_tabela(r), looks.angulo_vinheta(r))
+
+
+@app.post("/api/cor/look")
+def api_cor_look():
+    """Salva um look criado na tela. `substituir`: o look seu que estava sendo editado."""
+    from dronetools import looks
+
+    d = request.get_json() or {}
+    nome = looks.salvar(d.get("titulo"), d.get("receita"), str(d.get("descricao") or "")[:120], d.get("substituir") or None)
+    return jsonify({"nome": nome, "looks": looks.para_a_tela()})
+
+
+@app.post("/api/cor/look/apagar")
+def api_cor_look_apagar():
+    from dronetools import looks
+
+    looks.apagar(str((request.get_json() or {}).get("nome") or ""))
+    return jsonify({"looks": looks.para_a_tela(), "estilos": _estilos()["estilos"]})
+
+
+@app.get("/api/cor/look/cube")
+def api_cor_look_cube():
+    """O look como arquivo .cube, para baixar e usar em outro programa."""
+    from dronetools import looks
+
+    try:
+        k = min(2.0, max(0.0, float(request.args.get("intensidade") or 1)))
+    except ValueError:
+        abort(400, "intensidade inválida")
+    titulo, txt = looks.cube_do_look(str(request.args.get("nome") or ""), k)
+    arq = re.sub(r'[<>:"/\\|?*]', "", titulo).strip() or "look"
+    return send_file(io.BytesIO(txt.encode("ascii")), mimetype="application/octet-stream", as_attachment=True,
+                     download_name=f"{arq}.cube")
+
+
 # --------------------------------------------------------------------------- prévia ao vivo
 
-def _tratamento_da_tela(pasta: Path, a) -> "cor.Tratamento | None":
+def _tratamento_da_tela(pasta: Path | None, a) -> "cor.Tratamento | None":
+    from dronetools import looks
+
     try:
         return cor.tratamento(a.get("look") or None, float(a.get("intensidade") or 1.0), a.get("lut") or None,
-                              float(a.get("lut_intensidade") or 0.7), pasta / midia.PASTA_SAIDA / "luts")
+                              float(a.get("lut_intensidade") or 0.7),
+                              pasta / midia.PASTA_SAIDA / "luts" if pasta else looks.PASTA_CACHE / "luts")
     except ValueError as e:
         abort(422, str(e))
 

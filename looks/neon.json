@@ -1,0 +1,25 @@
+{
+  "titulo": "Neon",
+  "descricao": "noite de cyberpunk: sombras azuis e luzes rosa",
+  "grupo": "exagerado",
+  "receita": {
+    "exposicao": -22,
+    "contraste": 60,
+    "altas": -10,
+    "vibracao": 60,
+    "saturacao": 15,
+    "temperatura": -30,
+    "matiz": 30,
+    "tom_sombras": {"matiz": 205, "forca": 75},
+    "tom_altas": {"matiz": 315, "forca": 75},
+    "vinheta": 45,
+    "cores": {
+      "azul": {"matiz": -15, "saturacao": 40, "luz": -15},
+      "ciano": {"saturacao": 45},
+      "verde": {"matiz": 47, "luz": -20},
+      "amarelo": {"matiz": -57, "saturacao": 60, "luz": 5},
+      "laranja": {"matiz": -45, "saturacao": 65, "luz": 5},
+      "vermelho": {"matiz": -32, "saturacao": 50, "luz": 5}
+    }
+  }
+}

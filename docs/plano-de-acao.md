@@ -1,8 +1,9 @@
 # Edito Drone — plano de ação
 
 > 13/12/2026. Reúne num plano só tudo o que a análise de estilo e interface encontrou.
-> **Situação (20/12/2026):** Etapa 1 pronta e testada (1.0 a 1.14). Etapas 2 a 5 feitas e medidas em cópias
-> (resultados no fim de cada uma); falta o seu teste das quatro num vídeo de verdade.
+> **Situação (21/12/2026):** Etapa 1 pronta e testada (1.0 a 1.14). Etapas 2 a 5 feitas e medidas em cópias
+> (resultados no fim de cada uma); falta o seu teste das quatro num vídeo de verdade. Etapa 7 (looks) feita e medida;
+> falta o seu teste.
 > A ordem abaixo substitui a das Fases F, G e H de [analise-e-plano.md](analise-e-plano.md); o diagnóstico e o
 > histórico das Fases A a E continuam lá. Os nomes de funções são os da versão da Fase E.
 
@@ -20,6 +21,7 @@ cenas, a edição à mão e, por último, o movimento e o enquadramento.
 | 4. Editar à vontade | Ajustar trecho, tirar, inserir, dividir, desfazer; o seu estilo como padrão; tela enxuta | 2–3 |
 | 5. Movimento e enquadramento | Zoom lento nos planos parados e recorte que segue o assunto (Fase F revista) | 1–2 |
 | 6. Hiperlapse (pedida depois) | As pastas de fotos do hiperlapse viram takes estáveis, prontos para a montagem | 1–2 |
+| 7. Looks (pedida depois) | Galeria com quadros do seu voo, looks suaves e exagerados, e um criador para fazer os seus | 1–2 |
 
 São 8 a 12 sessões no total. Uma sessão é uma conversa de trabalho como as que fizeram as Fases A a E, mais o seu
 teste num vídeo de verdade. É estimativa: as Etapas 2 e 4 têm mais tela do que qualquer fase anterior.
@@ -447,6 +449,46 @@ aí eu só tinha comparado com as fotos. A régua passou a ser o vídeo que o dr
   10 bits, ajustado para ~1,7 GB de memória (o primeiro ajuste levava 3,5 GB e esgotava a máquina). O vídeo do
   hiperlapse é sempre Rec.709, para os 10 bits não serem tomados por D-Log M.
 - **Custo:** o `001_0094` leva ~4 min para montar (eram ~2), uma vez só.
+
+---
+
+## Etapa 7 — Looks · 1 a 2 sessões
+
+Pedida em 20/12/2026: as opções de cor eram poucas. Medido em 8 quadros de voos reais, os três looks que existiam mudavam
+pouco a imagem (diferença média de cor, em ΔE: natural 3,3, quente 6,6, dramático 8,4), e a LUT CityScape a 0,7 por cima
+do dramático acrescentava só 2,1. A comparação era uma folha gerada à parte, sem os quadros que interessavam.
+
+**7.1 Look por receita.** Um look passa a ser um JSON com ajustes de luz e cor (`looks/`), que vira uma LUT 3D. A mesma
+conta faz a galeria, o criador, a prévia ao vivo, o render e o `.cube` exportado. Os três looks antigos continuam com a
+conta deles: vídeos e planos prontos não mudam.
+
+**7.2 Galeria.** Miniaturas com quadros do próprio voo, em dois grupos: suaves e exagerados (pedido: pôr do sol, praia,
+noite e mata com cores bem fortes). São 17 looks novos, 7 suaves e 10 exagerados.
+
+**7.3 Criador.** Controles de luz, cor geral, uma cor de cada vez, tinta nas sombras e nas partes claras e bordas, com a
+imagem mudando na hora. Salvar com nome, editar, renomear, apagar, exportar.
+
+*Pronto quando:* escolher um look exagerado ou criar um, e o vídeo gerado sair igual ao que a tela mostrou.
+
+**Feito (21/12/2026), conferido em cópias dos voos `sol` e `saopedro-saquarema`.**
+
+| Medida | Resultado |
+|---|---|
+| Render contra a receita (cores lisas, com a conversão do vídeo) | diferença média de 2,0 a 2,5 em 255 nos 4 looks medidos |
+| Prévia de 38 s com Caribe e com um look criado | mesma cor da tela; o que sobra (3 a 7 em 255) é o ajuste de brilho e branco entre cenas |
+| Degradê de céu, passo entre tons vizinhos | 0,8 a 1,5 vez o original: sem faixas |
+| Uma LUT só em vez da cadeia do dramático + LUT (45 quadros 1080x1920) | 1,0 s contra 3,7 a 4,0 s |
+| Galeria na primeira vez num voo | 1º quadro em 3 s, as 30 miniaturas em 5 s, as 8 cenas em 13 s; depois ficam guardadas |
+| Mexer num controle do criador | 50 a 95 ms até a cor nova chegar |
+
+- **Looks de noite** (Neon e Noite dourada) foram afinados numa cena sintética: nenhum voo gravado até agora é noturno.
+- Renomear um look não muda o nome do arquivo, para os outros voos e estilos que o usam não o perderem. Apagar passa os
+  estilos que o usavam para o natural; um voo que cita um look apagado abre no natural e avisa.
+- O botão "Comparar todos os looks" saiu da aba (a galeria faz isso); `drone.py cor` continua. Testes em
+  `tests/test_etapa7.py` (29).
+
+**Ficou de fora, para quando você pedir:** look diferente por cena; importar `.cube` como look, tirar o look de uma
+foto de referência; efeitos que uma LUT não faz (brilho difuso, grão, céu separado do chão).
 
 ---
 

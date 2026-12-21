@@ -12,6 +12,7 @@ const estiloDoVoo = () => estiloDe(E.voo?.projeto?.estilo) || estiloDe(E.inicio?
 function corDoEstilo(e) {
   const c = { ...COR_PADRAO, ...(e?.cor || {}) };
   if (c.lut && !(E.inicio?.luts || []).some(l => l.nome === c.lut)) c.lut = "";
+  if (!lookDe(c.look)) c.look = COR_PADRAO.look;
   return c;
 }
 // duração e planos do estilo, no formato atual

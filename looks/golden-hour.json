@@ -1,0 +1,19 @@
+{
+  "titulo": "Golden hour",
+  "descricao": "luz dourada de fim de tarde na cena inteira",
+  "grupo": "suave",
+  "receita": {
+    "temperatura": 45,
+    "contraste": 20,
+    "altas": -15,
+    "vibracao": 15,
+    "tom_altas": {"matiz": 38, "forca": 28},
+    "tom_sombras": {"matiz": 15, "forca": 10},
+    "cores": {
+      "azul": {"matiz": 7, "saturacao": -35, "luz": -5},
+      "ciano": {"matiz": 10, "saturacao": -25},
+      "verde": {"matiz": -17, "saturacao": -20},
+      "laranja": {"matiz": 7, "saturacao": 15}
+    }
+  }
+}

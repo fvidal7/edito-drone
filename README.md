@@ -90,6 +90,15 @@ título. Vêm três: **Cinematográfico** (35 s, planos de 3 a 8 s, 24 fps, look
 **Salvar como meu padrão** faz os voos novos abrirem assim. Voo que já tem storyboard abre com as opções dele. Como criar
 outros: [estilos/README.md](estilos/README.md).
 
+**Cor.** A aba mostra uma galeria de looks em cima de quadros do próprio voo (até 8 cenas, escolhidas para serem bem
+diferentes em luz e cor). Vêm 21, em dois grupos: **Suaves** (Natural, Dramático, Golden hour, Tropical, Filme…) e
+**Exagerados**, de cores fortes de propósito (Vívido, Fogo no céu, Céu magenta, Caribe, Teal & orange, Outono, Esmeralda,
+Infravermelho, Neon, Noite dourada). As LUTs da sua pasta aparecem embaixo e somam com o look. Segurar a imagem mostra o
+original. **Criar um look a partir deste** abre os controles de luz, cor geral, cada cor (clique na imagem para escolher a
+daquele ponto) e tinta das sombras e das partes claras, com a imagem mudando na hora; o look salvo aparece em **Meus
+looks** em todos os voos e pode ser editado, renomeado, apagado e exportado como `.cube` para o DaVinci ou o Premiere.
+Editou um look? O próximo vídeo refaz só os planos com ele. O formato dos arquivos: [looks/README.md](looks/README.md).
+
 **Prévia ao vivo.** Ao lado do storyboard o vídeo toca na hora, sem renderizar: as versões leves dos takes na
 ordem dos planos, com a música, a cor (look e LUT, aplicados pela mesma conta do render), o recorte 9:16, o
 título, a marca d'água e o escurecimento do fim. Trocar uma cena, mudar a ordem ou o look na aba Cor muda a
@@ -135,7 +144,7 @@ $mus = "C:\...\musica.mp3"
 # 1. triagem: cenas boas, contact sheet e JSON editável
 .venv\Scripts\python drone.py triagem $voo
 
-# 2. (opcional) comparar looks/LUTs
+# 2. (opcional) comparar looks/LUTs (todos os nomes: drone.py looks)
 .venv\Scripts\python drone.py cor $voo --lut "Colorfull Scape" --antes-depois
 
 # 3. (opcional) revisar o recorte 9:16
@@ -278,12 +287,14 @@ antigas do programa.
 | `reels\<musica>\`, `youtube\<musica>\` | folha do storyboard de cada versão; `clipes\` com os planos soltos para o CapCut, só se ligados nas Configurações |
 | `planos\` | prévia rápida de cada formato (`reels_previa.mp4`) |
 | `recortes\<recorte>\` | o mesmo, para cada recorte |
-| `cor\`, `vertical\` | comparações de looks, clipe antes/depois e folha do recorte 9:16 |
+| `cor\`, `vertical\` | quadros da galeria de looks (`cor\quadros\`), clipe antes/depois e folha do recorte 9:16 |
 | `takes\` | takes soltos tratados (os de um recorte em `takes\<recorte>_<formato>_<cor>\`); exportar de novo só refaz os que mudaram |
 | `logs\` | log completo de cada tarefa rodada pela interface |
 | `hiperlapse\` | o vídeo montado de cada hiperlapse (`<pasta>.mp4`), o que ele usou (`.json`) e os dados lidos das fotos (`.fotos.json`); refeito das fotos |
 | `perfil_cor.json` | perfil de cor detectado de cada take de 10 bits (D-Log M / HLG) |
 | `luts\`, `marca\` | cópias com nome simples da LUT e da marca d'água já preparada (o ffmpeg engasga com acentos) |
+
+Os looks que você cria ficam em `%APPDATA%\Edito Drone\looks\`, fora dos voos: apagar a `_saida` não mexe neles.
 
 Voos feitos antes dessa divisão são arrumados sozinhos na primeira vez que você os abre.
 

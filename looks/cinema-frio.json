@@ -1,0 +1,20 @@
+{
+  "titulo": "Cinema frio",
+  "descricao": "sombras azuladas, pele e terra quentes, verdes contidos",
+  "grupo": "suave",
+  "receita": {
+    "contraste": 35,
+    "sombras": -15,
+    "altas": -20,
+    "saturacao": -5,
+    "tom_sombras": {"matiz": 200, "forca": 18},
+    "tom_altas": {"matiz": 38, "forca": 20},
+    "cores": {
+      "azul": {"matiz": -15, "saturacao": -12, "luz": -12},
+      "ciano": {"matiz": -7, "saturacao": -10, "luz": -8},
+      "verde": {"matiz": 16, "saturacao": -35, "luz": -15},
+      "amarelo": {"matiz": -9, "saturacao": -20},
+      "laranja": {"saturacao": 15}
+    }
+  }
+}

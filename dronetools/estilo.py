@@ -49,8 +49,8 @@ def _validar(e: dict) -> list[str]:
         if not isinstance(e[k], bool):
             erros.append(f"{k}: true ou false")
     c = e["cor"]
-    if not isinstance(c["look"], str) or c["look"] not in cor.LOOKS:
-        erros.append(f"cor.look: use {', '.join(cor.LOOKS)}")
+    if not cor.look_existe(c["look"]):
+        erros.append(f"cor.look: use {', '.join(cor.nomes_looks())}")
     if not _numero(c["intensidade"], 0, 2):
         erros.append("cor.intensidade: entre 0 e 2")
     if not isinstance(c["lut"], str):

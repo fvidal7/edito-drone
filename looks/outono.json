@@ -1,0 +1,21 @@
+{
+  "titulo": "Outono",
+  "descricao": "a mata verde vira laranja e cobre",
+  "grupo": "exagerado",
+  "receita": {
+    "contraste": 30,
+    "altas": -15,
+    "vibracao": 25,
+    "temperatura": 12,
+    "tom_sombras": {"matiz": 20, "forca": 20},
+    "tom_altas": {"matiz": 35, "forca": 25},
+    "vinheta": 20,
+    "cores": {
+      "verde": {"matiz": -58, "saturacao": 75, "luz": 12},
+      "amarelo": {"matiz": -26, "saturacao": 60, "luz": 5},
+      "laranja": {"matiz": -7, "saturacao": 30},
+      "ciano": {"saturacao": -15},
+      "azul": {"matiz": -13, "saturacao": -15, "luz": -10}
+    }
+  }
+}

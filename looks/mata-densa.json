@@ -1,0 +1,17 @@
+{
+  "titulo": "Mata densa",
+  "descricao": "verdes fechados e frios, clima de floresta",
+  "grupo": "suave",
+  "receita": {
+    "exposicao": -10,
+    "contraste": 28,
+    "altas": -30,
+    "tom_sombras": {"matiz": 160, "forca": 14},
+    "cores": {
+      "verde": {"matiz": 20, "saturacao": -30, "luz": -25},
+      "amarelo": {"matiz": 17, "saturacao": -35, "luz": -15},
+      "azul": {"matiz": -9, "saturacao": -35},
+      "ciano": {"saturacao": -25}
+    }
+  }
+}

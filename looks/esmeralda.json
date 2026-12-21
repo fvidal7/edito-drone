@@ -1,0 +1,20 @@
+{
+  "titulo": "Esmeralda",
+  "descricao": "mata verde-escura e profunda, quase toda na sombra",
+  "grupo": "exagerado",
+  "receita": {
+    "exposicao": -18,
+    "contraste": 55,
+    "altas": -25,
+    "vibracao": 20,
+    "tom_sombras": {"matiz": 168, "forca": 55},
+    "vinheta": 45,
+    "cores": {
+      "verde": {"matiz": 32, "saturacao": 50, "luz": -28},
+      "amarelo": {"matiz": 9, "saturacao": -5, "luz": -28},
+      "laranja": {"saturacao": -20, "luz": -10},
+      "azul": {"matiz": -25, "luz": -20},
+      "ciano": {"matiz": -15, "saturacao": 20, "luz": -10}
+    }
+  }
+}

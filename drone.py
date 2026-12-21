@@ -102,7 +102,7 @@ def cmd_cor(args) -> int:
 
 
 def _args_cor(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--look", help="look de cor (natural, quente, dramatico, neutro); sem isso, sem tratamento")
+    p.add_argument("--look", help="look de cor (veja `drone.py looks`); sem isso, sem tratamento")
     p.add_argument("--intensidade", type=float, default=1.0, help="força do look (0-1.5)")
     p.add_argument("--lut", help="arquivo .cube ou nome de uma LUT da pasta de LUTs")
     p.add_argument("--lut-intensidade", type=float, default=0.7, help="mistura da LUT com o original (0-1)")
@@ -322,11 +322,13 @@ def cmd_local(args) -> int:
 
 
 def cmd_looks(_args) -> int:
-    from dronetools import cor
+    from dronetools import cor, looks
 
     print("looks:")
     for nome, lk in cor.LOOKS.items():
-        print(f"  {nome:<10} {lk.descricao}")
+        print(f"  {nome:<16} {lk.descricao}")
+    for i in looks.listar():
+        print(f"  {i['nome']:<16} {i['erro'] or i['descricao']}{'' if i['grupo'] == 'suave' else ' [' + i['grupo'] + ']'}")
     print(f"\nLUTs em {cor.pasta_luts()} (use --lut \"nome\"; a pasta muda nas Configurações):")
     for p in sorted(cor.pasta_luts().glob("*.cube")):
         aviso = "  <- conversão D-Log, não use em perfil Normal" if cor.lut_parece_log(p) else ""
@@ -370,7 +372,7 @@ def main(argv: list[str] | None = None) -> int:
 
     c = sub.add_parser("cor", help="etapa 2: compara looks/LUT em quadros reais do voo (usa o triagem.json)")
     c.add_argument("pasta", help="pasta do voo (já triada)")
-    c.add_argument("--look", help="look(s) separados por vírgula; padrão: compara todos")
+    c.add_argument("--look", help="look(s) separados por vírgula; padrão: natural, quente e dramatico")
     c.add_argument("--intensidade", type=float, default=1.0, help="força do look (0-1.5)")
     c.add_argument("--lut", help="arquivo .cube ou nome de uma LUT da pasta de LUTs")
     c.add_argument("--lut-intensidade", type=float, default=0.7, help="mistura da LUT com o original (0-1)")

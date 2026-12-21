@@ -1,0 +1,22 @@
+{
+  "titulo": "Teal & orange",
+  "descricao": "azuis petróleo contra laranjas fortes; cidade, estrada e praia",
+  "grupo": "exagerado",
+  "receita": {
+    "contraste": 50,
+    "sombras": -10,
+    "altas": -20,
+    "vibracao": 20,
+    "tom_sombras": {"matiz": 192, "forca": 60},
+    "tom_altas": {"matiz": 30, "forca": 50},
+    "vinheta": 30,
+    "cores": {
+      "azul": {"matiz": -18, "saturacao": 15, "luz": -15},
+      "ciano": {"matiz": 7, "saturacao": 20, "luz": -10},
+      "verde": {"matiz": -40, "saturacao": -20, "luz": -15},
+      "amarelo": {"matiz": -23, "saturacao": 30},
+      "laranja": {"matiz": -7, "saturacao": 45, "luz": 5},
+      "vermelho": {"matiz": 16, "saturacao": 30}
+    }
+  }
+}

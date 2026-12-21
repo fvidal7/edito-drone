@@ -1,0 +1,23 @@
+{
+  "titulo": "Céu magenta",
+  "descricao": "pôr do sol rosa e roxo",
+  "grupo": "exagerado",
+  "receita": {
+    "contraste": 35,
+    "altas": -20,
+    "vibracao": 45,
+    "matiz": 45,
+    "temperatura": -5,
+    "tom_sombras": {"matiz": 255, "forca": 55},
+    "tom_altas": {"matiz": 325, "forca": 75},
+    "vinheta": 25,
+    "cores": {
+      "laranja": {"matiz": -25, "saturacao": 40},
+      "amarelo": {"matiz": -32, "saturacao": 30},
+      "vermelho": {"matiz": -22, "saturacao": 25},
+      "azul": {"matiz": 29, "saturacao": 10, "luz": -5},
+      "ciano": {"matiz": 35},
+      "verde": {"matiz": 22, "saturacao": -45, "luz": -20}
+    }
+  }
+}
