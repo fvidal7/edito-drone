@@ -20,4 +20,4 @@ do campo, e os outros estilos continuam valendo. Chaves que começam com `_` sã
 | `zoom_lento` | `true`: aproximação leve nos planos quase parados (é o padrão) |
 | `ordem` | `"musica"`, `"lugar"` ou `"voo"` |
 | `cor` | `look` (nome do arquivo em [looks](../looks/README.md) ou de um look seu, ou `neutro`, `natural`, `quente`, `dramatico`), `intensidade` (0 a 2), `lut` (nome do `.cube`, sem a extensão; vazio = nenhuma) e `lut_intensidade` (0 a 1) |
-| `modelo_titulo` | `"minimo"`, `"cinema"` ou `"legenda"` |
+| `modelo_titulo` | `"aviao"`, `"minimo"`, `"cinema"` ou `"legenda"` |

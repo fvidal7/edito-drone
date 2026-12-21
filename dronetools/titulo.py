@@ -1,6 +1,7 @@
 """Título na tela (modelos), zonas seguras de Reels/Shorts e a capa inteligente.
 
 Modelos (EN4):
+  aviao     — o da Blue Loop: o avião de papel da assinatura atravessa a tela e deixa o título grande (legenda.py)
   minimo    — o de sempre: negrito branco com sombra, centralizado (9:16) ou à esquerda embaixo (16:9)
   cinema    — maiúsculas espaçadas, fonte fina e grande, no meio da tela, fade mais lento
   legenda   — "lower third": à esquerda, embaixo, sobre uma faixa escura translúcida
@@ -20,6 +21,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 from . import config
 
 MODELOS = {
+    "aviao": "avião — o avião de papel traz o título",
     "minimo": "mínimo — negrito com sombra",
     "cinema": "cinematográfico — maiúsculas espaçadas no meio",
     "legenda": "legenda inferior — faixa escura à esquerda",
@@ -81,6 +83,8 @@ def _espacar(txt: str) -> str:
 def layout(modelo: str, w: int, h: int, titulo: str, subtitulo: str | None = None) -> list[Linha]:
     """Posição, fonte e tamanho de cada linha do título no quadro w x h."""
     modelo = modelo if modelo in MODELOS else "minimo"
+    if modelo == "aviao":     # desenhado quadro a quadro em legenda.py
+        return []
     x0, y0, x1, y1 = zona_segura(w, h)
     util = x1 - x0
     vert = h > w
@@ -138,7 +142,8 @@ class Janela:
     fade: float = 0.5
 
 
-JANELAS = {"minimo": Janela(), "legenda": Janela(0.5, 4.0, 0.4), "cinema": Janela(0.6, 4.4, 0.9)}
+JANELAS = {"minimo": Janela(), "legenda": Janela(0.5, 4.0, 0.4), "cinema": Janela(0.6, 4.4, 0.9),
+           "aviao": Janela(0.2, 3.8, 0.4)}
 MEIO = 2.0  # meio do título na tela (s): a capa antiga usava esse quadro
 
 
@@ -181,6 +186,9 @@ def camada(modelo: str, w: int, h: int, titulo: str | None, subtitulo: str | Non
     out = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     if not titulo:
         return out
+    if modelo == "aviao":
+        from . import legenda
+        return legenda.imagem_parada(legenda.abertura(titulo, subtitulo), w, h)
     camada_ = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     sombra = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     d, ds = ImageDraw.Draw(camada_), ImageDraw.Draw(sombra)

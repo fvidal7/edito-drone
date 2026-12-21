@@ -8,7 +8,7 @@
     python drone.py vertical <pasta> [--modo fixo|seguir|centro] [--render --look natural]
     python drone.py reels <pasta> --musica x.mp3 --look natural [--titulo "Saquarema"] [--speed-ramp]
                           [--plano-min 1.5 --plano-max 3.5] [--versao nova] [--destino feed45|quadrado]
-                          [--modelo-titulo minimo|cinema|legenda] [--sem-marca] [--sem-vinheta]
+                          [--modelo-titulo aviao|minimo|cinema|legenda] [--sem-marca] [--sem-vinheta]
     python drone.py youtube <pasta> --musica x.mp3 --look natural [--resolucao 4k|1080] [--duracao 60]
     python drone.py plano <pasta> --formato reels --musica x.mp3 [--versao nova | --regerar]   # só planeja
     python drone.py reels <pasta> --do-storyboard [--previa] --look natural   # renderiza o storyboard
@@ -268,7 +268,7 @@ def _args_montagem(p: argparse.ArgumentParser, duracao: float, plano_min: float,
     p.add_argument("--lento", type=float, default=None,
                    help="take é 'lento' abaixo desse movimento (%% do quadro/s; padrão: os mais calmos do voo)")
     p.add_argument("--sem-fade", action="store_true", help="sem escurecer no final")
-    p.add_argument("--modelo-titulo", choices=("minimo", "cinema", "legenda"), default="minimo",
+    p.add_argument("--modelo-titulo", choices=("aviao", "minimo", "cinema", "legenda"), default="minimo",
                    help="minimo = negrito com sombra; cinema = maiúsculas espaçadas no meio; legenda = faixa embaixo")
     p.add_argument("--sem-marca", action="store_true", help="sem a marca d'água das Configurações")
     p.add_argument("--sem-vinheta", action="store_true", help="sem a vinheta de abertura/encerramento das Configurações")

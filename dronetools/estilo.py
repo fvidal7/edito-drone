@@ -26,7 +26,7 @@ PADROES: dict = {
     "planos": {"vertical": [1.5, 3.5], "horizontal": [3, 6]},
     "fps": "30", "conform": False, "camera_lenta": True, "rampa": False, "zoom_lento": True, "ordem": "musica",
     "cor": {"look": "natural", "intensidade": 1, "lut": "", "lut_intensidade": 0.7},
-    "modelo_titulo": "minimo",
+    "modelo_titulo": "aviao",
 }
 
 

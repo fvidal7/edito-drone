@@ -1,5 +1,5 @@
 // Edito Drone — editar o storyboard (Etapa 4): o painel do plano selecionado (trecho, batidas, dividir, inserir,
-// tirar), desfazer e refazer, e os atalhos do teclado.
+// tirar, legenda), desfazer e refazer, e os atalhos do teclado.
 // Usa de app.js: $, $$, E, aviso, fmtS, pv, editarPlano, proibirDoPlano, sincronizarCena, miniatura, recortado; de
 // previa.js: PV, pvIr, pvIrPlano, pvSelecionar, pvTocar, pvTempo; de enquadrar.js: eqAbrir; de corcena.js: ccPainel, ccGuardar.
 
@@ -25,6 +25,7 @@ function edPainel(pl) {
   bt("enquadrar").hidden = v.sumiu || pl.orientacao !== "horizontal" || !recortado(E.formato);
   edZoom(pl); edNivel(pl);
   edTrecho(pl, v);
+  lgPainel(pl, v);
   ccPainel(pl, v);
 }
 // zoom lento do plano: automático (só nas cenas quase paradas) ou escolhido por você
@@ -188,6 +189,57 @@ async function edDescarregar() {
   await editarPlano({ acao: "trecho", n: d.n, inicio: d.ini });
 }
 
+// ------------------------------------------------------------------ legenda do plano
+const LG = { n: 0, cena: "", gravando: Promise.resolve() };
+const lgCampos = () => ({ tipo: $("#lg-tipo").value, texto: $("#lg-texto").value.trim(), sub: $("#lg-sub").value.trim(),
+  hora: $("#lg-hora").checked, altura: $("#lg-altura").checked });
+const lgIgual = (a, b) => (!a?.texto && !b?.texto) || (!!a && !!b && a.tipo === b.tipo && a.texto === b.texto
+  && (a.tipo === "frase" || (a.sub === b.sub && a.hora === b.hora && a.altura === b.altura)));
+function lgPainel(pl, v) {
+  const outro = LG.n !== pl.n || LG.cena !== pl.cena, leg = pl.legenda, escrevendo = $("#pn-legenda").contains(document.activeElement);
+  Object.assign(LG, { n: pl.n, cena: pl.cena });
+  if (outro || !escrevendo) {      // quem está escrevendo não perde o que digitou
+    $("#lg-tipo").value = leg?.tipo || "lugar"; $("#lg-texto").value = leg?.texto || ""; $("#lg-sub").value = leg?.sub || "";
+    $("#lg-hora").checked = !!leg?.hora; $("#lg-altura").checked = !!leg?.altura;
+  }
+  const voo = v.voo || {};
+  for (const [id, valor, nome] of [["#lg-hora", voo.hora, "hora"], ["#lg-altura", voo.altura == null ? null : `${voo.altura} m`, "altura"]]) {
+    const el = $(id);
+    el.disabled = !valor; el.nextElementSibling.textContent = valor ? `${nome} (${valor})` : nome;
+    el.parentElement.title = valor ? (nome === "altura" ? "a altura do drone sobre o ponto da decolagem, mudando na tela com o voo" : "a hora em que a cena foi gravada")
+      : `este arquivo não tem a ${nome} gravada`;
+  }
+  // os nomes que já estão no vídeo, para não digitar de novo quando ele volta ao mesmo lugar
+  $("#lg-nomes").innerHTML = [...new Set(E.sb.plano.planos.map(p => p.legenda?.tipo === "lugar" ? p.legenda.texto : "").filter(Boolean))]
+    .map(x => `<option value="${esc(x)}">`).join("");
+  lgMostrar(v);
+}
+function lgMostrar(v = E.sb?.visual?.[LG.n - 1] || {}) {
+  const c = lgCampos(), semTempo = (PV.d?.conferencia || []).find(x => x.tipo === "legenda" && x.ok === false && x.n === LG.n);
+  $("#lg-baixo").hidden = c.tipo === "frase" || !c.texto;
+  $("#lg-tirar").hidden = !c.texto;
+  $("#lg-texto").placeholder = c.tipo === "frase" ? "ex.: o céu pegou fogo" : v.mudou_lugar ? "o vídeo muda de lugar aqui: escreva o nome" : "ex.: Praia da Pitória";
+  $("#lg-info").textContent = semTempo && c.texto ? semTempo.texto : "";
+}
+// grava ao sair do campo, com Enter ou ao mudar uma opção; sem texto, a legenda sai. Guarda de que plano era o texto: o
+// clique que tirou você do campo pode já estar abrindo outro
+function lgGuardar() {
+  const { n, cena } = LG, legenda = lgCampos();
+  lgMostrar();
+  LG.gravando = LG.gravando.then(edLivre).then(() => {
+    const pl = planoN(n);
+    if (pl?.cena === cena && !lgIgual(legenda, pl.legenda)) return editarPlano({ acao: "legenda", n, legenda }, null, { calmo: true });
+  }).catch(e => aviso(e.message));
+}
+function lgEsperar() { return LG.gravando; }
+for (const id of ["#lg-texto", "#lg-sub"]) {
+  $(id).oninput = () => lgMostrar();
+  $(id).onchange = lgGuardar;
+  $(id).onkeydown = ev => { if (ev.key === "Enter") ev.target.blur(); };
+}
+for (const id of ["#lg-tipo", "#lg-hora", "#lg-altura"]) $(id).onchange = lgGuardar;
+$("#lg-tirar").onclick = ev => { ev.currentTarget.blur(); $("#lg-texto").value = ""; lgGuardar(); };
+
 // ------------------------------------------------------------------ desfazer e refazer
 function edHistorico() {
   const h = E.sb?.plano ? E.sb.historico : null;
@@ -203,6 +255,7 @@ const edDesfazer = (refazer = false) => edFila(() => edVoltar(refazer));
 async function edVoltar(refazer) {
   await edDescarregar();
   await ccGuardar();
+  await lgEsperar();
   const h = E.sb?.historico;
   if (!h || !(refazer ? h.refazer : h.desfazer)) { aviso(refazer ? "Nada para refazer." : "Nada para desfazer.", "info", 1800); return; }
   const r = await editarPlano({ refazer }, r => `${refazer ? "Refeito" : "Desfeito"}: ${r.voltou}.`, { url: "/api/plano/desfazer" });

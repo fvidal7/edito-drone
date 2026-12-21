@@ -35,13 +35,14 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, fields, replace
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
 import cv2
 import numpy as np
 
-from . import (config, cor, cor_cena, finais, hiperlapse, marca, midia, movimento, perfil_cor, progresso, projeto, recortes,
-               revisao, ritmo, titulo, vertical, vista)
+from . import (config, cor, cor_cena, finais, hiperlapse, legenda, marca, midia, movimento, perfil_cor, progresso,
+               projeto, recortes, revisao, ritmo, titulo, vertical, vista)
 from .cor_preview import balanco_branco, gamas_normalizacao
 from .projeto import carregar_triagem
 
@@ -127,6 +128,7 @@ class Plano:
     wb: list | None = None   # ganhos R, G, B para igualar o balanço de branco entre as cenas (None = nada)
     zoom: list | None = None # zoom lento [no primeiro quadro, no último] (None = sem; ver movimento.py)
     giro: float = 0.0        # graus que o horizonte está torto no take (positivo = lado direito mais baixo)
+    legenda: dict | None = None   # texto na tela enquanto este plano passa (legenda.py)
 
 
 def plano_de(d: dict) -> Plano:
@@ -1053,6 +1055,7 @@ def montar_plano(pasta: Path, formato: str, musica: Path, duracao: float, inicio
             inicio_saida=round(pa / fps_v, 3), musica_inicio=round(mc, 3), velocidade=_velocidade(pico, f),
             rampa=pico, gama=round(gamas.get(c["id"], 1.0), 4), batidas=max(1, kb - ka), fator=f,
             papel=papeis[k - 1], wb=wbs.get(c["id"]), zoom=movimento.zoom(c, d, pico, None, zoom_lento)))
+    _herdar_legendas(rascunho, planos)
     return {
         "versao": projeto.SCHEMA_MONTAGEM, "formato": fmt.nome, "pasta": str(pasta), "musica": str(musica),
         "bpm": round(m.bpm, 2), "musica_inicio": round(m_ini, 3), "musica_fim": round(m_fim, 3),
@@ -1324,6 +1327,33 @@ def nivelar(doc: dict, n: int, graus: float) -> dict:
     return doc
 
 
+def legendar(doc: dict, n: int, dados: dict | None) -> dict:
+    """Escreve (ou, sem texto, tira) a legenda do plano `n`. Ela anda com o plano e guarda para que cena foi escrita."""
+    p = _plano_n(doc, n)
+    p.pop("legenda", None)
+    if leg := legenda.normalizar(dados):
+        p["legenda"] = {**leg, "cena": p["cena"]}
+    doc["editado"] = True
+    return doc
+
+
+def _legendas_por_cena(doc: dict | None) -> dict[str, dict]:
+    """A legenda de cada cena do storyboard (a primeira, se ela aparece em mais de um plano)."""
+    out: dict[str, dict] = {}
+    for p in (doc or {}).get("planos", []):
+        leg = p.get("legenda")
+        if leg and leg.get("cena") == p["cena"]:
+            out.setdefault(p["cena"], leg)
+    return out
+
+
+def _herdar_legendas(antes: dict | None, planos: list[Plano]) -> None:
+    """Montar de novo não perde o que você escreveu: a legenda segue a cena, no primeiro plano em que ela aparecer."""
+    por_cena = _legendas_por_cena(antes)
+    for p in planos:
+        p.legenda = por_cena.pop(p.cena, None)
+
+
 def mudar_zoom(ctx: Contexto, doc: dict, n: int, modo: str) -> dict:
     """Zoom lento do plano `n`: "aproximar", "afastar", "nao" ou "auto" (só se a cena for quase parada e a opção
     estiver ligada)."""
@@ -1403,6 +1433,7 @@ def dividir(ctx: Contexto, doc: dict, n: int, em: float | None = None) -> dict:
     if float(p.get("rampa", 1.0)) > 1:   # meia rampa em cada pedaço daria um tranco no corte
         p["rampa"] = 1.0
     novo = json.loads(json.dumps(p))
+    novo.pop("legenda", None)      # fica no primeiro pedaço
     p["batidas"], novo["batidas"] = k, b - k
     doc["planos"].insert(n, novo)
     fixo = p.get("trecho_manual")
@@ -1675,13 +1706,17 @@ def regerar(ctx: Contexto, doc: dict, rascunho_atual: dict | None = None) -> dic
                       peso_do_lugar(doc.get("ordem_takes")), vistas)
     gamas = gamas_normalizacao(ctx.triagem["cenas"]) if op.get("normalizar", True) else {}
     wbs = _wbs(ctx, op.get("normalizar", True))
+    legendas = _legendas_por_cena({"planos": livres})
     for p in livres:
         p["cena"] = ""  # o encaixe não deve evitar o pedaço da cena que saiu
         p.pop("evitar", None)
+        p.pop("legenda", None)
     for p, c in zip(livres, ordem):
         _encaixar(ctx, novo, p, c, refazer_inicio=True)
         p["gama"] = round(gamas.get(c["id"], 1.0), 4)
         p["wb"] = wbs.get(c["id"])
+        if leg := legendas.pop(c["id"], None):
+            p["legenda"] = leg
     novo.update(versao_montagem=n_versao, editado=True, usos_evitados=len(usos), postadas_evitadas=len(penal),
                 planejado_em=datetime.now().isoformat(timespec="seconds"))
     for k in ("final", "renderizado_em", "postado", "id"):
@@ -1790,7 +1825,7 @@ def _entrada_do_plano(info: midia.InfoVideo, p: Plano, fmt: Formato, pv: dict | 
 def renderizar_plano(pasta: Path, p: Plano, fmt: Formato, plano_vert: dict | None, trat: cor.Tratamento | None,
                      destino: Path, extras: list[str], enc_args: tuple[str, list[str], str],
                      lado_maior: int | None = None, fps: tuple[int, int] = (FPS_NUM, FPS_DEN)) -> None:
-    """Um plano já no formato final. `extras` = filtros aplicados depois da cor (título, fade);
+    """Um plano já no formato final. `extras` = filtros aplicados depois da cor (título, legenda, marca, fade);
     `lado_maior` = decodificar reduzido (prévia); `fps` = quadros por segundo da saída."""
     enc, args, pix = enc_args
     info = midia.probe(midia.caminho_take(pasta, p.arquivo))
@@ -1810,7 +1845,7 @@ def renderizar_plano(pasta: Path, p: Plano, fmt: Formato, plano_vert: dict | Non
     # D-Log M/HLG -> Rec.709 antes de tudo; depois brilho, balanço de branco, LUT e look
     vf += "," + cor.cadeia_cor(trat, p.gama, inter, perfil_cor.filtro_de(info), p.wb)
 
-    for e in extras:  # a marca d'água começa com um rótulo ([a];movie=...): sem vírgula antes
+    for e in extras:  # a legenda e a marca d'água começam com um rótulo ([a];movie=...): sem vírgula antes
         vf += e if e.startswith("[") else "," + e
     vf += f",format={pix}"
     cmd = ["ffmpeg", "-v", "error", "-y", "-nostdin", *pre, "-ss", f"{p.inicio_fonte:.3f}",
@@ -1915,9 +1950,21 @@ def _quadro_png(video: Path, t: float, largura: int):
     return Image.open(io.BytesIO(r.stdout)).convert("RGB")
 
 
-def plano_da_capa(planos: list[Plano], cenas: list[dict] | None, evitar_ate: float = 0.0) -> int:
+def _livre_de_legenda(p: Plano, legendas: list[legenda.Trecho] | None) -> float | None:
+    """Instante do vídeo perto do meio do plano em que nenhuma legenda está na tela, ou None."""
+    meio, fim = p.inicio_saida + p.dur_saida / 2, p.inicio_saida + p.dur_saida - 0.05
+    na_tela = [tr for tr in legendas or [] if tr.inicio < fim + 0.05 and tr.fim > p.inicio_saida]
+    for t in (meio, *(tr.fim + 0.05 for tr in na_tela)):
+        if p.inicio_saida <= t <= fim and not any(tr.inicio <= t < tr.fim for tr in na_tela):
+            return t
+    return None
+
+
+def plano_da_capa(planos: list[Plano], cenas: list[dict] | None, evitar_ate: float = 0.0,
+                  legendas: list[legenda.Trecho] | None = None) -> int:
     """Índice do plano que vira capa (EN2): nota, ponto de interesse, foco e cor/contraste da cena, pela
-    posição entre os planos do vídeo. Fora o último (escurece) e, se possível, os que têm título."""
+    posição entre os planos do vídeo. Fora o último (escurece) e, se possível, os que têm título ou legenda do começo
+    ao fim."""
     if len(planos) == 1:
         return 0
     por_id = {c["id"]: c for c in cenas or []}
@@ -1930,7 +1977,7 @@ def plano_da_capa(planos: list[Plano], cenas: list[dict] | None, evitar_ate: flo
     for k, p in enumerate(planos):
         if k == len(planos) - 1:
             pont[k] -= 2
-        if p.inicio_saida < evitar_ate:
+        if p.inicio_saida < evitar_ate or _livre_de_legenda(p, legendas) is None:
             pont[k] -= 0.5
         if p.rampa > 1:
             pont[k] -= 0.1
@@ -1939,19 +1986,20 @@ def plano_da_capa(planos: list[Plano], cenas: list[dict] | None, evitar_ate: flo
 
 def capa_inteligente(planos: list[Plano], cenas: list[dict] | None, fmt: Formato, video: Path,
                      limpos: dict[int, Path], tit: Titulo, mc: marca.Marca | None, antes: float,
-                     destino: Path) -> dict:
+                     destino: Path, legendas: list[legenda.Trecho] | None = None) -> dict:
     """Capa (EN2): o melhor quadro do vídeo — tirado do plano limpo, sem título nem marca, quando existe —
     com o título no modelo escolhido e a marca d'água, desenhados por cima."""
     largura = fmt.largura if fmt.largura <= 1080 else 1280
     jn = titulo.janela(tit.modelo)
-    k = plano_da_capa(planos, cenas, jn.fim if tit.texto else 0.0)
+    legendas = [tr for tr in legendas or [] if tr.n is not None]     # a abertura é o título
+    k = plano_da_capa(planos, cenas, jn.fim if tit.texto else 0.0, legendas)
     p = planos[k]
     img, limpo, ja_escrito = None, False, False
     if k in limpos and limpos[k].exists():
         img = _quadro_png(limpos[k], p.dur_saida / 2, largura)
         limpo = img is not None
     if img is None:  # sem o plano limpo: o quadro do vídeo final (já com a marca d'água)
-        t = p.inicio_saida + p.dur_saida / 2
+        t = _livre_de_legenda(p, legendas) or p.inicio_saida + p.dur_saida / 2
         if tit.texto and t < jn.fim:  # o vídeo tem o título aqui: pega depois dele, se o plano deixar
             t = min(p.inicio_saida + p.dur_saida - 0.05, jn.fim + 0.05)
         ja_escrito = bool(tit.texto) and t < jn.fim
@@ -2202,6 +2250,10 @@ def renderizar_montagem(pasta: Path, doc: dict, trat: cor.Tratamento | None, tit
     marca_ = marca.configurada(pasta / midia.PASTA_SAIDA / "marca") if com_marca else None
     vinhetas = marca.configuradas(fps_de(doc), fmt.largura, fmt.altura) if com_vinheta else {}
     tit = Titulo(titulo_txt or None, subtitulo or None, modelo_titulo if modelo_titulo in titulo.MODELOS else "minimo")
+    legendas, sem_tempo = legenda.do_video(pasta, doc["planos"], dur, tit.texto, tit.subtitulo, tit.modelo)
+    if sem_tempo:
+        print("AVISO: sem tempo para a legenda "
+              + ", ".join(f"do plano {n:02d}" for n in sem_tempo) + ": ela não aparece no vídeo", flush=True)
 
     if not previa:
         cfg = midia.ENTREGA[fmt.perfil]
@@ -2213,7 +2265,7 @@ def renderizar_montagem(pasta: Path, doc: dict, trat: cor.Tratamento | None, tit
                                   f"{livre / 1e9:.1f} GB livres")
     try:
         usados, limpos = _renderizar_tudo(pasta, doc, fmt_r, planos, trat, tit, fade_final, trab, video_tmp,
-                                          enc_args, lado, previa, modo, paralelo, video, t0, marca_, vinhetas)
+                                          enc_args, lado, previa, modo, paralelo, video, t0, marca_, vinhetas, legendas)
         if previa:
             os.replace(video_tmp, video)
             shutil.rmtree(trab, ignore_errors=True)
@@ -2247,7 +2299,7 @@ def renderizar_montagem(pasta: Path, doc: dict, trat: cor.Tratamento | None, tit
     except midia.ErroMidia:
         cenas = []
     info_capa = capa_inteligente(planos, cenas, fmt, video, limpos, tit, marca_,
-                                 vinhetas["abertura"].duracao if "abertura" in vinhetas else 0.0, arq_capa)
+                                 vinhetas["abertura"].duracao if "abertura" in vinhetas else 0.0, arq_capa, legendas)
     if not info_capa:  # não conseguiu o quadro bom: a capa de antes
         antes = vinhetas["abertura"].duracao if "abertura" in vinhetas else 0.0
         capa(video, antes + (titulo.MEIO if tit.texto else planos[0].dur_saida / 2), arq_capa,
@@ -2324,13 +2376,16 @@ def _publicar(pasta: Path, trab: Path, dir_versao: Path, video_tmp: Path, video:
 
 def _renderizar_tudo(pasta, doc, fmt, planos, trat, tit: Titulo, fade_final, dir_trab, video, enc_args,
                      lado, previa, modo, paralelo, video_final, t0, marca_: marca.Marca | None = None,
-                     vinhetas: dict | None = None) -> tuple[set[Path], dict[int, Path]]:
+                     vinhetas: dict | None = None,
+                     legendas: list[legenda.Trecho] | None = None) -> tuple[set[Path], dict[int, Path]]:
     """Planos (pelo cache, `paralelo` por vez), vinhetas, áudio e junção dentro de `dir_trab` (temporária);
     no vídeo final também storyboard e montagem.json. Devolve (arquivos do cache usados, plano -> plano
     limpo do cache)."""
     dir_cache = _dir_cache(pasta)
     fps = fps_de(doc)
     vinhetas = vinhetas or {}
+    legendas = legendas or []
+    n_leg = sum(1 for tr in legendas if tr.n is not None)
     tit.preparar(dir_trab, fmt)
     # planos soltos para o CapCut: só se as Configurações pedirem (ocupam espaço e, com título ou marca, cada
     # plano é renderizado duas vezes)
@@ -2348,6 +2403,7 @@ def _renderizar_tudo(pasta, doc, fmt, planos, trat, tit: Titulo, fade_final, dir
           + (f", brilho igualado (γ {min(gs):.2f}–{max(gs):.2f})" if any(abs(g - 1) > 1e-3 for g in gs) else "")
           + (f", balanço de branco igualado em {n_wb}" if n_wb else "")
           + (f", cor própria em {n_cor}" if n_cor else "")
+          + (f", legenda em {n_leg}" if n_leg else "")
           + (f", {'/'.join(perfil_cor.PERFIS[x] for x in sorted(perfis - {'normal'}))} -> Rec.709"
              if perfis - {"normal"} else "")
           + (f", marca d'água ({marca_.posicao})" if marca_ else "")
@@ -2362,6 +2418,11 @@ def _renderizar_tudo(pasta, doc, fmt, planos, trat, tit: Titulo, fade_final, dir
         extras = _drawtext(tit, fmt, p.inicio_saida, p.dur_saida)
         desc = {"titulo": tit.texto, "subtitulo": tit.subtitulo, "offset": p.inicio_saida,
                 **({"modelo": tit.modelo} if tit.modelo != "minimo" else {})} if extras else None
+        qa, fps_v = round(p.inicio_saida * fps[0] / fps[1]), fps[0] / fps[1]
+        if legs := [tr for tr in legendas if legenda.no_plano(tr, qa, p.quadros, fps_v)[1]]:
+            # desenhadas só se o plano não estiver no cache
+            extras.append(partial(legenda.filtros, legs, qa, p.quadros, fps, fmt.largura, fmt.altura))
+            desc = {**(desc or {}), "legendas": [legenda.assinatura(tr, qa, p.quadros, fps_v) for tr in legs]}
         if marca_:
             extras.append(marca.filtro(marca_, fmt.largura, fmt.altura, cor.escapar_caminho))
             desc = {**(desc or {}), "marca": marca_.assinatura()}
@@ -2383,14 +2444,22 @@ def _renderizar_tudo(pasta, doc, fmt, planos, trat, tit: Titulo, fade_final, dir
 
     arquivos: dict[str, Path] = {}
 
-    def fazer(chave: str) -> tuple[str, Path, bool, float]:
+    def gerar_plano(chave: str, dst: Path) -> None:
         p, pv, trat_p, extras = tarefas[chave]
+        try:
+            prontos = [f for e in extras for f in (e(dir_trab, chave, cor.escapar_caminho) if callable(e) else [e])]
+            renderizar_plano(pasta, p, fmt, pv, trat_p, dst, prontos, enc_args, lado, fps)
+        finally:
+            for f in dir_trab.glob(f"{chave}_*.mov"):
+                f.unlink(missing_ok=True)
+
+    def fazer(chave: str) -> tuple[str, Path, bool, float]:
+        p = tarefas[chave][0]
         tp = time.time()
         pronto = dir_cache / f"{chave}.mp4"
         if pronto.exists() and contar_quadros(pronto) < p.quadros:
             pronto.unlink()  # plano curto guardado por uma versão antiga do programa
-        arq, veio = _no_cache(dir_cache, chave, ".mp4",
-                              lambda dst: renderizar_plano(pasta, p, fmt, pv, trat_p, dst, extras, enc_args, lado, fps))
+        arq, veio = _no_cache(dir_cache, chave, ".mp4", lambda dst: gerar_plano(chave, dst))
         return chave, arq, veio, time.time() - tp
 
     total, feitos, reaproveitados = len(tarefas), 0, 0
@@ -2405,7 +2474,7 @@ def _renderizar_tudo(pasta, doc, fmt, planos, trat, tit: Titulo, fade_final, dir
                 reaproveitados += veio
                 p, *_, extras = tarefas[chave]
                 print(f"  {p.n:02d} {p.cena} {Path(p.arquivo).stem[-8:]} @{p.inicio_fonte:6.2f}s  {p.dur_saida:.2f}s  "
-                      f"{p.velocidade}{'  com título/marca/fade' if extras else ''}  "
+                      f"{p.velocidade}{'  com título/legenda/marca/fade' if extras else ''}  "
                       f"({'do cache' if veio else f'{seg:.0f}s'})", flush=True)
                 progresso.evento(0.03 + 0.85 * feitos / total, "planos", feitos=feitos, total=total)
         except BaseException:

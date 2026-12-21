@@ -10,7 +10,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from . import midia, titulo, vista
+from . import legenda, midia, titulo, vista
 
 MAX_POR_TIPO = 3
 PARADO_PCT_S = 1.0       # %/s de velocidade da imagem abaixo do qual a cena está quase parada
@@ -38,8 +38,8 @@ def _diz(out: list, ok, texto: str, n: int | None = None, tipo: str = "") -> Non
 def antes(pasta: Path, doc: dict, titulo_txt: str | None = None, subtitulo: str | None = None,
           modelo_titulo: str = "minimo", vinhetas: dict | None = None) -> list[dict]:
     """O que costuma estragar um vídeo, conferido no storyboard: cena ou vista repetida, cena ⛔ ou que saiu
-    da triagem, plano quase parado, material que acaba antes do plano, título fora da área livre, duração além
-    do formato, speed ramp pedido e não aplicado e espaço em disco."""
+    da triagem, plano quase parado, material que acaba antes do plano, título fora da área livre, legenda sem tempo ou
+    escrita para outra cena, duração além do formato, speed ramp pedido e não aplicado e espaço em disco."""
     from . import montagem, projeto
 
     out: list[dict] = []
@@ -117,8 +117,26 @@ def antes(pasta: Path, doc: dict, titulo_txt: str | None = None, subtitulo: str 
         if fora:
             _diz(out, False, f"o {' e o '.join('título' if f == 'titulo' else 'subtítulo' for f in fora)} passa da "
                  "área livre da tela: encurte o texto", None, "titulo")
+        elif modelo_titulo == "aviao" and legenda.titulo_pequeno(titulo_txt, W, H):
+            _diz(out, None, "o título é comprido e as letras ficaram pequenas: encurte, ou passe uma parte para o "
+                 "subtítulo", None, "titulo")
         else:
             _diz(out, True, "título dentro da área livre", None, "titulo")
+
+    # legendas dos planos
+    trechos, sem_tempo = legenda.do_video(pasta, planos, float(doc["duracao"]), titulo_txt, subtitulo, modelo_titulo)
+    com_titulo = titulo.janela(modelo_titulo).fim if titulo_txt else 0.0
+    for p in planos:
+        leg = p.get("legenda")
+        if p["n"] in sem_tempo:
+            _diz(out, False, f"{_n(p)}: a legenda não tem tempo de aparecer ("
+                 + ("o título ainda está na tela" if float(p["inicio_saida"]) < com_titulo else "o plano é curto")
+                 + "): ponha em outro plano", p["n"], "legenda")
+        elif leg and leg.get("cena") != p["cena"]:
+            _diz(out, False, f"{_n(p)}: a cena mudou depois que você escreveu a legenda \"{leg['texto']}\": confira",
+                 p["n"], "legenda")
+    if n_leg := sum(1 for tr in trechos if tr.n is not None):
+        _diz(out, True, f"legenda em {n_leg} plano{'s' if n_leg > 1 else ''}", None, "legenda")
 
     # duração
     vinhetas = vinhetas or {}

@@ -943,8 +943,9 @@ const ocupado = { v: false };
 async function editarPlano(corpo, msg, { sel = 0, url = "/api/plano/editar", calmo = false } = {}) {
   if (corpo.acao && corpo.acao !== "trecho") await pv("edDescarregar");   // o trecho que ainda não foi guardado
   if (corpo.acao !== "cor") await pv("ccGuardar");                        // …e a cor da cena
+  if (corpo.acao !== "legenda") await pv("lgEsperar");                    // …e a legenda que está sendo gravada
   if (ocupado.v) return;
-  if (corpo.n && typeof PV !== "undefined" && !PV.alvo) PV.alvo = { n: corpo.para || corpo.n, nele: ["zoom", "nivelar", "cor"].includes(corpo.acao) };
+  if (corpo.n && typeof PV !== "undefined" && !PV.alvo) PV.alvo = { n: corpo.para || corpo.n, nele: ["zoom", "nivelar", "cor", "legenda"].includes(corpo.acao), legenda: corpo.acao === "legenda" };
   ocupado.v = true; if (!calmo) $("#storyboard").classList.add("ocupado");
   try {
     const r = await api(url, { pasta: E.pasta, formato: E.formato, recorte: E.recorte, ...corpo });
@@ -967,7 +968,7 @@ async function montarStoryboard(nova = false) {
   if (!exigeTriagem()) return false;
   const o = opcoesPlano();
   if (!o.musica) { aviso("Escolha a música."); return false; }
-  await pv("ccGuardar");
+  await pv("ccGuardar"); await pv("lgEsperar");
   if (ocupado.v) return false;
   ocupado.v = true; $("#storyboard").classList.add("ocupado");
   $("#sb-resumo").textContent = "montando o storyboard…";
@@ -1000,6 +1001,10 @@ function avisoDuracao(p) {
   } else return;
   el.hidden = false;
 }
+// a legenda do plano ou, sem ela, onde o vídeo muda de lugar (bom ponto para uma)
+const linhaLegenda = (pl, v) => pl.legenda
+  ? `<div class="sb-leg" title="legenda deste plano">${pl.legenda.tipo === "frase" ? "❝" : "◉"} ${esc(pl.legenda.texto)}</div>`
+  : v.mudou_lugar ? '<div class="mudo" title="pelo GPS: bom ponto para uma legenda com o nome">◉ muda de lugar aqui</div>' : "";
 const PAPEIS = { gancho: "abre o vídeo: a cena de mais impacto", drop: "entra no salto de energia da música",
   final: "fecha o vídeo: cena calma, de preferência se afastando, subindo ou vista de cima" };
 function renderStoryboard() {
@@ -1056,7 +1061,7 @@ function renderStoryboard() {
         ${v.nunca ? '<span class="sb-nunca" title="cena marcada ⛔ nunca usar: troque este plano">⛔</span>' : ""}
       </div>
       <div class="sb-info"><b>${pl.cena}</b> <span class="mudo">${esc(v.curto || curto(pl.arquivo))}${v.manobra ? " · " + esc(v.manobra) : ""}</span>
-        <div class="mudo">${fmtS(pl.dur_saida)} · nota ${(+pl.nota).toFixed(1)}${pl.rampa > 1 ? " · rampa" : ""}${pl.zoom ? " · zoom" : ""}${pl.giro ? " · nivelado" : ""}${v.cor ? ` · <span title="${esc(pv("ccResumo", v.cor) || "")}">cor própria</span>` : ""}${v.sumiu ? " · cena saiu da triagem" : ""}${v.nunca ? " · marcada ⛔" : ""}</div></div>`;
+        <div class="mudo">${fmtS(pl.dur_saida)} · nota ${(+pl.nota).toFixed(1)}${pl.rampa > 1 ? " · rampa" : ""}${pl.zoom ? " · zoom" : ""}${pl.giro ? " · nivelado" : ""}${v.cor ? ` · <span title="${esc(pv("ccResumo", v.cor) || "")}">cor própria</span>` : ""}${v.sumiu ? " · cena saiu da triagem" : ""}${v.nunca ? " · marcada ⛔" : ""}</div>${linhaLegenda(pl, v)}</div>`;
     arrastavel(el, $(".sb-img", el), pl.n, () => { pv("pvSelecionar", pl.n); pv("pvIrPlano", pl.n); });
     if (typeof PV !== "undefined") el.classList.toggle("sel", PV.sel === pl.n);
     box.appendChild(el);
@@ -1138,7 +1143,7 @@ $("#bt-regerar").onclick = () => {
 };
 // garante um storyboard atual antes de renderizar (monta se não houver ou se as opções mudaram sem edições)
 async function storyboardPronto() {
-  await pv("edDescarregar"); await pv("ccGuardar");   // o que você acabou de mexer e ainda não foi gravado
+  await pv("edDescarregar"); await pv("ccGuardar"); await pv("lgEsperar");   // o que você acabou de mexer e ainda não foi gravado
   const p = E.sb?.plano;
   if (!p) return montarStoryboard(false);
   if (!desatualizado()) return true;

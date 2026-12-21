@@ -70,6 +70,12 @@ plano abre o painel dele, com:
   assunto**: pare onde ele aparece bem e clique nele; o recorte anda junto na cena inteira. **Marcar à mão**: arraste o
   recorte em vários momentos e ele vai de um ponto ao outro. Vale para a cena em todos os formatos e fica fora do Ctrl+Z:
   para desfazer, **Voltar ao automático**.
+- **Legenda**: um texto que se desenha na tela enquanto o plano passa. **Lugar** marca o ponto com a lente da marca e
+  sublinha o nome; embaixo cabe uma linha sua. A **hora** da gravação e a **altura** do drone, que muda com o voo, só
+  aparecem se você marcar.
+  **Frase** entra palavra por palavra e sublinha a última. Onde o GPS diz que o vídeo muda de lugar, o card avisa. A
+  legenda anda com o plano, vai junto com a cena em **Montar storyboard** e **Outra versão**, espera o título sair e dura de
+  2 a 4 s; se não couber, ou se a cena mudar depois, a conferência avisa. Apague o texto (ou ✕) para tirar.
 - **Cor desta cena**: exposição, contraste, partes claras, sombras, temperatura, verde ↔ magenta e saturação só daquela
   cena, com a prévia mudando enquanto você arrasta. Dá também para pôr outro look nela, ou deixá-la sem look, e mudar a
   **força do look**. **Segure: sem o ajuste** mostra como ela estava, **Tirar o ajuste** volta à cor do vídeo e dois
@@ -107,7 +113,7 @@ em **Cor desta cena**. O formato dos arquivos: [looks/README.md](looks/README.md
 
 **Prévia ao vivo.** Ao lado do storyboard o vídeo toca na hora, sem renderizar: as versões leves dos takes na
 ordem dos planos, com a música, a cor (look e LUT, aplicados pela mesma conta do render), o recorte 9:16, o
-título, a marca d'água e o escurecimento do fim. Trocar uma cena, mudar a ordem ou o look na aba Cor muda a
+título, as legendas, a marca d'água e o escurecimento do fim. Trocar uma cena, mudar a ordem ou o look na aba Cor muda a
 prévia e ela continua do mesmo ponto (ou do plano que você mexeu). **Espaço** toca/pausa. A fita embaixo mostra
 os planos proporcionais à duração (clicar toca dali; travados e planos com aviso aparecem marcados) e a
 **conferência** lista o que costuma estragar um vídeo — cena ou vista repetida, cena ⛔, material que acaba antes
@@ -126,7 +132,7 @@ trecho** toca só ele.
 vinheta de abertura/encerramento, LUT D-Log M, pastas (voos, LUTs, músicas, vídeos prontos) e fontes. Valem para
 todos os voos e ficam em `%APPDATA%\Edito Drone\config.json` (`drone.py config` mostra e muda pela linha de
 comando). Em Gerar vídeo, **Marca d'água** e **Vinheta** ligam/desligam o que foi configurado; o **modelo do
-título** (mínimo, cinematográfico ou legenda inferior) e **📍 local** (cidade · UF pelo GPS do voo) ficam junto
+título** (avião, mínimo, cinematográfico ou legenda inferior) e **📍 local** (cidade · UF pelo GPS do voo) ficam junto
 do título. A vinheta é um arquivo só nas Configurações; para ter uma feita para cada formato, deixe as outras na
 mesma pasta, com o mesmo nome e o final do formato: `fim_9x16.mp4`, `fim_4x5.mp4`, `fim_1x1.mp4`, `fim_16x9.mp4`.
 O programa escolhe sozinho; sem a do formato, usa a configurada, inteira no quadro sobre fundo preto.
@@ -390,7 +396,7 @@ triados (leva segundos, pelo cache, e mantém as suas escolhas) para ativá-la.
   cena horizontal usa a mesma posição da etapa 3 —, YouTube 4K e 1080p.
 - **Zonas seguras:** no 9:16 a interface do Reels cobre ~14% em cima, ~35% embaixo e a coluna de botões à
   direita. Título e marca ficam fora dela, e a prévia e os vídeos prontos mostram as zonas (dá para esconder).
-- **Modelos de título:** mínimo (o de antes), cinematográfico (maiúsculas espaçadas, fonte fina, no meio) e
+- **Modelos de título:** avião (o padrão: o avião de papel da marca atravessa a tela e traz o título), mínimo, cinematográfico (maiúsculas espaçadas, fonte fina, no meio) e
   legenda inferior (faixa escura à esquerda). O texto é medido com a própria fonte e encolhe para caber.
 - **Capa inteligente:** o melhor quadro do vídeo (nota, ponto de interesse, foco e cor/contraste da cena; nunca o
   último plano, que escurece), tirado do plano limpo, com o título e a marca desenhados por cima. Em Vídeos

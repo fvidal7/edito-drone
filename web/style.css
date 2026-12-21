@@ -289,6 +289,7 @@ dialog::backdrop { background: rgba(0,0,0,.65); }
 .sb-img .sb-cad { position: absolute; bottom: 4px; right: 6px; font-size: 13px; }
 .sb-info { padding: 6px 8px 8px; font-size: 12px; }
 .sb-info b { font-size: 12.5px; }
+.sb-leg { color: var(--verde); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sb-previa { margin-top: 14px; }
 .sb-previa video { border-radius: 8px; background: #000; display: block; margin-top: 4px; }
 .sb-previa video.v916p { height: min(70vh, 640px); }
@@ -461,6 +462,11 @@ details.sb-previa { margin-top: 12px; background: none; border: 0; padding: 0; }
   box-shadow: 0 0 0 999px rgba(0, 0, 0, .6); pointer-events: none; }
 .tr-janela.fixa { border-color: var(--borda); }
 .pn-trecho small { display: block; margin-top: 4px; }
+.pn-legenda { margin: 10px 0 2px; }
+.pn-legenda .linha { flex-wrap: wrap; align-items: center; margin-bottom: 6px; }
+.pn-legenda select { width: auto; padding: 4px 6px; }
+.pn-legenda .linha > input { flex: 1; min-width: 170px; }
+.pn-legenda small:not(:empty) { display: block; color: #e6b43c; }
 .at-lista { border-collapse: collapse; margin: 10px 0; }
 .at-lista td { padding: 5px 14px 5px 0; }
 kbd { background: var(--painel2); border: 1px solid var(--borda); border-radius: 5px; padding: 1px 7px; font: inherit; font-size: 12.5px; }

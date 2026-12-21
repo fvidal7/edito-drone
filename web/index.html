@@ -234,6 +234,7 @@
         <label>Subtítulo<input id="m-subtitulo" placeholder="ex.: pôr do sol na lagoa"></label>
         <label>Modelo do título
           <select id="m-modelo_titulo">
+            <option value="aviao">avião — o avião de papel traz o título</option>
             <option value="minimo">mínimo — negrito com sombra</option>
             <option value="cinema">cinematográfico — maiúsculas espaçadas</option>
             <option value="legenda">legenda inferior — faixa escura</option>
@@ -271,6 +272,7 @@
           <div id="pv" class="pv com-zonas">
             <canvas id="pv-canvas"></canvas>
             <img id="pv-titulo" class="pv-camada" alt="" hidden>
+            <canvas id="pv-legenda" class="pv-camada" hidden></canvas>
             <img id="pv-marca" class="pv-camada" alt="" hidden>
             <div class="zonas" aria-hidden="true"><div class="z topo"></div><div class="z base"></div><div class="z botoes"></div></div>
             <div id="pv-nivel" class="pv-nivel" hidden></div>
@@ -318,6 +320,21 @@
               <button class="sec mini" id="pn-nivel-medir" title="mede a linha do horizonte neste trecho; só responde quando ela é clara">medir</button>
             </div>
             <div class="pn-trecho" id="pn-trecho" hidden></div>
+            <div class="pn-legenda" id="pn-legenda">
+              <div class="linha">
+                <label class="inline" title="lugar: a linha azul marca e sublinha o nome · frase: entra palavra por palavra e sublinha a última">Legenda
+                  <select id="lg-tipo"><option value="lugar">lugar</option><option value="frase">frase</option></select></label>
+                <input id="lg-texto" maxlength="48" list="lg-nomes" autocomplete="off" aria-label="Texto da legenda">
+                <button class="ic" id="lg-tirar" title="tirar a legenda deste plano" hidden>✕</button>
+                <datalist id="lg-nomes"></datalist>
+              </div>
+              <div class="linha" id="lg-baixo">
+                <input id="lg-sub" maxlength="60" placeholder="linha de baixo (opcional)" autocomplete="off" aria-label="Linha de baixo da legenda">
+                <label class="inline"><input type="checkbox" id="lg-hora"> <span></span></label>
+                <label class="inline"><input type="checkbox" id="lg-altura"> <span></span></label>
+              </div>
+              <small id="lg-info" class="mudo"></small>
+            </div>
             <details class="pn-cor" id="pn-cor" hidden>
               <summary><b>Cor desta cena</b> <span id="pn-cor-resumo" class="mudo"></span></summary>
               <div class="pn-cor-topo">

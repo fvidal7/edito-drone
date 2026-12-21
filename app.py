@@ -261,7 +261,7 @@ def _montar_args(comando: str, o: dict) -> list[str]:
         txt("modo", "--modo")
         flag("render", "--render")
     if comando in ("reels", "youtube"):
-        if o.get("modelo_titulo") in ("minimo", "cinema", "legenda"):
+        if o.get("modelo_titulo") in ("aviao", "minimo", "cinema", "legenda"):
             a.extend(["--modelo-titulo", o["modelo_titulo"]])
         if o.get("marca") is False:
             a.append("--sem-marca")
@@ -694,7 +694,7 @@ def _formato(valor: str | None) -> str:
 def _plano_para_tela(pasta: Path, doc: dict | None) -> dict:
     """Rascunho + o que a tela precisa para desenhar cada plano (miniatura, recorte 9:16, manobra, até onde a cena
     vai) e o que dá para desfazer."""
-    from dronetools import cor_cena, historico, montagem, vertical
+    from dronetools import cor_cena, historico, legenda, montagem, vertical, vista
 
     if not doc:
         return {"plano": None}
@@ -707,7 +707,8 @@ def _plano_para_tela(pasta: Path, doc: dict | None) -> dict:
     vert = montagem.FORMATOS[doc["formato"]].recortado
     enq = vertical.carregar_planos(projeto.arq_enquadramento(pasta)) if vert else {}
     cores = cor_cena.ler(pasta)
-    visual = []
+    vista.marcar_lugares(tri["cenas"], vista.Vistas(pasta / midia.PASTA_SAIDA / "triagem"))
+    visual, onde = [], None
     for p in doc["planos"]:
         c = por_id.get(p["cena"])
         if c is None or c["arquivo"] != p["arquivo"]:
@@ -720,7 +721,9 @@ def _plano_para_tela(pasta: Path, doc: dict | None) -> dict:
         if vert and p["orientacao"] == "horizontal" and c is not None:
             pv = vertical.plano_da_cena(enq, c)
             x = round(vertical.posicao(pv, meio), 3) if pv else None
-        visual.append({"img": _rel(pasta, img) if img else None, "x": x,
+        lugar = (c or {}).get("_lugar")
+        mudou, onde = onde is not None and lugar not in (None, onde), onde if lugar is None else lugar
+        visual.append({"img": _rel(pasta, img) if img else None, "x": x, "voo": legenda.dados_do_voo(pasta, p), "mudou_lugar": mudou,
                        "manobra": (c or {}).get("manobra", ""), "cena": c["id"] if c else None, "estrela": bool((c or {}).get("estrela")),
                        "cena_ini": c["inicio"] if c else None, "cena_fim": c["fim"] if c else None,
                        "nunca": bool((c or {}).get("nunca")), "sumiu": c is None, "curto": midia.nome_curto(p["arquivo"]),
@@ -784,7 +787,7 @@ def api_plano_montar():
 ACOES_PLANO = {  # ação -> o que aparece no desfazer
     "travar": "travar o plano {n}", "mover": "mover o plano {n}", "batidas": "mudar a duração do plano {n}",
     "trecho": "mudar o trecho do plano {n}", "zoom": "mudar o zoom do plano {n}",
-    "nivelar": "nivelar o plano {n}", "cor": "mudar a cor da cena do plano {n}", "trocar": "trocar a cena do plano {n}", "sugerir": "trocar a cena do plano {n}",
+    "nivelar": "nivelar o plano {n}", "legenda": "mudar a legenda do plano {n}", "cor": "mudar a cor da cena do plano {n}", "trocar": "trocar a cena do plano {n}", "sugerir": "trocar a cena do plano {n}",
     "nunca": "marcar ⛔ a cena do plano {n}", "tirar": "tirar o plano {n}", "dividir": "dividir o plano {n}",
     "inserir": "inserir depois do plano {n}", "regerar": "outra versão"}
 MARCAS_CENA = ("nunca", "selecionada", "estrela")
@@ -794,7 +797,7 @@ MARCAS_CENA = ("nunca", "selecionada", "estrela")
 def api_plano_editar():
     """Edições do storyboard: mover, trocar, sugerir (troca pela cena sugerida), nunca (marca a cena do
     plano ⛔ na triagem e troca os planos que a usavam), batidas, trecho (desliza dentro da cena), tirar, dividir,
-    inserir, travar, cor (a da cena, que vale em todos os vídeos do voo), regerar (só os não travados). Cada uma vira
+    inserir, travar, legenda (texto na tela), cor (a da cena, que vale em todos os vídeos do voo), regerar (só os não travados). Cada uma vira
     um passo do desfazer."""
     from dronetools import cor_cena, historico, montagem
 
@@ -836,6 +839,8 @@ def api_plano_editar():
                 montagem.travar(doc, int(d["n"]), bool(d.get("travado")))
             elif acao == "nivelar":
                 montagem.nivelar(doc, int(d["n"]), float(d["graus"]))
+            elif acao == "legenda":
+                montagem.legendar(doc, int(d["n"]), d["legenda"])
             elif acao == "cor":
                 cor_antes = cor_cena.guardar(pasta, _cena_do_plano_n(pasta, doc, int(d["n"]), d.get("cena")), d["cor"])
                 if cor_antes is None:   # nada mudou: não vira um passo do desfazer
@@ -876,7 +881,7 @@ def api_plano_editar():
         gabarito.registrar(pasta, evento, cena, **ex, origem="storyboard")
     trocados = gabarito.trocas(antes, doc["planos"]) if acao in ("trocar", "sugerir", "nunca") else []
     gabarito.registrar(pasta, f"storyboard_{acao}", None, formato=formato, versao=doc["versao_montagem"],
-                       **{("id_cena" if k == "cena" else k): d[k] for k in ("n", "para", "batidas", "cena", "travado", "inicio", "modo", "graus", "cor")
+                       **{("id_cena" if k == "cena" else k): d[k] for k in ("n", "para", "batidas", "cena", "travado", "inicio", "modo", "graus", "cor", "legenda")
                           if k in d},
                        **({"tirada": gabarito.planos([antes[int(d["n"]) - 1]])[0]} if acao == "tirar" else {}),
                        **({"trocas": trocados, "planos_antes": gabarito.planos(antes)} if trocados else {}),
@@ -1146,6 +1151,19 @@ def api_previa_cor():
     if dados is None:
         abort(404, "tabela de cor desconhecida: abra a prévia de novo")
     r = app.response_class(dados, mimetype="application/octet-stream")
+    r.headers["Cache-Control"] = "private, max-age=3600"
+    return r
+
+
+@app.get("/api/previa/legenda")
+def api_previa_legenda():
+    """Os quadros de uma legenda (PNG transparente, lado a lado), pela chave que veio em /api/previa."""
+    from dronetools import previa
+
+    dados = previa.FOLHAS.png(str(request.args.get("chave", "")))
+    if dados is None:
+        abort(404, "legenda desconhecida: abra a prévia de novo")
+    r = app.response_class(dados, mimetype="image/png")
     r.headers["Cache-Control"] = "private, max-age=3600"
     return r
 

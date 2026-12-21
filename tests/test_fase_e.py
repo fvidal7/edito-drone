@@ -187,7 +187,7 @@ class Titulo(unittest.TestCase):
     def test_modelos_dentro_da_zona_segura(self):
         for w, h in ((1080, 1920), (1080, 1350), (1080, 1080), (1920, 1080), (3840, 2160)):
             x0, y0, x1, y1 = titulo.zona_segura(w, h)
-            for modelo in titulo.MODELOS:
+            for modelo in [m for m in titulo.MODELOS if m != "aviao"]:   # o avião é desenhado: tests/test_legenda.py
                 linhas = titulo.layout(modelo, w, h, "Saquarema · Região dos Lagos do Rio", "pôr do sol na lagoa")
                 self.assertEqual([ln.campo for ln in linhas], ["titulo", "subtitulo"])
                 for ln in linhas:

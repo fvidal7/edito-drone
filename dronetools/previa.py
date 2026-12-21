@@ -2,8 +2,8 @@
 ordem, com a música por cima, sem renderizar nada (web/previa.js).
 
 Tudo sai das mesmas funções e números do render (montagem.renderizar_montagem): o trecho de cada take, a
-velocidade (câmera lenta, conform, speed ramp), o recorte 9:16 que anda com a cena, o título, a marca d'água e o
-escurecimento do fim. A cor vai como uma tabela 3D por plano, feita passando uma imagem com todas as cores pela
+velocidade (câmera lenta, conform, speed ramp), o recorte 9:16 que anda com a cena, o título, as legendas, a marca
+d'água e o escurecimento do fim. A cor vai como uma tabela 3D por plano, feita passando uma imagem com todas as cores pela
 própria `cor.cadeia_cor` (brilho e balanço de branco do plano, ajuste da cena, LUT e look); o escurecimento das bordas do look
 dramático depende da posição no quadro e é aplicado à parte pela página. As vinhetas de abertura e encerramento
 não tocam: a prévia só avisa que elas entram.
@@ -20,7 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import config, cor, hiperlapse, marca, midia, montagem, proxy, revisao, ritmo, titulo, vertical
+from . import config, cor, hiperlapse, legenda, marca, midia, montagem, proxy, revisao, ritmo, titulo, vertical
 
 TAM_TABELA = 25           # pontos por canal da tabela de cor (25³ ≈ 15 mil cores: 0,1 s para gerar)
 
@@ -163,6 +163,60 @@ def _png_titulo(pasta: Path, modelo: str, w: int, h: int, texto: str, sub: str |
     return destino
 
 
+LADO_TELA = 960           # maior lado da prévia na página (web/previa.js)
+
+
+class _Folhas:
+    """As legendas pedidas pela página, por chave: a prévia abre na hora e cada folha de quadros é desenhada quando a
+    página busca a imagem."""
+
+    def __init__(self, maximo: int = 24):
+        self._folhas: OrderedDict[str, legenda.Folha] = OrderedDict()
+        self._png: dict[str, bytes] = {}
+        self._trava = threading.Lock()
+        self.maximo = maximo
+
+    def folha(self, tr: legenda.Trecho, fps: float, w: int, h: int) -> tuple[str, legenda.Folha]:
+        # o instante em que ela entra não muda os quadros: mexer num plano de antes não desenha tudo de novo
+        desc = [legenda.VERSAO, tr.conteudo, tr.dur, tr.hora, tr.altura, legenda.arquivo_fonte(), round(fps, 4), w, h]
+        k = hashlib.sha1(json.dumps(desc).encode()).hexdigest()[:20]
+        with self._trava:
+            f = self._folhas.get(k)
+        f = f or legenda.Folha(tr, fps, w, h)
+        with self._trava:
+            self._folhas[k] = f
+            self._folhas.move_to_end(k)
+            while len(self._folhas) > self.maximo:
+                self._png.pop(self._folhas.popitem(last=False)[0], None)
+        return k, f
+
+    def png(self, k: str) -> bytes | None:
+        with self._trava:
+            f, pronto = self._folhas.get(k), self._png.get(k)
+        if f is None or pronto:
+            return pronto
+        dados = f.png()
+        with self._trava:
+            if k in self._folhas:
+                self._png[k] = dados
+        return dados
+
+
+FOLHAS = _Folhas()
+
+
+def _legendas(trechos: list[legenda.Trecho], fps: float, W: int, H: int) -> list[dict]:
+    """Onde e quando cada legenda aparece, e que quadro da folha dela está na tela (`indices`, um por quadro do vídeo)."""
+    esc = min(1.0, LADO_TELA / max(W, H))
+    w, h = round(W * esc), round(H * esc)
+    out = []
+    for tr in trechos:
+        k, f = FOLHAS.folha(tr, fps, w, h)
+        out.append({"n": tr.n, "chave": k, "inicio": round(round(tr.inicio * fps) / fps, 4), "y": f.y, "w": w, "h": f.altura,
+                    "tela": [w, h], "colunas": f.COLUNAS, "indices": f.indices})
+    return out
+
+
 def _rel(pasta: Path, arq: Path) -> str:
     return arq.resolve().relative_to(pasta).as_posix()
 
@@ -214,8 +268,8 @@ def montar(pasta: Path, doc: dict, trat: cor.Tratamento | None, titulo_txt: str 
     dur = float(doc["duracao"])
     W, H = fmt.largura, fmt.altura
     tit = None
-    if titulo_txt:
-        modelo = modelo_titulo if modelo_titulo in titulo.MODELOS else "minimo"
+    modelo = modelo_titulo if modelo_titulo in titulo.MODELOS else "minimo"
+    if titulo_txt and modelo != "aviao":      # o avião vem com as legendas, quadro a quadro
         jn = titulo.janela(modelo)
         png = _png_titulo(pasta, modelo, W, H, titulo_txt, subtitulo or None)
         tit = {"rel": _rel(pasta, png), "inicio": jn.inicio, "fim": jn.fim, "fade": jn.fade}
@@ -224,6 +278,8 @@ def montar(pasta: Path, doc: dict, trat: cor.Tratamento | None, titulo_txt: str 
     if m_:
         x, y, w, h = marca.geometria(m_, W, H)
         mc = {"rel": _rel(pasta, m_.png), "x": x, "y": y, "w": w, "h": h, "opacidade": m_.opacidade}
+    num, den = montagem.fps_de(doc)
+    trechos, _ = legenda.do_video(pasta, doc["planos"], dur, titulo_txt, subtitulo, modelo)
     vinhetas = {k: round(v.duracao, 2) for k, v in marca.configuradas(montagem.fps_de(doc), W, H).items()} \
         if com_vinheta else {}
     fade_a = ritmo.fade_audio((doc.get("trecho") or {}).get("final"), dur)
@@ -233,6 +289,6 @@ def montar(pasta: Path, doc: dict, trat: cor.Tratamento | None, titulo_txt: str 
         "musica": {"caminho": doc["musica"], "inicio": float(doc["musica_inicio"]), "fade": round(fade_a, 3)},
         "pecas": pecas, "faltam": [a for a in dict.fromkeys(arquivos) if proxy.pronto(pasta, a) is None],
         "tabela_n": TAM_TABELA, "fade_final": float(fade_final),
-        "titulo": tit, "marca": mc, "vinhetas": vinhetas,
+        "titulo": tit, "marca": mc, "vinhetas": vinhetas, "legendas": _legendas(trechos, num / den, W, H), "fps_v": num / den,
         "conferencia": revisao.antes(pasta, doc, titulo_txt, subtitulo, modelo_titulo, vinhetas),
     }

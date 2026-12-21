@@ -11,7 +11,7 @@
 const PV = {
   d: null, vids: [], ativo: 0, k: -1, tocando: false, t: 0, raf: 0, pedido: 0, tAtualizar: 0,
   gl: null, luts: new Map(), lutPedidas: new Set(), mus: new Audio(), musUrl: "", relogio0: 0, semMusica: false,
-  sel: null, alvo: null, poll: 0, escala: 1, aoVivo: null, semAjuste: null,
+  sel: null, alvo: null, poll: 0, escala: 1, aoVivo: null, semAjuste: null, folhas: new Map(), legVisto: null,
 };
 PV.mus.preload = "auto";
 
@@ -416,6 +416,7 @@ function pvDesenhar(t = PV.t) {
     if (t >= j.inicio && t <= j.fim) a = Math.min(1, (t - j.inicio) / j.fade, (j.fim - t) / j.fade);
     $("#pv-titulo").style.opacity = Math.max(0, a) * fade;
   }
+  pvLegendas(t, fade);
   if (d.marca) $("#pv-marca").style.opacity = d.marca.opacidade * fade;
   const msg = $("#pv-msg");
   if (!p.proxy) {
@@ -455,6 +456,37 @@ function pvDesenhar(t = PV.t) {
   gl.uniform1f(u.n, n); gl.uniform1f(u.vinheta, solta ? solta.vinheta : p.vinheta); gl.uniform1f(u.fade, fade);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 }
+// as legendas e o avião da abertura: cada uma vem como uma folha com os quadros do render, e `indices` diz qual está na
+// tela em cada quadro do vídeo. Só pinta de novo quando o quadro muda
+function pvLegendas(t, fade) {
+  const d = PV.d, cv = $("#pv-legenda"), agora = [];
+  for (const l of d.legendas || []) {
+    const k = Math.floor((t - l.inicio) * d.fps_v + 0.01), img = PV.folhas.get(l.chave);
+    if (k >= 0 && k < l.indices.length && img?.naturalWidth) agora.push([l, l.indices[k], img]);
+  }
+  cv.hidden = !agora.length;
+  cv.style.opacity = fade;
+  const visto = agora.map(([l, i]) => `${l.chave}:${i}`).join();
+  if (!agora.length || visto === PV.legVisto) return;
+  PV.legVisto = visto;
+  const [w, h] = agora[0][0].tela;
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  const ctx = cv.getContext("2d");
+  ctx.clearRect(0, 0, w, h);
+  for (const [l, i, img] of agora) ctx.drawImage(img, i % l.colunas * l.w, Math.floor(i / l.colunas) * l.h, l.w, l.h, 0, l.y, l.w, l.h);
+}
+function pvFolhas(d) {
+  const usadas = new Set((d.legendas || []).map(l => l.chave));
+  for (const k of [...PV.folhas.keys()]) if (!usadas.has(k)) PV.folhas.delete(k);
+  for (const k of usadas) {
+    if (PV.folhas.has(k)) continue;
+    const img = new Image();
+    img.onload = () => { if (PV.d && !PV.tocando) pvLegendas(PV.t, pvFade(PV.t)); };
+    img.src = `/api/previa/legenda?chave=${k}`;
+    PV.folhas.set(k, img);
+  }
+  PV.legVisto = null;
+}
 function pvLimpar() {
   const G = pvGl();
   if (G) { G.gl.clearColor(0.06, 0.06, 0.07, 1); G.gl.clear(G.gl.COLOR_BUFFER_BIT); }
@@ -469,7 +501,7 @@ function pvParametros() {
     vinheta: $("#m-vinheta").checked && !$("#m-vinheta").disabled ? 1 : 0, sem_fade: $("#m-sem_fade").checked ? 1 : 0 };
   return new URLSearchParams(o).toString();
 }
-// pede a prévia de novo (storyboard, cor, título…) e continua do mesmo ponto, ou de PV.alvo ({n: plano, nele})
+// pede a prévia de novo (storyboard, cor, título…) e continua do mesmo ponto, ou de PV.alvo ({n: plano, nele, legenda})
 function pvAtualizar({ atraso = 120 } = {}) {
   clearTimeout(PV.tAtualizar);
   PV.tAtualizar = setTimeout(async () => {
@@ -540,6 +572,7 @@ function pvAbrir(d) {
   // camadas: título (PNG do tamanho do vídeo) e marca, na posição do render
   const ti = $("#pv-titulo"), ma = $("#pv-marca");
   ti.hidden = !d.titulo; if (d.titulo) ti.src = arq(d.titulo.rel);
+  pvFolhas(d);
   ma.hidden = !d.marca;
   if (d.marca) {
     ma.src = arq(d.marca.rel);
@@ -566,6 +599,9 @@ function pvAbrir(d) {
   if (PV.alvo) {
     const p = d.pecas.find(x => x.n === PV.alvo.n);
     if (p && !(t >= p.no_video && t < p.no_video + p.duracao)) t = Math.max(0, p.no_video + (PV.alvo.nele ? 0.01 : p.n > 1 ? -1 : 0));
+    // escreveu uma legenda: para onde ela já está inteira na tela
+    const l = PV.alvo.legenda && !eraTocando && d.legendas.find(x => x.n === PV.alvo.n), k = l && (t - l.inicio) * d.fps_v / l.indices.length;
+    if (l && !(k > 0.5 && k < 0.8)) t = l.inicio + l.indices.length * 0.6 / d.fps_v;
     PV.alvo = null;
   }
   pvMensagem("");
@@ -646,6 +682,7 @@ function renderConferencia() {
   el.innerHTML = `<b>${ruins.length ? `Antes de gerar: ${ruins.length} ponto${ruins.length > 1 ? "s" : ""} para olhar` : "Conferência: pode gerar"}</b>
     <ul>${ruins.map(c => item(c, "ruim")).join("")}${info.map(c => item(c, "info")).join("")}${bons.filter(c => c.tipo !== "geral").map(c => item(c, "bom")).join("")}</ul>`;
   $$("button[data-n]", el).forEach(b => b.onclick = () => { const n = +b.dataset.n; pvSelecionar(n); pvIrPlano(n, true); });
+  pv("lgMostrar");      // o aviso de legenda sem tempo também aparece no painel do plano
 }
 function pvIrPlano(n, tocar = false) {
   const p = PV.d?.pecas.find(x => x.n === n);
