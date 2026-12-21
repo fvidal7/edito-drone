@@ -22,6 +22,8 @@ PADRAO: dict = {
     "pastas_musicas": [str(_DOCS / "baixarmp3"), str(Path.home() / "Music")],
     "pasta_luts": str(_DOCS / "Drone" / "LUT"),
     "pasta_finais": str(_DOCS / "Drone" / "videos prontos IA"),
+    # a biblioteca dos melhores takes de todos os voos (melhores.py); pode ficar num HD externo
+    "pasta_melhores": str(_DOCS / "Drone" / "melhores takes"),
     "fonte_titulo": str(_FONTES / "segoeuib.ttf"),
     "fonte_texto": str(_FONTES / "segoeui.ttf"),
     "fonte_fina": str(_FONTES / "segoeuil.ttf"),
@@ -115,6 +117,10 @@ def pasta_luts() -> Path:
 
 def pasta_finais() -> Path:
     return Path(os.environ.get("DRONE_PASTA_FINAIS") or carregar()["pasta_finais"])
+
+
+def pasta_melhores() -> Path:
+    return Path(carregar()["pasta_melhores"])
 
 
 def pasta_voos() -> Path:

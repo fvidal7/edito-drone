@@ -12,7 +12,9 @@
     python drone.py youtube <pasta> --musica x.mp3 --look natural [--resolucao 4k|1080] [--duracao 60]
     python drone.py plano <pasta> --formato reels --musica x.mp3 [--versao nova | --regerar]   # só planeja
     python drone.py reels <pasta> --do-storyboard [--previa] --look natural   # renderiza o storyboard
-    python drone.py takes <pasta> --look natural [--formato original|vertical|horizontal] [--uhd]
+    python drone.py takes <pasta> --look natural [--formato original|vertical|horizontal] [--qualidade original|4k|1080]
+    python drone.py takes <pasta> --qualidade original --destino "E:\\Clientes\\Joao"   # copia sem recodificar
+    python drone.py melhores [<pasta> --cenas c001,c002]   # guarda na biblioteca dos melhores takes (ou a lista)
     python drone.py recortes <pasta>       # lista os recortes do voo (criados na aba Triagem)
     python drone.py config [chave valor]   # mostra/muda as Configurações (pastas, marca d'água, vinheta...)
     python drone.py local <pasta>          # cidade do voo pelo GPS (para o título)
@@ -207,8 +209,26 @@ def cmd_takes(args) -> int:
 
     pasta = Path(args.pasta)
     ids = [x.strip() for x in args.cenas.split(",")] if args.cenas else None
-    takes.executar(pasta, args.formato, ids, _tratamento(args, pasta), args.uhd, not args.sem_normalizar,
-                   args.recorte)
+    takes.executar(pasta, args.formato, ids, _tratamento(args, pasta), "4k" if args.uhd else args.qualidade,
+                   not args.sem_normalizar, args.recorte, Path(args.destino) if args.destino else None, args.nome)
+    return 0
+
+
+def cmd_melhores(args) -> int:
+    from dronetools import config, melhores, projeto
+
+    if args.pasta and args.cenas:
+        pasta = Path(args.pasta).resolve()
+        cenas = {c["id"]: c for c in projeto.carregar_triagem(pasta)["cenas"]}
+        for i in [x.strip() for x in args.cenas.split(",") if x.strip()]:
+            if i not in cenas:
+                raise midia.ErroMidia(f"cena {i} não existe na triagem")
+            print(f"{i}: {melhores.guardar(pasta, cenas[i])}")
+    base = config.pasta_melhores()
+    lista = melhores.ler(base)
+    print(f"{len(lista)} takes em {base}")
+    for nome, t in sorted(lista.items()):
+        print(f"  {nome}  {t.get('duracao', 0):5.1f}s  de {t.get('voo')} ({t.get('cena')})")
     return 0
 
 
@@ -453,11 +473,21 @@ def main(argv: list[str] | None = None) -> int:
     k.add_argument("--formato", choices=("original", "vertical", "horizontal"), default="original",
                    help="original: cada take na sua orientação; vertical: tudo 9:16; horizontal: só 16:9")
     k.add_argument("--cenas", help="ids separados por vírgula (padrão: todas as selecionadas)")
-    k.add_argument("--uhd", action="store_true", help="horizontais em 4K H.265 10 bits (padrão: 1080p H.264)")
+    k.add_argument("--qualidade", choices=("original", "4k", "1080"), default="1080",
+                   help="original: copia o trecho do arquivo do drone, sem recodificar e sem look; 4k: com cor, em H.265 "
+                        "10 bits; 1080: com cor, em H.264 (padrão)")
+    k.add_argument("--uhd", action="store_true", help="o mesmo que --qualidade 4k")
+    k.add_argument("--destino", help="pasta onde criar a dos takes (padrão: _saida\\takes do voo)")
+    k.add_argument("--nome", help="nome dos arquivos (padrão: o do voo)")
     _args_cor(k)
     _arg_normalizar(k)
     _arg_recorte(k)
     k.set_defaults(func=cmd_takes)
+
+    mt = sub.add_parser("melhores", help="biblioteca dos melhores takes de todos os voos (guardar e listar)")
+    mt.add_argument("pasta", nargs="?", help="pasta do voo (já triada)")
+    mt.add_argument("--cenas", help="ids das cenas a guardar, separados por vírgula")
+    mt.set_defaults(func=cmd_melhores)
 
     rc = sub.add_parser("recortes", help="lista os recortes do voo (cenas escolhidas para um vídeo específico)")
     rc.add_argument("pasta", help="pasta do voo (já triada)")

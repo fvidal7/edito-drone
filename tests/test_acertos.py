@@ -81,40 +81,40 @@ class TakesSoltos(unittest.TestCase):
         self.feitos = []
 
     def exportar(self):
-        def renderizar(pasta, p, fmt, pv, trat, destino, extras, enc):
+        def renderizar(pasta, p, fmt, pv, trat, destino, extras, enc, fps):
             self.feitos.append(p.cena)
             destino.write_bytes(b"video")
 
         self.feitos.clear()
         with mock.patch.object(montagem, "renderizar_plano", renderizar), redirect_stdout(io.StringIO()):
-            return takes.executar(self.voo, "original", None, None, False)
+            return takes.executar(self.voo, "original", None, None)
 
     def test_exportar_de_novo_so_refaz_o_que_mudou(self):
         d = self.exportar()
         self.assertEqual(sorted(self.feitos), ["c001", "c002"])
-        self.assertEqual(sorted(f.name for f in d.glob("*.mp4")), ["c001_take1_9x16.mp4", "c002_take2_9x16.mp4"])
+        self.assertEqual(sorted(f.name for f in d.glob("*.mp4")), ["voo 001.mp4", "voo 002.mp4"])
         self.exportar()
         self.assertEqual(self.feitos, [])
         self.tri["cenas"][1]["inicio"] = 1.0  # trecho mudou
         projeto.gravar_json(projeto.arq_triagem(self.voo), self.tri)
-        (d / "c001_take1_9x16.mp4").unlink()  # e um foi apagado
+        (d / "voo 001.mp4").unlink()  # e um foi apagado
         self.exportar()
         self.assertEqual(sorted(self.feitos), ["c001", "c002"])
 
     def test_queda_no_meio_nao_deixa_take_pela_metade(self):
-        def falha(pasta, p, fmt, pv, trat, destino, extras, enc):
+        def falha(pasta, p, fmt, pv, trat, destino, extras, enc, fps):
             destino.write_bytes(b"meio")
             raise midia.ErroMidia("ffmpeg caiu")
 
         with mock.patch.object(montagem, "renderizar_plano", falha), redirect_stdout(io.StringIO()), \
                 self.assertRaises(midia.ErroMidia):
-            takes.executar(self.voo, "original", None, None, False)
+            takes.executar(self.voo, "original", None, None)
         d = next((self.voo / midia.PASTA_SAIDA / "takes").iterdir())
         self.assertEqual(list(d.glob("*.mp4")), [])
         self.exportar()
         self.assertEqual(sorted(self.feitos), ["c001", "c002"])
-        self.assertEqual(json.loads((d / takes.FEITOS).read_text(encoding="utf-8")).keys(),
-                         {"c001_take1_9x16.mp4", "c002_take2_9x16.mp4"})
+        self.assertEqual(json.loads(takes.arq_feitos(self.voo).read_text(encoding="utf-8"))["pastas"]["takes/" + d.name].keys(),
+                         {"voo 001.mp4", "voo 002.mp4"})
 
 
 if __name__ == "__main__":

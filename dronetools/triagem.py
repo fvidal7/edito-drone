@@ -27,7 +27,7 @@ import cv2
 import numpy as np
 from scenedetect import ContentDetector, FrameTimecode
 
-from . import hiperlapse, midia, perfil_cor, progresso, projeto, telemetria
+from . import hiperlapse, melhores, midia, perfil_cor, progresso, projeto, telemetria
 
 VERSAO_ANALISE = 2          # 2: fluxo óptico (giro/escala), estouro/empastado, interesse; quadros pulados no ffmpeg
 VERSAO_NOTA = 2
@@ -1061,6 +1061,8 @@ def executar(pasta: Path, p: Parametros, jobs: int = 0, decodificador: str = "au
     if not videos:
         raise midia.ErroMidia(f"nenhum vídeo legível em {pasta}")
     resumo_hl = {v.name: hiperlapse.resumo_triagem(pasta, v.name) for v in videos if v.name in hls}
+    guardados = melhores.hiperlapses(pasta)  # na biblioteca dos melhores, um hiperlapse é um vídeo como os outros
+    resumo_hl.update((v.name, guardados[v.name]) for v in videos if v.name in guardados)
 
     metodo = decodificador if decodificador != "auto" else midia.escolher_decodificador(infos[videos[0]].caminho)
     jobs = jobs if jobs and jobs > 0 else jobs_padrao()
@@ -1068,10 +1070,11 @@ def executar(pasta: Path, p: Parametros, jobs: int = 0, decodificador: str = "au
 
     resultados: dict[Path, dict] = {}
     tels: dict[str, dict | None] = {}
+    biblioteca = melhores.eh(pasta)
     t0 = time.time()
 
     def tarefa(v: Path):
-        if v.name in resumo_hl:  # hiperlapse: a telemetria vem das fotos, e não há cortes de cena
+        if v.name in hls:  # hiperlapse: a telemetria vem das fotos, e não há cortes de cena
             tel = hiperlapse.telemetria(pasta, v.name)
             telemetria.gravar_cache(infos[v].caminho, dir_cache, tel)
             tels[v.name] = tel
@@ -1079,7 +1082,8 @@ def executar(pasta: Path, p: Parametros, jobs: int = 0, decodificador: str = "au
         tel = telemetria.carregar(v, dir_cache)  # segundos; sem a trilha da DJI = None
         tels[v.name] = tel
         # dentro de um take original do drone não há cortes de cena: o PySceneDetect só roda sem telemetria
-        return v, analisar(infos[v], dir_cache, metodo, p.limiar_cena, detectar_cortes=tel is None)
+        return v, analisar(infos[v], dir_cache, metodo, p.limiar_cena, 
+                           detectar_cortes=tel is None and not biblioteca)
 
     with ThreadPoolExecutor(max_workers=max(1, jobs)) as ex:
         futuros = [ex.submit(tarefa, v) for v in videos]
@@ -1107,6 +1111,8 @@ def executar(pasta: Path, p: Parametros, jobs: int = 0, decodificador: str = "au
     if avisos:
         print("AVISO: o triagem.json estava ilegível; as suas escolhas vieram da cópia da triagem anterior",
               file=sys.stderr)
+    # na biblioteca dos melhores, cada take novo entra inteiro, como escolha sua
+    anterior = melhores.completar(pasta, anterior, {v.name: infos[v].duracao for v in resultados})
 
     cenas, arquivos, ids = avaliar_voo({v.name: infos[v] for v in videos},
                                        {v.name: d for v, d in resultados.items()}, p, anterior, manter_manuais,
@@ -1147,8 +1153,8 @@ def executar(pasta: Path, p: Parametros, jobs: int = 0, decodificador: str = "au
             "cenas_manuais": n_mantidas,
             "estrelas": sum(1 for c in cenas if c.estrela),
         },
-        "alertas": resumo_alertas(arquivos),
-        "local": local_do_voo(arquivos),
+        "alertas": [] if biblioteca else resumo_alertas(arquivos),  # captação de voos antigos: nada a fazer
+        "local": None if biblioteca else local_do_voo(arquivos),  # a média de vários voos não é um lugar
         "cenas": [asdict(c) for c in cenas],
         "arquivos": arquivos,
         "ignorados": ignorados,

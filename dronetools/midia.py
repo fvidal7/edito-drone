@@ -55,7 +55,10 @@ def chave_natural(nome: str) -> list:
 
 def nome_curto(arquivo: str) -> str:
     """Rótulo curto de um arquivo: o número da DJI (DJI_..._0123_D.MP4 -> 0123), senão o número
-    final do nome (trilhao-12.mp4 -> #12), senão o começo do nome."""
+    final do nome (trilhao-12.mp4 -> #12), senão o começo do nome. Na biblioteca dos melhores, o voo e a cena
+    ("2026-08-27 Paraty 047.mp4" -> "Paraty 047")."""
+    if m := re.match(r"\d{4}-\d\d-\d\d (.+)\.\w+$", arquivo):
+        return m.group(1)[:28]
     m = re.search(r"_(\d{4})_[A-Z]?\.", arquivo)
     if m:
         return m.group(1)
@@ -142,6 +145,8 @@ def probe(caminho: Path) -> InfoVideo:
     try:
         st = Path(caminho).stat()
         chave = (str(Path(caminho).resolve()), st.st_size, st.st_mtime_ns)
+    except FileNotFoundError:
+        raise ErroMidia(f"o vídeo {Path(caminho).name} não está mais na pasta {Path(caminho).parent.name}") from None
     except OSError:
         chave = None
     if chave in _probes:
@@ -297,7 +302,44 @@ def entrada_completa(info: InfoVideo, metodo: str) -> tuple[list[str], str]:
 
 
 def espaco_livre(pasta: Path) -> int:
-    return shutil.disk_usage(pasta).free
+    """Bytes livres no disco da pasta (que ainda pode não existir)."""
+    p = Path(pasta)
+    while not p.exists() and p != p.parent:
+        p = p.parent
+    return shutil.disk_usage(p).free
+
+
+def nome_de_arquivo(txt: str, maximo: int = 80) -> str:
+    """O texto sem o que o Windows não aceita em nome de arquivo ou pasta (acentos e espaços ficam)."""
+    limpo = " ".join(re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", txt or "").split())
+    return limpo[:maximo].strip(" .")
+
+
+# --------------------------------------------------------------------------- corte sem recodificar
+
+def bytes_por_segundo(info: InfoVideo) -> float:
+    return info.caminho.stat().st_size / max(info.duracao, 0.1)
+
+
+def copiar_trecho(origem: Path, destino: Path, inicio: float, dur: float) -> None:
+    """O trecho do vídeo, com os mesmos bytes de imagem do original (nada é recodificado). A cópia só pode começar num
+    quadro-chave (1 por segundo na DJI): o que vem antes do início vai junto, marcado no MP4 para não ser mostrado.
+    A trilha de telemetria não vai (o ffmpeg não a grava em MP4)."""
+    info = probe(origem)
+    marca = ["-tag:v", "hvc1"] if info.codec == "hevc" else []  # sem ela o QuickTime e o iPhone não abrem
+    cmd = ["ffmpeg", "-v", "error", "-y", "-nostdin", "-ss", f"{inicio:.3f}", "-i", str(origem), "-t", f"{dur:.3f}",
+           "-map", "0:v:0", "-c", "copy", *marca, "-f", "mp4", str(destino)]
+    r = subprocess.run(cmd, capture_output=True)
+    if r.returncode != 0:
+        destino.unlink(missing_ok=True)
+        raise ErroMidia(f"falha ao copiar um trecho de {origem.name}: {r.stderr.decode(errors='replace')[-600:]}")
+    try:
+        saiu = _probe(destino).duracao
+    except ErroMidia:
+        saiu = 0.0
+    if saiu < dur - 0.25:
+        destino.unlink(missing_ok=True)
+        raise ErroMidia(f"{origem.name} acaba antes do fim do trecho (saíram {saiu:.1f} de {dur:.1f} s)")
 
 
 # --------------------------------------------------------------------------- encoders

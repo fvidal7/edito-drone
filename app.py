@@ -33,7 +33,7 @@ PYTHON = sys.executable
 EXTENSOES_AUDIO = {".mp3", ".m4a", ".wav", ".flac", ".aac", ".ogg"}
 # ajustes que a interface guarda por voo em <pasta>/_edicao/projeto.json
 CHAVES_PROJETO = {"titulo": str, "subtitulo": str, "musica": str, "inicio_musica": str, "cor": dict,
-                  "perfil_cor": str, "modelo_titulo": str, "estilo": str}
+                  "perfil_cor": str, "modelo_titulo": str, "estilo": str, "takes": dict}
 PERFIS_COR = ("auto", "normal", "dlogm", "hlg")
 
 app = Flask(__name__, static_folder=None)
@@ -308,7 +308,10 @@ def _montar_args(comando: str, o: dict) -> list[str]:
         txt("resolucao", "--resolucao")
     if comando == "takes":
         txt("formato", "--formato")
-        flag("uhd", "--uhd")
+        if o.get("qualidade") in ("original", "4k", "1080"):
+            a.extend(["--qualidade", o["qualidade"]])
+        txt("destino", "--destino")
+        txt("nome", "--nome")
     if comando in ("vertical", "takes") and o.get("cenas"):
         a.extend(["--cenas", ",".join(o["cenas"])])
     return a
@@ -349,15 +352,19 @@ def arquivo():
 
 @app.get("/api/inicio")
 def api_inicio():
-    from dronetools import looks, montagem, titulo
+    from dronetools import looks, melhores, montagem, titulo
 
     pasta_luts, pasta_voos = cor.pasta_luts(), config.pasta_voos()
     luts = [p.stem for p in sorted(pasta_luts.glob("*.cube"))] if pasta_luts.is_dir() else []
     voos = []
+    base_melhores = config.pasta_melhores()
+    if melhores.eh(base_melhores):
+        voos.append({"pasta": str(base_melhores.resolve()), "nome": "Melhores takes", "videos": len(melhores.ler(base_melhores)),
+                     "hiperlapses": 0, "triado": projeto.foi_triado(base_melhores), "melhores": True})
     if pasta_voos.is_dir():
         for d in sorted(pasta_voos.rglob("*")):
             if d.is_dir() and not {midia.PASTA_SAIDA, midia.PASTA_EDICAO} & set(d.parts) \
-                    and not _dentro(midia.PASTA_FINAIS, d):
+                    and not _dentro(midia.PASTA_FINAIS, d) and not _dentro(base_melhores, d):
                 n = sum(1 for f in d.iterdir() if f.is_file() and f.suffix.lower() in midia.EXTENSOES_VIDEO)
                 hls = len(hiperlapse.listar(d))  # um hiperlapse sozinho já é um voo: as fotos são da DJI
                 if n >= 2 or hls:
@@ -412,6 +419,8 @@ def _resumo_marca() -> dict:
 
 @app.get("/api/voo")
 def api_voo():
+    from dronetools import melhores
+
     pasta = _pasta(request.args.get("pasta"))
     saida = pasta / midia.PASTA_SAIDA
     avisos: list[str] = []
@@ -424,6 +433,11 @@ def api_voo():
     if tri and projeto.falta_analise(pasta):
         avisos.append("as miniaturas e medições deste voo foram apagadas: rode a triagem para refazê-las. As suas "
                       "escolhas continuam guardadas")
+    guardados = melhores.estado(pasta, (tri or {}).get("cenas", []))
+    novos = guardados["novos"] = melhores.sem_triagem(pasta, tri) if guardados["biblioteca"] else 0
+    if tri and novos:
+        avisos.append(f"{novos} take{'s novos' if novos > 1 else ' novo'} na biblioteca: clique em Rodar triagem para "
+                      f"{'eles aparecerem' if novos > 1 else 'ele aparecer'} aqui")
     finais = _finais(pasta)
     comparacoes = []
     if (saida / "cor").is_dir():
@@ -436,7 +450,7 @@ def api_voo():
         "videos": len(midia.listar_videos(pasta)),
         "hiperlapses": _hiperlapses(pasta, avisos),
         "triagem": tri, "finais": finais, "cor": comparacoes, "projeto": _ler_projeto(pasta),
-        "recortes": _recortes(pasta, tri),
+        "recortes": _recortes(pasta, tri), "melhores": guardados,
         "miniaturas": _miniaturas(pasta, tri),
         "espaco_livre_gb": round(midia.espaco_livre(pasta) / 1e9, 1),
     })
@@ -594,6 +608,48 @@ def api_triagem_cena():
     # mudar o trecho pode criar a cena "cortado à mão" e aparar vizinhas: a tela recebe a lista toda
     return jsonify({"resumo": doc["resumo"], "cena": cena,
                     "cenas": doc["cenas"] if "inicio" in mudancas or "fim" in mudancas else None})
+
+
+@app.post("/api/melhores")
+def api_melhores():
+    """Guarda uma cena na biblioteca dos melhores takes (cópia sem recodificar) ou tira de lá (apaga a cópia)."""
+    from dronetools import melhores
+
+    d = request.get_json()
+    pasta = _pasta(d.get("pasta"))
+    cenas = (projeto.ler_triagem(pasta) or abort(404, "rode a triagem primeiro"))["cenas"]
+    cena = next((c for c in cenas if c["id"] == d.get("id")), None) or abort(404, "cena não encontrada")
+    try:
+        if d.get("guardar"):
+            melhores.guardar(pasta, cena)
+        else:
+            base = pasta if melhores.eh(pasta) else config.pasta_melhores()
+            if JOB.rodando and Path(JOB.pasta) == base.resolve():
+                abort(409, "aguarde a tarefa da biblioteca terminar")
+            nome = cena["arquivo"] if base == pasta else melhores.achar(base, pasta, cena)
+            melhores.tirar(base, nome or abort(404, "este take não está na biblioteca"))
+            if base == pasta:
+                cenas = (projeto.ler_triagem(pasta) or {}).get("cenas", [])
+    except midia.ErroMidia as e:
+        abort(422, str(e))
+    return jsonify(melhores.estado(pasta, cenas))
+
+
+@app.get("/api/takes")
+def api_takes():
+    """Quantos takes, quanto tempo e quanto espaço a exportação vai levar, e o nome padrão dos arquivos."""
+    from dronetools import takes
+
+    pasta = _pasta(request.args.get("pasta"))
+    qualidade, formato = request.args.get("qualidade"), request.args.get("formato")
+    if qualidade not in takes.QUALIDADES or formato not in ("original", "vertical", "horizontal"):
+        abort(400, "opção inválida")
+    rec, destino = _recorte(request.args.get("recorte")), request.args.get("destino")
+    try:
+        return jsonify({**takes.estimar(pasta, qualidade, formato, rec, Path(destino) if destino else None),
+                        "nome": takes.nome_padrao(pasta, rec), "ja_exportou": takes.ultima_pasta(pasta) is not None})
+    except midia.ErroMidia as e:
+        abort(422, str(e))
 
 
 @app.post("/api/proxy")
@@ -1525,6 +1581,11 @@ def api_abrir():
         midia.PASTA_FINAIS.mkdir(parents=True, exist_ok=True)
         os.startfile(midia.PASTA_FINAIS)
         return jsonify({"ok": True})
+    if d.get("rel") == "takes":  # onde ficou a última exportação, que pode ser fora do voo
+        from dronetools import takes
+
+        os.startfile(takes.ultima_pasta(pasta) or abort(404, "nenhum take exportado deste voo ainda"))
+        return jsonify({"ok": True})
     alvo = (pasta / d.get("rel", midia.PASTA_SAIDA)).resolve()
     if not (_dentro(pasta / midia.PASTA_SAIDA, alvo) or _dentro(midia.PASTA_FINAIS, alvo)) or not alvo.exists():
         abort(404)
@@ -1595,7 +1656,7 @@ def _dir_config_aux() -> Path:
 
 @app.get("/api/config")
 def api_config():
-    from dronetools import marca, perfil_cor
+    from dronetools import marca, melhores, perfil_cor
 
     cfg = config.carregar()
     lut = perfil_cor.lut_dlogm()
@@ -1608,7 +1669,8 @@ def api_config():
                                 "fonte_fina": cfg["fonte_fina"]}.items()},
                     "vinheta_formatos": {k: marca.formatos_proprios(config.arquivo_existente(cfg["vinheta"][k]))
                                          for k in ("abertura", "encerramento")},
-                    "pastas": {k: Path(cfg[k]).is_dir() for k in ("pasta_voos", "pasta_luts", "pasta_finais")}})
+                    "pastas": {k: Path(cfg[k]).is_dir() for k in ("pasta_voos", "pasta_luts", "pasta_finais")},
+                    "melhores": len(melhores.ler(config.pasta_melhores()))})
 
 
 @app.post("/api/config")

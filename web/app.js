@@ -43,6 +43,7 @@ const fmtT = s => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, "0")}
 const fmtS = s => `${(+s).toFixed(1).replace(".", ",")} s`;
 // mesmo critério de midia.nome_curto: número da DJI, senão número final do nome, senão o começo
 const curto = a => {
+  const melhor = a.match(/^\d{4}-\d\d-\d\d (.+)\.\w+$/); if (melhor) return melhor[1].slice(0, 28);  // biblioteca: voo e cena
   const dji = a.match(/_(\d{4})_[A-Z]?\./); if (dji) return dji[1];
   const stem = a.replace(/\.[^.]+$/, ""), fim = stem.match(/(\d+)$/);
   return fim ? "#" + fim[1] : stem.slice(0, 14);
@@ -72,13 +73,16 @@ async function iniciar() {
   E.inicio = await api("/api/inicio");
   const sel = $("#sel-voo");
   for (const v of E.inicio.voos) {
-    const o = new Option(`${v.nome} (${v.videos})${v.triado ? " ✓" : ""}`, v.pasta);
+    if (v.melhores) E.melhores = { pasta: v.pasta, total: v.videos };
+    const o = new Option(`${v.melhores ? "♥ " : ""}${v.nome} (${v.videos})${v.triado ? " ✓" : ""}`, v.pasta);
     sel.add(o);
   }
   $("#encoders").textContent = `vídeo: ${E.inicio.encoder_h264} / ${E.inicio.encoder_hevc}`;
   montarCor();
   montarFormato();
   montarConfig();
+  montarTakes();
+  botaoMelhores();
   $("#t-ordem").value = E.ordem;
   if (E.pasta) await escolherVoo(E.pasta);
   const j = await api("/api/job");
@@ -91,13 +95,20 @@ async function escolherVoo(pasta) {
   const sel = $("#sel-voo");
   if (pasta && ![...sel.options].some(o => o.value === pasta)) sel.add(new Option(pasta.split("\\").pop(), pasta));
   sel.value = pasta;
+  $("main").inert = true;  // até abrir, a tela ainda é do voo anterior: um clique iria para o voo errado
   await carregarVoo();
 }
 
 async function carregarVoo() {
   if (!E.pasta) return;
-  try { E.voo = await api(`/api/voo?pasta=${enc(E.pasta)}`); }
-  catch (e) { aviso(e.message); E.voo = null; return; }
+  const pasta = E.pasta;
+  let voo = null, erro;
+  try { voo = await api(`/api/voo?pasta=${enc(pasta)}`); } catch (e) { erro = e; }
+  if (E.pasta !== pasta) return;  // já trocou de voo: esta resposta é do anterior
+  $("main").inert = false;
+  E.voo = voo;
+  if (erro) return aviso(erro.message);
+  E.melhores = E.voo.melhores; botaoMelhores();
   infoVoo();
   if (E.vooAplicado !== E.pasta) {  // só ao abrir o voo: depois de uma tarefa, o que está nos campos fica
     aplicarProjeto(E.voo.projeto || {});
@@ -110,6 +121,7 @@ async function carregarVoo() {
   E.perfil = null; corVooNovo(); if ($("#aba-cor").classList.contains("ativa")) abrirCor();
   carregarStoryboard();
   if ($("#aba-vertical").classList.contains("ativa")) carregarVertical();
+  if ($("#aba-takes").classList.contains("ativa")) infoTakes();
 }
 function infoVoo() {
   const t = E.voo?.triagem;
@@ -130,6 +142,7 @@ function aplicarProjeto(p) {
     const padrao = k === "musica" ? guardado("m-musica", "") : k === "modelo_titulo" ? est?.modelo_titulo || "minimo" : "";
     $("#m-" + k).value = p[k] ?? padrao;
   }
+  $("#k-nome").value = p.takes?.nome || ""; $("#k-destino").value = p.takes?.destino || "";
   $("#c-perfil").value = p.perfil_cor || "auto";
   // a cor gravada neste voo; num voo sem cor, a do estilo em que ele abre (e não a do voo aberto antes)
   E.cor = p.cor ? corQueExiste({ ...COR_PADRAO, ...p.cor }, true) : corDoEstilo(est);
@@ -164,6 +177,7 @@ $$("#passos button").forEach(b => b.onclick = () => {
   if (b.dataset.aba === "finais") renderFinais();
   if (b.dataset.aba === "montar") carregarStoryboard();
   if (b.dataset.aba === "cor") abrirCor();
+  if (b.dataset.aba === "takes") infoTakes();
   if (b.dataset.aba === "config") carregarConfig();
 });
 
@@ -228,6 +242,7 @@ function cartaoCena(c) {
       <span class="nota" style="color:${corNota}">${c.nota.toFixed(1)}</span>
       ${c.manobra ? `<span class="manobra" title="${esc(dicaManobra(c))}">${esc(c.manobra)}</span>` : ""}
       <span class="acoes">
+        <button class="ic melhor"></button>
         <button class="ic estrela" title="★ obrigatória nos vídeos">${c.estrela ? "★" : "☆"}</button>
         <button class="ic play" title="abrir o player: ver o trecho e ajustar início/fim">▶</button>
       </span>
@@ -242,12 +257,15 @@ function cartaoCena(c) {
     d.dataset.estado = c.selecionada ? "sel" : "desc";
     $(".estado", d).textContent = textoEstado(c);
     $(".ic.estrela", d).textContent = c.estrela ? "★" : "☆";
+    const m = $(".ic.melhor", d), indo = GUARDANDO.has(c.id);
+    m.textContent = indo ? "…" : noMelhores(c) ? "♥" : "♡"; m.disabled = indo; m.title = dicaMelhor(c);
   };
   d.atualizar = atualizar;
   atualizar();
   // com um recorte escolhido, o clique põe/tira a cena do recorte (Shift: o arquivo inteiro); sem, inclui/tira
   d.onclick = ev => recorteAtual() ? alternarRecorte(c, ev.shiftKey) : editarCena(c, { selecionada: !c.selecionada });
   $(".ic.estrela", d).onclick = ev => { ev.stopPropagation(); editarCena(c, { estrela: !c.estrela }); };
+  $(".ic.melhor", d).onclick = ev => { ev.stopPropagation(); alternarMelhor(c); };
   $(".ic.play", d).onclick = ev => { ev.stopPropagation(); abrirEditor(c); };
   // scrub: passar o mouse percorre o trecho pelas miniaturas em cache
   const img = $(".img", d), barra = $(".scrub", img);
@@ -306,7 +324,7 @@ function aplicarFiltro() {
   $$("#grade-triagem .cena").forEach(d => {
     const c = porId[d.dataset.id];
     const ok = E.filtro === "todas" || (E.filtro === "estrela" ? c?.estrela
-      : E.filtro === "recorte" ? c && noRecorte(c) : d.dataset.estado === E.filtro);
+      : E.filtro === "melhor" ? c && noMelhores(c) : E.filtro === "recorte" ? c && noRecorte(c) : d.dataset.estado === E.filtro);
     d.classList.toggle("oculto", !ok);
   });
 }
@@ -315,6 +333,44 @@ $$("#filtro-triagem button").forEach(b => b.onclick = () => {
   $$("#filtro-triagem button").forEach(x => x.classList.toggle("ativo", x === b));
   aplicarFiltro();
 });
+// ------------------------------------------------------------------ melhores takes (♥, a biblioteca de todos os voos)
+const GUARDANDO = new Set();  // ids sendo copiados para a biblioteca
+const noMelhores = c => !!E.voo?.melhores?.ids.includes(c.id);
+const dicaMelhor = c => noMelhores(c) ? "está em Melhores takes: clique para tirar" : "guardar uma cópia em Melhores takes, na qualidade e cor originais";
+function botaoMelhores() {
+  const m = E.melhores, b = $("#bt-melhores");
+  b.hidden = !m?.total;
+  b.innerHTML = `<span>♥</span> Melhores takes (${m?.total || 0})`;
+  b.classList.toggle("ativo", !!E.voo?.melhores?.biblioteca);
+  const o = [...$("#sel-voo").options].find(o => o.value && o.value === m?.pasta);
+  if (o) o.text = `♥ Melhores takes (${m.total})`;
+}
+$("#bt-melhores").onclick = async () => {
+  await escolherVoo(E.melhores.pasta);
+  // takes guardados desde a última vez: a triagem da biblioteca só mede os novos, em segundos
+  if (E.voo?.melhores?.novos && !$("#bt-triagem").disabled) { $("#aviso").classList.add("oculto"); $("#bt-triagem").click(); }
+};
+async function alternarMelhor(c) {
+  if (GUARDANDO.has(c.id)) return;
+  const pasta = E.pasta, tem = noMelhores(c), m = E.voo.melhores;
+  if (tem) {
+    const original = !m.biblioteca || m.takes[c.arquivo]?.original;
+    if (!confirm("Tirar este take dos Melhores? A cópia guardada é apagada.\n\n" + (original ? "O vídeo original continua no voo."
+      : "ATENÇÃO: não achei o vídeo original no voo dele. Esta pode ser a única cópia."))) return;
+  }
+  const atualizar = () => { $(`#grade-triagem .cena[data-id="${c.id}"]`)?.atualizar(); aplicarFiltro(); if (ED.cena?.id === c.id) atualizarEditor(); };
+  GUARDANDO.add(c.id); atualizar();
+  try {
+    const r = await api("/api/melhores", { pasta, id: c.id, guardar: !tem });
+    GUARDANDO.delete(c.id);
+    if (E.pasta !== pasta) { E.melhores = r; return botaoMelhores(); }
+    if (r.biblioteca) { $("#editor").close(); return carregarVoo(); }
+    E.voo.melhores = E.melhores = r;
+    botaoMelhores();
+    if (!tem) aviso(`Guardado em Melhores takes: ${r.total} take${r.total > 1 ? "s" : ""}, ${String(r.gb).replace(".", ",")} GB.`, "info", 3500);
+  } catch (e) { aviso(e.message); }
+  finally { GUARDANDO.delete(c.id); if (E.pasta === pasta) atualizar(); }
+}
 // ------------------------------------------------------------------ recortes (cenas de um vídeo à parte)
 const recorteAtual = () => (E.voo?.recortes || []).find(r => r.recorte === E.recorte) || null;
 const noRecorte = c => !!recorteAtual()?.ids.includes(c.id);
@@ -364,13 +420,23 @@ async function renderLugares() {
   try { lista = (await api(`/api/recortes/sugestoes?pasta=${enc(pasta)}`)).sugestoes; }
   catch { return; }  // é só uma sugestão: sem ela a triagem segue igual
   if (pasta !== E.pasta || E.recorte || !lista.length) return;
-  faixa.innerHTML = `<span class="mudo">Este voo passou por mais de um lugar. Fazer um vídeo só de um deles:</span>`;
+  faixa.innerHTML = `<span class="mudo">${E.voo.melhores?.biblioteca ? "Fazer um compilado só de:"
+    : "Este voo passou por mais de um lugar. Fazer um vídeo só de um deles:"}</span>`;
   for (const s of lista) {
     const b = document.createElement("button");
     b.className = "sec mini";
-    b.title = "cria um recorte com as cenas boas deste lugar; depois você tira ou põe as que quiser";
-    b.innerHTML = `<span class="mini-lugar" style="background-image:url('${s.miniatura ? arq("_saida/triagem/" + s.miniatura) : ""}')"></span>${esc(s.nome)} · ${s.ids.length} cenas · ${fmtS(s.duracao_s)}`;
+    b.title = s.recorte ? "põe no recorte os takes guardados depois da última mudança nele"
+      : E.voo.melhores?.biblioteca ? "cria um recorte com os takes filmados nesse período; depois você tira ou põe os que quiser"
+      : "cria um recorte com as cenas boas deste lugar; depois você tira ou põe as que quiser";
+    b.innerHTML = `<span class="mini-lugar" style="background-image:url('${s.miniatura ? arq("_saida/triagem/" + s.miniatura) : ""}')"></span>${esc(s.nome)} · ${s.recorte ? `+ ${s.ids.length} take${s.ids.length > 1 ? "s novos" : " novo"}` : `${s.ids.length} cenas`} · ${fmtS(s.duracao_s)}`;
     b.onclick = async () => {
+      if (s.recorte) {
+        try {
+          E.voo.recortes = (await api("/api/recortes", { pasta: E.pasta, acao: "cenas", recorte: s.recorte, ids: s.ids, incluir: true })).recortes;
+          escolherRecorte(s.recorte);
+        } catch (e) { aviso(e.message); }
+        return;
+      }
       const nome = prompt("Nome do recorte:", s.nome);
       if (!nome || !nome.trim()) return;
       try {
@@ -400,6 +466,7 @@ async function escolherRecorte(v) {
   aplicarFiltro();
   renderLugares();
   carregarStoryboard();
+  if ($("#aba-takes").classList.contains("ativa")) infoTakes();
 }
 $$(".sel-recorte").forEach(sel => sel.onchange = () => escolherRecorte(sel.value));
 async function atualizarRecortes() {
@@ -520,6 +587,9 @@ function atualizarEditor() {
   $("#ed-sel").textContent = c.selecionada ? "Tirar do vídeo" : "Incluir no vídeo";
   $("#ed-estrela").classList.toggle("ativo", !!c.estrela);
   $("#ed-nunca").classList.toggle("ativo", !!c.nunca);
+  const guardado = noMelhores(c), mel = $("#ed-melhor");
+  mel.textContent = GUARDANDO.has(c.id) ? "copiando…" : guardado ? "♥ nos Melhores" : "♡ Guardar nos Melhores";
+  mel.disabled = GUARDANDO.has(c.id); mel.title = dicaMelhor(c); mel.classList.toggle("ativo", guardado);
   const rec = recorteAtual(), dentro = noRecorte(c);
   $("#ed-recorte").hidden = !rec;
   if (rec) {
@@ -573,6 +643,7 @@ $("#ed-salvar").onclick = async () => {
 };
 $("#ed-sel").onclick = () => editarCena(ED.cena, { selecionada: !ED.cena.selecionada });
 $("#ed-estrela").onclick = () => editarCena(ED.cena, { estrela: !ED.cena.estrela });
+$("#ed-melhor").onclick = () => alternarMelhor(ED.cena);
 $("#ed-nunca").onclick = () => editarCena(ED.cena, { nunca: !ED.cena.nunca });
 $("#ed-recorte").onclick = () => alternarRecorte(ED.cena);
 function vizinha(passo) {
@@ -1170,13 +1241,45 @@ $("#bt-gerar").onclick = async () => {
 };
 
 // ------------------------------------------------------------------ 5. takes
+function montarTakes() {
+  $("#k-qualidade").value = guardado("k-qualidade", "original");
+  $("#k-formato").value = guardado("k-formato", "original");
+  for (const k of ["qualidade", "formato"]) $("#k-" + k).onchange = e => { guardar("k-" + k, e.target.value); infoTakes(); };
+  for (const k of ["nome", "destino"]) $("#k-" + k).addEventListener("change", () => {
+    salvarProjeto({ takes: { nome: $("#k-nome").value.trim(), destino: $("#k-destino").value.trim() } });
+    infoTakes();
+  });
+}
+// o que a exportação vai fazer e ocupar, antes de começar
+async function infoTakes() {
+  const q = $("#k-qualidade").value, original = q === "original", el = $("#k-info");
+  const vert = $('#k-formato option[value="vertical"]');  // recortar exige recodificar
+  vert.disabled = original;
+  if (original && $("#k-formato").value === "vertical") $("#k-formato").value = "original";
+  $("#l-k-normalizar").hidden = original;
+  if (!E.voo?.triagem) { el.textContent = ""; $("#k-nome").placeholder = ""; return; }
+  const pedido = infoTakes.n = (infoTakes.n || 0) + 1, destino = $("#k-destino").value.trim();
+  try {
+    const r = await api(`/api/takes?pasta=${enc(E.pasta)}&qualidade=${q}&formato=${$("#k-formato").value}&recorte=${enc(E.recorte)}&destino=${enc(destino)}`);
+    if (pedido !== infoTakes.n) return;
+    $("#k-nome").placeholder = r.nome;
+    $("#bt-abrir-takes").disabled = !r.ja_exportou;
+    const gb = x => String(x).replace(".", ",");
+    el.innerHTML = `${r.takes} take${r.takes > 1 ? "s" : ""} · ${fmtMin(r.duracao_s)} · ~${gb(r.gb)} GB · ${gb(r.livre_gb)} GB livres no disco de destino`
+      + (r.gb > r.livre_gb - r.reserva_gb ? ` · <span class="alerta">não cabe: escolha outra pasta em "Salvar em", outra qualidade, ou um recorte com menos cenas</span>` : "")
+      + (r.sem_video ? ` · <span class="alerta">${r.sem_video} vídeo${r.sem_video > 1 ? "s não estão" : " não está"} mais na pasta do voo: as cenas ficam de fora</span>` : "")
+      + `<br>${original ? "Look, LUT, ajustes de cor e recorte 9:16 não entram." : `Cor: ${esc($("#cor-nome").textContent)}.`}`;
+  } catch (e) { if (pedido === infoTakes.n) el.textContent = e.message; }
+}
 $("#bt-takes").onclick = async () => {
   if (!exigeTriagem()) return;
   await pv("ccGuardar");
-  rodar("takes", { ...opcoesCor(), formato: $("#k-formato").value, uhd: $("#k-uhd").checked,
-    normalizar: $("#k-normalizar").checked, recorte: E.recorte });
+  const q = $("#k-qualidade").value;
+  rodar("takes", { ...(q === "original" ? {} : opcoesCor()), formato: $("#k-formato").value, qualidade: q,
+    normalizar: $("#k-normalizar").checked, recorte: E.recorte, nome: $("#k-nome").value.trim(),
+    destino: $("#k-destino").value.trim() }, infoTakes);
 };
-$("#bt-abrir-takes").onclick = () => abrir("_saida/takes");
+$("#bt-abrir-takes").onclick = () => abrir("takes");
 
 // ------------------------------------------------------------------ vídeos prontos
 E.marcados = [];  // nomes dos vídeos marcados para comparar (no máximo 2)
@@ -1338,14 +1441,16 @@ async function abrir(rel) {
 }
 
 // ------------------------------------------------------------------ configurações
-const CF_CAMPOS = ["pasta_voos", "pasta_luts", "pasta_finais", "fonte_titulo", "fonte_texto", "fonte_fina", "lut_dlogm",
+const CF_CAMPOS = ["pasta_voos", "pasta_luts", "pasta_finais", "pasta_melhores", "fonte_titulo", "fonte_texto", "fonte_fina", "lut_dlogm",
   "marca-arquivo", "marca-posicao", "marca-tamanho", "marca-opacidade", "vinheta-abertura", "vinheta-encerramento", "vinheta-max_s"];
 function montarConfig() {
   $$("[data-escolher]").forEach(b => b.onclick = async () => {
     const campo = $("#" + b.dataset.escolher);
     try {
       const r = await api("/api/escolher", { tipo: b.dataset.tipo, inicial: campo.value ? campo.value + (b.dataset.tipo === "diretorio" ? "\\x" : "") : "" });
-      if (r.caminho) { campo.value = r.caminho; cfMudou(); }
+      if (!r.caminho) return;
+      campo.value = r.caminho;
+      if (campo.id.startsWith("cf-")) cfMudou(); else campo.dispatchEvent(new Event("change"));
     } catch (e) { aviso(e.message); }
   });
   for (const id of CF_CAMPOS) $("#cf-" + id).addEventListener("input", cfMudou);
@@ -1361,7 +1466,7 @@ async function carregarConfig() {
   try { E.cfg = await api("/api/config"); } catch (e) { aviso(e.message); return; }
   const c = E.cfg.config;
   $("#cf-arquivo").textContent = E.cfg.arquivo;
-  for (const k of ["pasta_voos", "pasta_luts", "pasta_finais", "fonte_titulo", "fonte_texto", "fonte_fina", "lut_dlogm"]) $("#cf-" + k).value = c[k] || "";
+  for (const k of ["pasta_voos", "pasta_luts", "pasta_finais", "pasta_melhores", "fonte_titulo", "fonte_texto", "fonte_fina", "lut_dlogm"]) $("#cf-" + k).value = c[k] || "";
   for (const k of ["arquivo", "posicao", "tamanho", "opacidade"]) $("#cf-marca-" + k).value = c.marca[k];
   for (const k of ["abertura", "encerramento", "max_s"]) $("#cf-vinheta-" + k).value = c.vinheta[k];
   $("#cf-pastas_musicas").value = c.pastas_musicas.join("\n");
@@ -1405,13 +1510,16 @@ function previaMarca() {
 async function salvarConfig() {
   const v = id => $("#cf-" + id).value.trim();
   const mud = { pasta_voos: v("pasta_voos"), pasta_luts: v("pasta_luts"), pasta_finais: v("pasta_finais"),
+    pasta_melhores: v("pasta_melhores"),
     fonte_titulo: v("fonte_titulo"), fonte_texto: v("fonte_texto"), fonte_fina: v("fonte_fina"), lut_dlogm: v("lut_dlogm"),
     pastas_musicas: v("pastas_musicas").split(/\r?\n/).map(x => x.trim()).filter(Boolean),
     clipes_limpos: $("#cf-clipes_limpos").checked,
     marca: { arquivo: v("marca-arquivo"), posicao: v("marca-posicao"), tamanho: +v("marca-tamanho"), opacidade: +v("marca-opacidade") },
     vinheta: { abertura: v("vinheta-abertura"), encerramento: v("vinheta-encerramento"), max_s: +v("vinheta-max_s") || 6 } };
   try {
+    const antes = E.cfg?.config.pasta_melhores;
     E.cfg = await api("/api/config", { mudancas: mud });
+    if (E.cfg.config.pasta_melhores !== antes) { E.melhores = { pasta: E.cfg.config.pasta_melhores, total: E.cfg.melhores }; botaoMelhores(); carregarVoo(); }
     E.inicio.marca = E.cfg.resumo; infoMarca();
     await carregarConfig();
     $("#cf-status").innerHTML = `<span class="ok">salvo</span>` + ($("#cf-status").innerHTML ? " · " + $("#cf-status").innerHTML : "");

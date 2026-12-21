@@ -274,7 +274,7 @@ class NoVoo(ComPastas):
     def test_takes_soltos(self):
         def exportar():
             with redirect_stdout(io.StringIO()):
-                d = takes.executar(self.voo, "original", None, None, False, normalizar=False)
+                d = takes.executar(self.voo, "original", None, None, normalizar=False)
             return [self.media(f, 1) for f in sorted(d.glob("*.mp4"))]
         antes = exportar()
         cor_cena.guardar(self.voo, _cena("c001", 0, 4, "take1.mp4"), CLARA)

@@ -231,6 +231,13 @@ button.ic, span.ic {
 button.ic:hover, span.ic:hover { border-color: var(--mudo); }
 .cena .ic.estrela { color: #f5c542; }
 .cena.estrela { border-color: #f5c542; }
+.cena .ic.melhor, .filtros button[data-f=melhor], #bt-melhores span { color: #ff6b8a; }
+.cena .ic.melhor:disabled { opacity: .6; cursor: progress; }
+#ed-melhor.ativo { border-color: #ff6b8a; color: #ff6b8a; }
+#bt-melhores { margin-top: 6px; }
+#bt-melhores.ativo { border-color: #ff6b8a; }
+#k-info { margin: 12px 0 0; }
+#k-info .alerta { color: #e6b43c; }
 .cena.nunca .estado { color: var(--mudo); }
 .cena .info .manual { color: var(--pri); font-weight: 600; }
 .filtros button[data-f=estrela] { color: #f5c542; }

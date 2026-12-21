@@ -14,6 +14,7 @@
     <label>Voo</label>
     <select id="sel-voo"><option value="">escolha um voo…</option></select>
     <button id="bt-pasta" class="sec">Outra pasta…</button>
+    <button id="bt-melhores" class="sec" hidden title="a biblioteca com os takes que você guardou com ♥, de todos os voos: abre como um voo, para montar um compilado"></button>
     <div id="info-voo" class="mudo"></div>
   </section>
 
@@ -38,7 +39,8 @@
       <h1>Triagem</h1>
       <p>Divide os takes em cenas (e as tomadas longas por manobra), descarta decolagem/pouso, tremido, borrado e
          escuro, e dá nota a cada cena. Clique numa cena para incluir ou tirar; passe o mouse para ver o trecho;
-         <b>▶</b> abre o player para ajustar início e fim; <b>★</b> marca como obrigatória nos vídeos.
+         <b>▶</b> abre o player para ajustar início e fim; <b>★</b> marca como obrigatória nos vídeos;
+         <b>♥</b> guarda uma cópia na biblioteca <b>Melhores takes</b>, que junta todos os voos.
          <b>✂ Recorte</b>: escolha só algumas cenas (ex.: os takes de um motoqueiro) para um vídeo à parte, sem mexer
          no usar/não usar.</p>
     </header>
@@ -63,6 +65,7 @@
         <button data-f="todas" class="ativo">Todas</button>
         <button data-f="sel">Selecionadas</button>
         <button data-f="estrela">★</button>
+        <button data-f="melhor" title="as que estão na biblioteca Melhores takes">♥</button>
         <button data-f="desc">Descartadas</button>
         <button data-f="recorte" id="f-recorte" hidden>✂ No recorte</button>
       </div>
@@ -360,9 +363,16 @@
   <section class="aba" id="aba-takes">
     <header>
       <h1>Takes soltos</h1>
-      <p>Um arquivo por cena selecionada, já com cor e enquadramento — para quando quiser montar à mão.</p>
+      <p>Um arquivo por cena selecionada, para entregar a um cliente ou montar em outro programa. Os arquivos levam o
+         nome abaixo e o número da cena.</p>
     </header>
     <div class="grade-campos">
+      <label class="largo">Qualidade
+        <select id="k-qualidade">
+          <option value="original">original do drone: mesma imagem e cor da câmera, sem recodificar</option>
+          <option value="4k">4K com a cor escolhida (H.265)</option>
+          <option value="1080">1080p com a cor escolhida (H.264, o mais leve)</option>
+        </select></label>
       <label>Formato
         <select id="k-formato">
           <option value="original">cada um na sua orientação</option>
@@ -370,9 +380,12 @@
           <option value="horizontal">só horizontais 16:9</option>
         </select></label>
       <label>Cenas<select id="k-recorte" class="sel-recorte"></select></label>
-      <label class="check"><input type="checkbox" id="k-uhd"> Horizontais em 4K (H.265)</label>
-      <label class="check"><input type="checkbox" id="k-normalizar" checked> Igualar brilho e cor entre as cenas</label>
+      <label>Nome dos arquivos<input id="k-nome" maxlength="60"></label>
+      <label class="check" id="l-k-normalizar"><input type="checkbox" id="k-normalizar" checked> Igualar brilho e cor entre as cenas</label>
+      <label class="largo">Salvar em
+        <span class="linha"><input id="k-destino" placeholder="dentro do voo, em _saida\takes"><button class="sec" data-escolher="k-destino" data-tipo="diretorio">Escolher…</button></span></label>
     </div>
+    <p id="k-info" class="mudo"></p>
     <div class="barra"><button id="bt-takes" class="pri">Exportar takes</button>
       <button id="bt-abrir-takes" class="sec">Abrir pasta dos takes</button></div>
   </section>
@@ -442,6 +455,7 @@
       <label class="largo">Pasta dos voos<span class="linha"><input id="cf-pasta_voos"><button class="sec" data-escolher="cf-pasta_voos" data-tipo="diretorio">Escolher…</button></span></label>
       <label class="largo">Pasta das LUTs<span class="linha"><input id="cf-pasta_luts"><button class="sec" data-escolher="cf-pasta_luts" data-tipo="diretorio">Escolher…</button></span></label>
       <label class="largo">Vídeos prontos vão para<span class="linha"><input id="cf-pasta_finais"><button class="sec" data-escolher="cf-pasta_finais" data-tipo="diretorio">Escolher…</button></span></label>
+      <label class="largo">Biblioteca Melhores takes (pode ser num HD externo; para mudar de lugar, mova a pasta inteira e aponte aqui)<span class="linha"><input id="cf-pasta_melhores"><button class="sec" data-escolher="cf-pasta_melhores" data-tipo="diretorio">Escolher…</button></span></label>
       <label class="largo">Pastas de músicas (uma por linha)<textarea id="cf-pastas_musicas" rows="2"></textarea></label>
       <label>Fonte do título<span class="linha"><input id="cf-fonte_titulo"><button class="sec" data-escolher="cf-fonte_titulo" data-tipo="fonte">…</button></span></label>
       <label>Fonte do texto<span class="linha"><input id="cf-fonte_texto"><button class="sec" data-escolher="cf-fonte_texto" data-tipo="fonte">…</button></span></label>
@@ -479,6 +493,7 @@
   <div class="ed-ctl">
     <button id="ed-sel" class="sec"></button>
     <button id="ed-estrela" class="sec" title="obrigatória: entra em todos os vídeos deste voo">★ obrigatória</button>
+    <button id="ed-melhor" class="sec"></button>
     <button id="ed-nunca" class="sec" title="nunca usar: fica fora e não aparece nas sugestões do storyboard">⛔ nunca usar</button>
     <button id="ed-recorte" class="sec rec" hidden></button>
     <span class="espaco"></span>

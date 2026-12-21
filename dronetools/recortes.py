@@ -18,7 +18,7 @@ import shutil
 from datetime import datetime
 from pathlib import Path
 
-from . import cor, midia, projeto, vista
+from . import cor, melhores, midia, projeto, vista
 
 ARQ = "recorte.json"
 
@@ -162,7 +162,10 @@ def resumo(doc: dict, cenas: list[dict]) -> dict:
 
 def sugestoes(pasta: Path, cenas: list[dict]) -> list[dict]:
     """Um recorte por lugar do voo: [{nome, ids, miniatura, duracao_s}], só com as cenas selecionadas. Vazio num voo
-    de um lugar só. Sai da lista o lugar que já tem um recorte (metade das cenas dele num recorte só dali)."""
+    de um lugar só. Sai da lista o lugar que já tem um recorte (metade das cenas dele num recorte só dali). Na
+    biblioteca dos melhores takes, por mês e ano em vez de lugar (melhores.periodos)."""
+    if melhores.eh(pasta):
+        return melhores.periodos(pasta, cenas, [(r, {c["id"] for c in cenas_do_recorte(r, cenas)}) for r in listar(pasta)])
     vistas = vista.Vistas(pasta / midia.PASTA_SAIDA / "triagem")
     boas = [[c for c in g if c["selecionada"] and not c.get("nunca")] for g in vistas.lugares(cenas)]
     boas = [g for g in boas if len(g) >= 2]

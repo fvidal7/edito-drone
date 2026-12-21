@@ -21,6 +21,8 @@ from pathlib import Path
 
 import numpy as np
 
+from . import midia
+
 VERSAO_TELEMETRIA = 1
 
 # caminhos dos campos usados (número do campo em cada nível da mensagem)
@@ -155,7 +157,7 @@ def ler(caminho: Path) -> dict | None:
     """Séries por quadro (arrays numpy) + "info" (modelo, resolução…), ou None sem telemetria."""
     idx = _trilha_djmd(caminho)
     if idx is None:
-        return None
+        return _ler_ao_lado(caminho)
     try:
         pacotes = _pacotes(caminho, idx)
     except (ValueError, OSError):
@@ -186,6 +188,45 @@ def ler(caminho: Path) -> dict | None:
     dados["altura"] = dados["altura"] / 1000.0  # mm -> m
     dados["info"] = info
     return dados
+
+
+# --------------------------------------------------------------------------- telemetria de uma cópia
+
+def arq_ao_lado(caminho: Path) -> Path:
+    """Onde fica a telemetria de um take copiado sem a trilha da DJI (a biblioteca dos melhores)."""
+    return caminho.parent / midia.PASTA_EDICAO / "telemetria" / f"{caminho.stem}.npz"
+
+
+def _ler_ao_lado(caminho: Path) -> dict | None:
+    try:
+        with np.load(arq_ao_lado(caminho)) as z:
+            dados = {k: z[k] for k in z.files}
+        dados["info"] = json.loads(str(dados["info"]))
+        return dados
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def trecho(dados: dict | None, inicio: float, fim: float) -> dict | None:
+    """A telemetria de um pedaço do arquivo, com o tempo contado do início dele."""
+    if dados is None:
+        return None
+    dentro = (dados["t"] >= inicio - 1e-3) & (dados["t"] <= fim)
+    if dentro.sum() < 2:
+        return None
+    out = {k: v[dentro] for k, v in dados.items() if k != "info"}
+    out["t"] = out["t"] - inicio
+    return {**out, "info": dados.get("info", {})}
+
+
+def guardar_ao_lado(caminho: Path, dados: dict | None) -> None:
+    arq = arq_ao_lado(caminho)
+    if dados is None:
+        arq.unlink(missing_ok=True)
+        return
+    arq.parent.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(arq, **{k: v for k, v in dados.items() if k != "info"},
+                        info=np.array(json.dumps(dados.get("info", {}), ensure_ascii=False)))
 
 
 def _chave(caminho: Path) -> dict:

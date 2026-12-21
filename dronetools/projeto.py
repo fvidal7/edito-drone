@@ -12,6 +12,8 @@ divisão, `preparar` leva os arquivos para a _edicao. Dentro da _edicao:
   cor_cenas.json            a cor própria de cada cena (ver cor_cena.py)
   recortes/<recorte>/       um recorte (só algumas cenas, ex.: um motoqueiro): recorte.json, planos/<formato>.json
                             e as versões geradas em <formato>/<musica>/ (ver recortes.py)
+  takes.json                o que já foi exportado em Takes soltos e para onde (ver takes.py)
+  melhores.json             só na biblioteca dos melhores takes: de onde veio cada um (ver melhores.py)
 """
 from __future__ import annotations
 
@@ -136,6 +138,22 @@ def dir_saida(pasta: Path, recorte: str | None = None) -> Path:
     return base if recorte is None else base / _rel_recorte(recorte)
 
 
+def nome_do_voo(pasta: Path) -> str:
+    """Nome para mostrar e para os arquivos: o da pasta, com o do voo de cima quando ela fica dentro de outro
+    (terrafirm\\sol -> "terrafirm sol")."""
+    pasta = Path(pasta)
+    return f"{pasta.parent.name} {pasta.name}" if foi_triado(pasta.parent) else pasta.name
+
+
+def arq_melhores(pasta: Path) -> Path:
+    return Path(pasta) / midia.PASTA_EDICAO / "melhores.json"
+
+
+def take_guardado(pasta: Path, arquivo: str) -> dict | None:
+    """De onde veio um take da biblioteca dos melhores (None num voo comum)."""
+    return ((ler_json_ou_nada(arq_melhores(pasta)) or {}).get("takes") or {}).get(arquivo)
+
+
 def arq_projeto(pasta: Path) -> Path:
     return dir_edicao(pasta) / "projeto.json"
 
@@ -229,7 +247,7 @@ def duracao_arquivo(doc: dict, arquivo: str) -> float | None:
 MOTIVO_CORTE = "cortado à mão"
 
 
-def _novo_id(doc: dict) -> str:
+def novo_id(doc: dict) -> str:
     usados = {c["id"] for c in doc["cenas"]}
     n = max([int(doc.get("proximo_id", 1))]
             + [int(i[1:]) + 1 for i in usados if len(i) > 1 and i[0] == "c" and i[1:].isdigit()])
@@ -242,7 +260,7 @@ def _novo_id(doc: dict) -> str:
 def _pedaco(base: dict, doc: dict, ini: float, fim: float) -> dict:
     """Cena "fora" com o trecho que você cortou: fica registrada como escolha manual, então rodar a triagem
     de novo não traz esse pedaço de volta como cena aprovada."""
-    return {**base, "id": _novo_id(doc), "inicio": round(ini, 2), "fim": round(fim, 2), "duracao": round(fim - ini, 2),
+    return {**base, "id": novo_id(doc), "inicio": round(ini, 2), "fim": round(fim, 2), "duracao": round(fim - ini, 2),
             "selecionada": False, "motivo": MOTIVO_CORTE, "manual": True, "estrela": False, "nunca": False,
             "curva": [], "curva_t0": round(ini, 2)}
 
@@ -269,7 +287,7 @@ def _novo_trecho(doc: dict, cena: dict, ini: float, fim: float) -> None:
         o.update(inicio=round(a, 2), fim=round(b, 2), duracao=round(b - a, 2), manual=True)
         manter.append(o)
         for a2, b2 in resto:  # a cena editada caiu no meio desta: a outra metade vira cena própria
-            novas.append({**o, "id": _novo_id(doc), "inicio": round(a2, 2), "fim": round(b2, 2),
+            novas.append({**o, "id": novo_id(doc), "inicio": round(a2, 2), "fim": round(b2, 2),
                           "duracao": round(b2 - a2, 2), "curva": [], "curva_t0": round(a2, 2)})
     ordem_arq = {}
     for c in doc["cenas"]:

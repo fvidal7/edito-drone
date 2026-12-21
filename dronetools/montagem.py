@@ -1822,6 +1822,10 @@ def _entrada_do_plano(info: midia.InfoVideo, p: Plano, fmt: Formato, pv: dict | 
     return pre, vf, movimento.filtro_zoom(p.zoom, p.quadros, *saida, p.giro) if mexe else ""
 
 
+SEM_MEMORIA = b"Cannot allocate memory"
+ESPERA_MEMORIA = 5.0   # s antes de tentar de novo
+
+
 def renderizar_plano(pasta: Path, p: Plano, fmt: Formato, plano_vert: dict | None, trat: cor.Tratamento | None,
                      destino: Path, extras: list[str], enc_args: tuple[str, list[str], str],
                      lado_maior: int | None = None, fps: tuple[int, int] = (FPS_NUM, FPS_DEN)) -> None:
@@ -1852,8 +1856,14 @@ def renderizar_plano(pasta: Path, p: Plano, fmt: Formato, plano_vert: dict | Non
            "-t", f"{p.dur_fonte + 0.4:.3f}", "-i", str(info.caminho), "-vf", vf, "-frames:v", str(p.quadros),
            "-an", *args, "-video_track_timescale", str(_timescale(fps)), "-f", "mp4", str(destino)]
     r = subprocess.run(cmd, capture_output=True)
+    if r.returncode != 0 and SEM_MEMORIA in r.stderr:  # costuma ser um aperto passageiro: 4K usa mais de 1 GB
+        time.sleep(ESPERA_MEMORIA)
+        r = subprocess.run(cmd, capture_output=True)
     if r.returncode != 0:
         destino.unlink(missing_ok=True)  # não deixa arquivo pela metade
+        if SEM_MEMORIA in r.stderr:
+            raise midia.ErroMidia(f"faltou memória no computador para a cena {p.cena}: feche programas pesados (o "
+                                  "navegador com muitas abas, por exemplo) e rode de novo. O que já ficou pronto é aproveitado")
         raise midia.ErroMidia(f"falha no plano {p.n} ({p.cena}, {enc}): {r.stderr.decode(errors='replace')[-900:]}")
     # o ffmpeg não reclama quando o trecho passa do fim do arquivo: só grava menos quadros
     n = contar_quadros(destino)

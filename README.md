@@ -49,6 +49,29 @@ pedida (o vídeo sai mais curto). Num voo que passou por mais de um lugar (GPS),
 um: clique, dê o nome, e ele já vem com as cenas boas dali. Se a triagem rodar de novo, o recorte reencontra as cenas
 pelo trecho do arquivo.
 
+**Takes soltos (entregar só os takes).** Um arquivo por cena selecionada (ou do recorte escolhido), com o nome que você
+der e o número da cena: `Saquarema 047.mp4`. Três qualidades:
+
+- **original**: o trecho é copiado do arquivo do drone sem recodificar: mesma imagem, mesma cor, 4K, em poucos segundos.
+  Look, LUT, ajustes e recorte 9:16 não entram. Ocupa uns 11 MB por segundo de take. Take em D-Log M sai com a cor
+  lavada (a tela avisa).
+- **4K com a cor** (H.265 10 bits): look, LUT e ajustes de cada cena; verticais em 2160x3840, horizontais em 3840x2160,
+  nunca maior que o original. Leva uns 15 s ou mais por take e usa mais de 1 GB de memória.
+- **1080p com a cor** (H.264): o mais leve.
+
+Sem "Salvar em", os arquivos caem em `_saida\takes\`; com uma pasta escolhida, vão para uma subpasta com o nome e a
+qualidade (`Saquarema - qualidade original`), que apagar a `_saida` não atinge. Exportar de novo só refaz o que mudou, e
+arquivo que já estava ali e não saiu do programa nunca é trocado.
+
+**Melhores takes (compilado de vários voos).** O **♥** na cena, ou no player, guarda uma cópia do trecho na biblioteca, na
+qualidade e cor originais: `2026-08-30 Saquarema 047.mp4`. Ela fica fora dos voos (`Documentos\Drone\melhores takes`, ou
+onde as Configurações mandarem), então apagar a `_saida`, ou o voo inteiro, não mexe nela. O botão **♥ Melhores takes**
+embaixo do voo abre a biblioteca como se fosse um voo: tudo o que existe para um voo vale para ela, com um look só para
+todos os takes. A Triagem dela não corta nada, só mede os takes novos, e sugere um compilado por mês e por ano; quando você
+guarda mais takes de um mês que já virou recorte, ela oferece pôr os novos nele. Clicar no ♥ de novo apaga a cópia (pergunta
+antes, e avisa se o original não existe mais). O trecho guardado é o do momento do clique: se mudar o início ou o fim da
+cena depois, tire e guarde de novo.
+
 **Storyboard (Gerar vídeo).** "Montar storyboard" planeja em segundos, sem renderizar, e mostra os planos
 na ordem (com o recorte 9:16 de cada um no Reels). Arraste um plano pela imagem para mudar a ordem. Clicar no
 plano abre o painel dele, com:
@@ -172,6 +195,12 @@ $mus = "C:\...\musica.mp3"
 .venv\Scripts\python drone.py reels   $voo --do-storyboard --look natural --titulo "Saquarema · RJ"
 .venv\Scripts\python drone.py youtube $voo --musica $mus --look natural --titulo "Saquarema · RJ" --duracao 60
 .venv\Scripts\python drone.py takes   $voo --look natural
+# só os takes, para entregar: cópia sem recodificar, ou em 4K com a cor
+.venv\Scripts\python drone.py takes   $voo --qualidade original --destino "D:\Entregas" --nome "Cliente Ana"
+.venv\Scripts\python drone.py takes   $voo --qualidade 4k --look natural
+# biblioteca Melhores takes: guardar cenas do voo; sem nada, lista o que há nela
+.venv\Scripts\python drone.py melhores $voo --cenas c012,c047
+.venv\Scripts\python drone.py melhores
 # feed do Instagram (4:5 ou 1:1), título cinematográfico, sem a vinheta
 .venv\Scripts\python drone.py reels   $voo --destino feed45 --musica $mus --look natural --titulo "Saquarema" --modelo-titulo cinema --sem-vinheta
 # configurações (marca d'água, vinheta…) e local pelo GPS
@@ -284,6 +313,8 @@ O que só você pode refazer. Se mover ou copiar o voo, leve esta pasta junto.
 | `vertical\enquadramento.json` | recorte 9:16 de cada cena, com o assunto seguido e os pontos marcados (ou edite `x` e ponha `"manual": true`) |
 | `projeto.json` | título, música, cor, modelo do título e perfil de cor (se forçado) deste voo (a interface preenche sozinha) |
 | `cor_cenas.json` | a cor própria de cada cena: ajustes, look e força (só as que você mudou) |
+| `takes.json` | os takes soltos já exportados e para onde foram (para só refazer o que mudou) |
+| `melhores.json`, `telemetria\` | só na biblioteca Melhores takes: de que voo e cena veio cada take, e os dados de voo dele |
 | `hiperlapse.json` | duração, estabilizar e tirar a cintilação de cada hiperlapse do voo |
 
 ### `<pasta>\_saida\` — pode apagar inteira
@@ -301,7 +332,7 @@ antigas do programa.
 | `planos\` | prévia rápida de cada formato (`reels_previa.mp4`) |
 | `recortes\<recorte>\` | o mesmo, para cada recorte |
 | `cor\`, `vertical\` | quadros da galeria de looks (`cor\quadros\`), clipe antes/depois e folha do recorte 9:16 |
-| `takes\` | takes soltos tratados (os de um recorte em `takes\<recorte>_<formato>_<cor>\`); exportar de novo só refaz os que mudaram |
+| `takes\` | takes soltos exportados sem escolher outra pasta: `qualidade-original\` ou `<formato>_[4k_]<cor>\` (os de um recorte começam com o nome dele); exportar de novo só refaz os que mudaram |
 | `logs\` | log completo de cada tarefa rodada pela interface |
 | `hiperlapse\` | o vídeo montado de cada hiperlapse (`<pasta>.mp4`), o que ele usou (`.json`) e os dados lidos das fotos (`.fotos.json`); refeito das fotos |
 | `perfil_cor.json` | perfil de cor detectado de cada take de 10 bits (D-Log M / HLG) |

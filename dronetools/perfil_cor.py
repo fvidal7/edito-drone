@@ -95,6 +95,9 @@ def detectado(info: midia.InfoVideo) -> str:
     if not dez_bits(info) and (info.transfer or "").lower() not in ("arib-std-b67", "hlg"):
         return "normal"  # 8 bits sem HLG: nada a medir nem a guardar
     pasta = info.caminho.parent
+    guardado = (projeto.take_guardado(pasta, info.caminho.name) or {}).get("perfil")
+    if guardado in PERFIS:  # biblioteca dos melhores: o perfil com que o take era usado no voo dele
+        return guardado
     st = info.caminho.stat()
     chave = [st.st_size, int(st.st_mtime)]
     arq = _arq_cache(pasta)
