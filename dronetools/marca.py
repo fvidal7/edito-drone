@@ -180,6 +180,16 @@ class Vinheta:
     duracao: float     # s na tela (já limitado e em quadros inteiros)
     quadros: int
 
+    # o mesmo que tracado.Final tem: quem monta o vídeo não precisa saber qual dos dois é
+    def assinatura(self) -> list:
+        return assinatura_vinheta(self)
+
+    def descricao(self) -> dict:
+        return {"arquivo": str(self.arquivo), "duracao": round(self.duracao, 3)}
+
+    def renderizar(self, *args) -> None:
+        renderizar_vinheta(self, *args)
+
 
 PROPORCOES = {"9x16": 9 / 16, "4x5": 4 / 5, "1x1": 1.0, "16x9": 16 / 9}   # final do nome do arquivo -> largura/altura
 
@@ -190,10 +200,14 @@ def _versao(arq: Path, final: str) -> Path:
     return arq.with_name(f"{base}_{final}{arq.suffix}")
 
 
+def proporcao(w: int, h: int) -> str:
+    """A de PROPORCOES mais perto de w x h."""
+    return min(PROPORCOES, key=lambda k: abs(math.log(PROPORCOES[k] * h / w)))
+
+
 def do_formato(arq: Path, w: int, h: int) -> Path:
     """A versão da vinheta feita para a proporção w x h, se houver ao lado de `arq`; senão, o próprio `arq`."""
-    final = min(PROPORCOES, key=lambda k: abs(math.log(PROPORCOES[k] * h / w)))
-    v = _versao(arq, final)
+    v = _versao(arq, proporcao(w, h))
     return v if v.is_file() else arq
 
 

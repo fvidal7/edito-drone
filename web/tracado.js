@@ -5,6 +5,13 @@
 const trNome = v => v.nome ?? ($("#m-titulo").value.trim().replace(/\s*[·•|,/–-]\s*[A-Z]{2}$/, ""));
 const trAmostra = (v, nome) => `/api/tracado/amostra?pasta=${enc(E.pasta)}&voo=${enc(v.id)}&nome=${enc(nome)}`;
 
+$("#tr-ir-montar").onclick = ev => {
+  ev.preventDefault();
+  $(`#passos [data-aba="montar"]`).click();
+  $("#g-mais").open = true;
+  $("#m-final_tracado").closest("label").scrollIntoView({ block: "center" });
+};
+
 async function carregarTracado() {
   const box = $("#lista-tracado"), pasta = E.pasta;
   if (!E.voo?.triagem) { vazio(box, "Rode a triagem deste voo primeiro (passo 1): é ela que lê o GPS dos takes."); return; }

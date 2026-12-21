@@ -164,7 +164,13 @@ O programa escolhe sozinho; sem a do formato, usa a configurada, inteira no quad
 com mais de 30 min ou 2 km entre eles são voos diferentes). **Salvar pôster** faz uma imagem 4:5 na hora; **Criar
 filme** faz 7 s em 9:16, sem som, em que o avião desenha o voo e termina no símbolo da marca. Escreva o nome do lugar
 ou deixe em branco. A altura é exagerada para aparecer, e o pontilhado liga uma gravação à outra: ali o caminho é
-estimado. Os arquivos vão para a pasta de vídeos prontos. Takes sem GPS (ou do drone parado) ficam de fora.
+estimado. São arquivos separados, para posts de apoio, e vão para a pasta de vídeos prontos. Takes sem GPS (ou do
+drone parado) ficam de fora.
+
+**Terminar o vídeo com o traçado.** Em Gerar vídeo › Mais opções, **Terminar com o traçado do voo** põe o desenho no fim
+do vídeo, no lugar da vinheta de encerramento: 7 s no formato do vídeo, com o nome do lugar, o símbolo e o @, e a música
+por baixo. Vem desmarcada e vale só para o vídeo que você está fazendo. O app usa o voo de onde veio a maior parte do
+vídeo; com mais de um voo na pasta, dá para trocar. O nome é o da aba Traçado do voo ou, sem ele, o lugar do título.
 
 **Capa com a linha azul.** Nos vídeos do Instagram (Reels, 4:5 e 1:1) a capa pode levar a linha da marca, que dá uma
 volta em torno do assunto e emenda de uma capa na outra na grade do perfil. A caixinha em Gerar vídeo › Mais opções diz
@@ -218,6 +224,8 @@ $mus = "C:\...\musica.mp3"
 # traçado do voo pelo GPS: sem --voo, lista os voos; pôster 4:5 e, com --filme, o filme de 7 s
 .venv\Scripts\python drone.py tracado $voo
 .venv\Scripts\python drone.py tracado $voo --voo 20260830_1659 --nome "Saquarema" --filme
+# vídeo que termina com o traçado, no lugar da vinheta de encerramento (sem dizer o voo, o da maior parte do vídeo)
+.venv\Scripts\python drone.py reels   $voo --do-storyboard --look natural --titulo "Saquarema · RJ" --final-tracado
 # configurações (marca d'água, vinheta…) e local pelo GPS
 .venv\Scripts\python drone.py config marca.arquivo "C:\Users\felipevidal\Documents\Drone\WATERMARK INSTA.mp4"
 .venv\Scripts\python drone.py config vinheta.encerramento "C:\Users\felipevidal\Documents\Drone\WATERMARK INSTA.mp4"
@@ -438,6 +446,7 @@ triados (leva segundos, pelo cache, e mantém as suas escolhas) para ativá-la.
   montar no CapCut" nas Configurações, cada plano com marca é renderizado duas vezes (com e sem).
 - **Vinheta:** abertura e/ou encerramento (vídeo ou imagem), inteira no quadro sobre preto em qualquer formato.
   A música começa antes da abertura (os cortes continuam na batida) e continua com fade por baixo do encerramento.
+  O traçado do voo pode entrar no lugar do encerramento, vídeo por vídeo.
 - **Presets de destino:** Reels/Shorts/TikTok 9:16 (até 3 min), Feed 4:5 (1080x1350) e 1:1 — o recorte de cada
   cena horizontal usa a mesma posição da etapa 3 —, YouTube 4K e 1080p.
 - **Zonas seguras:** no 9:16 a interface do Reels cobre ~14% em cima, ~35% embaixo e a coluna de botões à

@@ -461,7 +461,8 @@ class Interface(Base):
     def test_voo_so_de_hiperlapse_aparece_na_lista(self):
         _hiperlapse(self.pasta)
         from dronetools import config
-        with mock.patch.object(config, "pasta_voos", return_value=self.pasta.parent):
+        with mock.patch.object(config, "pasta_voos", return_value=self.pasta.parent), \
+                mock.patch.object(config, "pasta_melhores", return_value=self.pasta.parent / "sem biblioteca"):
             voos = self.cli.get("/api/inicio").get_json()["voos"]
         self.assertEqual([(v["nome"], v["videos"], v["hiperlapses"]) for v in voos], [("voo", 0, 1)])
 

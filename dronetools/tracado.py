@@ -2,6 +2,7 @@
 
   poster  — imagem 4:5 para o feed
   Filme   — 9:16, 7 s, sem som: o avião desenha o voo, a parede se recolhe e ele sai dali para desenhar o símbolo
+  Final   — o mesmo filme com o @, em qualquer formato, para terminar um vídeo no lugar da vinheta de encerramento
 
 Os takes da pasta são separados em voos (`voos`): um intervalo grande sem gravar, ou uma distância grande, começa outro.
 A parede azul vai do chão à altura do drone, exagerada até EXAGERO vezes para aparecer. Entre uma gravação e outra o
@@ -10,13 +11,14 @@ girando não desenha nada. Os arquivos vão para a pasta de vídeos prontos: <pa
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
 import re
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
@@ -25,7 +27,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from . import artes, cor, legenda, midia, progresso, projeto, telemetria
+from . import artes, cor, legenda, marca, midia, progresso, projeto, telemetria
 from .artes import AZUL, BRANCO, NOITE, SS, alisa, bezier, fixo, reamostra
 
 INTERVALO, LONGE = 30 * 60, 2000.0           # s sem gravar e m de distância que começam outro voo
@@ -34,6 +36,8 @@ EXAGERO = 4.0
 INCLINA = 38                                 # graus da câmera acima do horizonte
 FAIXAS = 18                                  # degraus do degradê da parede
 FPS = 30
+VERSAO = 1                                   # mude quando o desenho mudar: o final guardado no cache deixa de valer
+ARROBA, CLARO = "@blueloop.drone", (168, 190, 226)      # como na assinatura
 _DATA = re.compile(r"(20\d{6})_?(\d{6})")
 
 
@@ -53,6 +57,7 @@ class Take:
 class Voo:
     id: str                                  # AAAAMMDD_HHMM do primeiro take
     takes: list[Take]
+    arquivos: set[str] = field(default_factory=set)   # também os takes que não entram no desenho (parados)
 
     @property
     def inicio(self) -> datetime:
@@ -99,10 +104,10 @@ def voos(pasta: Path) -> list[Voo]:
             grupos.append([])
         grupos[-1].append(t)
     out = []
-    for g in grupos:
-        g = [t for t in g if anda(t) >= TAKE_MIN]
+    for todos in grupos:
+        g = [t for t in todos if anda(t) >= TAKE_MIN]
         if g and sum(map(anda, g)) >= VOO_MIN:
-            out.append(Voo(f"{g[0].inicio:%Y%m%d_%H%M}", g))
+            out.append(Voo(f"{g[0].inicio:%Y%m%d_%H%M}", g, {t.arquivo for t in todos}))
     return out
 
 
@@ -149,13 +154,13 @@ def pronta(im: np.ndarray) -> np.ndarray:
     return cv2.resize(im, (im.shape[1] // SS, im.shape[0] // SS), interpolation=cv2.INTER_AREA)
 
 
-def pinta(im: np.ndarray, m: np.ndarray, opacidade: float = 1.0) -> None:
-    """Branco pela máscara ampliada."""
+def pinta(im: np.ndarray, m: np.ndarray, cor_=BRANCO) -> None:
+    """A cor pela máscara ampliada."""
     ys, xs = np.nonzero(m.any(1))[0], np.nonzero(m.any(0))[0]
     if len(ys):
         r = slice(ys[0], ys[-1] + 1), slice(xs[0], xs[-1] + 1)
-        a = m[r].astype(np.float32)[..., None] / 255 * opacidade
-        im[r] = np.round(im[r] * (1 - a) + np.array(BRANCO, np.float32) * a).astype(np.uint8)
+        a = m[r].astype(np.float32)[..., None] / 255
+        im[r] = np.round(im[r] * (1 - a) + np.array(cor_, np.float32) * a).astype(np.uint8)
 
 
 class Fita:
@@ -283,20 +288,45 @@ def _simbolo_linhas() -> dict:
     return json.loads((artes.DADOS / "simbolo.json").read_text(encoding="utf-8"))
 
 
+@dataclass(frozen=True)
+class Arranjo:
+    """Onde fica cada coisa, em 1/1080 do lado menor do quadro; na horizontal, tudo centrado."""
+    meia: int                                # o voo cabe nesta largura para cada lado do meio...
+    topo: int                                # ...e entre estas alturas
+    base: int
+    lado: int                                # o símbolo, com o centro nesta altura
+    cy: int
+    nome: int                                # linha de base do nome do lugar, e o tamanho da letra (o normal e o menor)
+    letra: tuple[int, int]
+
+
+AVULSO = Arranjo(460, 450, 1170, 700, 820, 1350, (132, 104))
+NO_FINAL = {"9x16": Arranjo(460, 300, 900, 560, 610, 1040, (120, 92)),       # acima do que o Reels cobre
+            "4x5": Arranjo(460, 120, 800, 560, 460, 960, (120, 92)),
+            "1x1": Arranjo(460, 80, 640, 470, 370, 790, (104, 82)),
+            "16x9": Arranjo(760, 80, 640, 470, 370, 790, (104, 82))}
+
+
 class Filme:
-    """`quadro(t)` pinta o instante t, sem guardar nada de um quadro para o outro."""
+    """`quadro(t)` pinta o instante t, sem guardar nada de um quadro para o outro. `final`: para terminar um vídeo, com
+    o @ embaixo do nome e o arranjo do formato dele."""
     DUR = 7.0
     VOA, MUDA, NOME = (0.0, 3.3), (4.15, 5.55), 2.85      # o avião voa, vai desenhar o símbolo, o nome sobe (s)
+    ASSINA = 5.30                                         # o @ sobe
 
-    def __init__(self, voo: Voo, nome: str, w: int = 1080, h: int = 1920):
-        self.w, self.h, self.u, self.nome = w, h, w / 1080, nome
+    def __init__(self, voo: Voo, nome: str, w: int = 1080, h: int = 1920, final: bool = False):
+        self.reduz = w * h < 3e6                          # em 4K sai o próprio desenho ampliado, sem reduzir
+        if not self.reduz:
+            w, h = w // 2, h // 2
+        self.w, self.h, self.u, self.nome, self.final = w, h, min(w, h) / 1080, nome, final
         self.f, self.el = Fita(partes(voo)), math.radians(INCLINA)
-        u = self.u
-        self.caixa = 80 * u, 450 * u, w - 80 * u, 1170 * u          # onde o voo cabe, acima do nome
+        u, a = self.u, NO_FINAL[marca.proporcao(w, h)] if final else AVULSO
+        self.arranjo = a
+        self.caixa = w / 2 - a.meia * u, a.topo * u, w / 2 + a.meia * u, a.base * u
         self.az = self.f.melhor_vista(self.el, self.caixa[2] - self.caixa[0], self.caixa[3] - self.caixa[1])
         d = _simbolo_linhas()
-        self.lado = 700 * u
-        self.canto = np.array([w / 2 - self.lado / 2, 820 * u - self.lado / 2])
+        self.lado = a.lado * u
+        self.canto = np.array([w / 2 - self.lado / 2, a.cy * u - self.lado / 2])
         e = self.lado / d["lado"]
         self.simb = reamostra(np.vstack([np.array(p) for p in d["linhas"]]) * e + self.canto, passo=3 * u)
         self.traco, self.centro, self.raio = d["traco"] * e, np.array(d["centro"]) * e, d["raio"] * e
@@ -332,15 +362,21 @@ class Filme:
                 artes.aviao(im, *ponta, 0.86 * u, BRANCO)
         if muda > 0:
             self._simbolo(im, t, muda, vista)
-        if self.nome and t > self.NOME:                    # o nome sobe de trás da linha de base
-            ls, tam = artes.nome_em(self.nome, 132 * u, self.w - 160 * u, 104 * u)
+        a = self.arranjo
+        ls, tam = artes.nome_em(self.nome, a.letra[0] * u, self.w - 160 * u, a.letra[1] * u) if self.nome else ([], 0)
+        bases = [a.nome * u + tam * 1.06 * i for i in range(len(ls))]
+        if ls and t > self.NOME:                           # o nome sobe de trás da linha de base
             m = np.zeros(im.shape[:2], np.uint8)
-            for i, ln in enumerate(ls):
-                b = 1350 * u + tam * 1.06 * i
+            for i, (ln, b) in enumerate(zip(ls, bases)):
                 sobe = tam * 1.15 * (1 - sai((t - self.NOME - 0.08 * i) / 0.55))
                 artes.escreve(m, ln, self.w / 2, b + sobe, tam, meio=True, ate=b + tam * 0.27)
             pinta(im, m)
-        return pronta(im)
+        if self.final and t > self.ASSINA:
+            m, tam = np.zeros(im.shape[:2], np.uint8), 46 * u
+            b = bases[-1] + 88 * u if ls else a.nome * u
+            artes.escreve(m, ARROBA, self.w / 2, b + tam * 1.3 * (1 - sai((t - self.ASSINA) / 0.5)), tam, meio=True, ate=b + tam * 0.3)
+            pinta(im, m, CLARO)
+        return pronta(im) if self.reduz else im
 
     def _simbolo(self, im: np.ndarray, t: float, muda: float, vista) -> None:
         """O avião sai do fim do voo, faz a curva e desenha o símbolo; a linha engrossa atrás dele."""
@@ -415,6 +451,33 @@ def salvar_poster(pasta: Path, voo_id: str, nome: str) -> Path:
     return arq
 
 
+def _gravar(f: Filme, w: int, h: int, quadros: int, fps: tuple[int, int], saida: list[str], pix: str, avisa=None) -> None:
+    """Desenha os quadros e manda para o ffmpeg, um lote por vez: em 4K, um lote inteiro na memória já é muito."""
+    p = subprocess.Popen(["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}",
+                          "-r", f"{fps[0]}/{fps[1]}", "-i", "-",
+                          "-vf", f"setsar=1,scale=out_color_matrix=bt709:out_range=tv,format={pix}", *saida],
+                         stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    lote = min(24, max(3, int(150e6 / (w * h * 3))))
+    try:
+        with ThreadPoolExecutor(3) as ex:
+            for a in range(0, quadros, lote):
+                for q in ex.map(lambda i: f.quadro(i * fps[1] / fps[0]), range(a, min(quadros, a + lote))):
+                    p.stdin.write(q.tobytes())
+                if avisa:
+                    avisa(min(1.0, (a + lote) / quadros))
+        p.stdin.close()
+        with p.stderr:
+            erro = p.stderr.read().decode(errors="replace")
+        if p.wait() != 0:
+            raise midia.ErroMidia(f"não consegui gravar o filme: {erro[-400:]}")
+    except BaseException as e:
+        p.kill()
+        p.wait()
+        if isinstance(e, OSError):
+            raise midia.ErroMidia(f"não consegui gravar o filme: {e}") from e
+        raise
+
+
 def salvar_filme(pasta: Path, voo_id: str, nome: str, w: int = 1080, h: int = 1920, dur: float | None = None) -> Path:
     from . import finais
 
@@ -423,32 +486,69 @@ def salvar_filme(pasta: Path, voo_id: str, nome: str, w: int = 1080, h: int = 19
     arq = _arquivo(pasta, voo_id, "filme")
     arq.parent.mkdir(parents=True, exist_ok=True)
     tmp = arq.with_name(arq.stem + ".tmp.mp4")
-    n = round((dur or f.DUR) * FPS)
     _, args, pix = midia.args_entrega("reels")
-    p = subprocess.Popen(["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}",
-                          "-r", str(FPS), "-i", "-", "-vf", f"scale=out_color_matrix=bt709:out_range=tv,format={pix}",
-                          *args, "-movflags", "+faststart", str(tmp)],
-                         stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
-        with ThreadPoolExecutor(3) as ex:                  # de 24 em 24: nunca mais que isso na memória
-            for a in range(0, n, 24):
-                for q in ex.map(lambda i: f.quadro(i / FPS), range(a, min(n, a + 24))):
-                    p.stdin.write(q.tobytes())
-                progresso.evento(min(1.0, (a + 24) / n) * 0.98, "desenhando o voo")
-        p.stdin.close()
-        with p.stderr:
-            erro = p.stderr.read().decode(errors="replace")
-        if p.wait() != 0:
-            raise midia.ErroMidia(f"não consegui gravar o filme: {erro[-400:]}")
+        _gravar(f, w, h, round((dur or f.DUR) * FPS), (FPS, 1), [*args, "-movflags", "+faststart", str(tmp)], pix,
+                lambda x: progresso.evento(x * 0.98, "desenhando o voo"))
         finais.trocar_arquivo(tmp, arq)
-    except BaseException as e:
-        p.kill()
-        p.wait()
+    except PermissionError as e:
+        raise midia.ErroMidia("o filme deste voo está aberto em outro programa: feche e tente de novo") from e
+    finally:
         tmp.unlink(missing_ok=True)
-        if isinstance(e, PermissionError):
-            raise midia.ErroMidia("o filme deste voo está aberto em outro programa: feche e tente de novo") from e
-        if isinstance(e, OSError):
-            raise midia.ErroMidia(f"não consegui gravar o filme: {e}") from e
-        raise
     progresso.evento(1.0, "pronto")
     return arq
+
+
+# --------------------------------------------------------------------------- no final de um vídeo
+
+AUTO = "auto"                                # o voo de onde veio a maior parte do vídeo
+
+
+@dataclass
+class Final:
+    """O traçado no lugar da vinheta de encerramento (tem o que marca.Vinheta tem para quem monta o vídeo)."""
+    voo: Voo
+    nome: str
+    duracao: float
+    quadros: int
+
+    def assinatura(self) -> list:
+        """Muda o desenho = muda a assinatura (o cache dos planos guarda o final também)."""
+        h = hashlib.sha1()
+        for t in self.voo.takes:
+            for v in (t.lat, t.lon, t.altura):
+                h.update(np.ascontiguousarray(v).tobytes())
+        return ["tracado", VERSAO, self.voo.id, h.hexdigest()[:16], self.nome, self.quadros]
+
+    def descricao(self) -> dict:
+        return {"tracado": self.voo.id, "nome": self.nome, "duracao": round(self.duracao, 3)}
+
+    def renderizar(self, w: int, h: int, fps: tuple[int, int], enc_args: tuple[str, list[str], str], timescale: int,
+                   destino: Path) -> None:
+        _, args, pix = enc_args
+        try:
+            _gravar(Filme(self.voo, self.nome, w, h, final=True), w, h, self.quadros, fps,
+                    ["-an", *args, "-video_track_timescale", str(timescale), "-f", "mp4", str(destino)], pix)
+        except BaseException:
+            destino.unlink(missing_ok=True)
+            raise
+
+
+def nome_do_lugar(pasta: Path, voo_id: str, titulo: str | None) -> str:
+    """O nome escrito na aba Traçado do voo (que pode ser nenhum); sem ele, o lugar do título."""
+    nomes = (projeto.ler_json_ou_nada(projeto.arq_projeto(pasta)) or {}).get("tracado") or {}
+    n = nomes.get(voo_id)
+    return artes.nome_do_titulo(titulo) if n is None else str(n).strip()[:60]
+
+
+def para_o_final(pasta: Path, planos: list, escolha: str, titulo: str | None, fps: tuple[int, int]) -> Final:
+    """O final do vídeo com os `planos` (montagem.Plano). `escolha`: o id do voo ou AUTO."""
+    todos = voos(pasta)
+    if not todos:
+        raise midia.ErroMidia("os takes deste voo não têm GPS para desenhar o traçado: desmarque \"Terminar com o traçado do voo\"")
+    if escolha == AUTO:
+        voo = max(todos, key=lambda v: sum(p.dur_saida for p in planos if p.arquivo in v.arquivos))
+    else:
+        voo = achar(pasta, escolha)
+    q = round(Filme.DUR * fps[0] / fps[1])
+    return Final(voo, nome_do_lugar(pasta, voo.id, titulo), q * fps[1] / fps[0], q)

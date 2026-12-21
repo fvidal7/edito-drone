@@ -5,6 +5,8 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from unittest import mock
@@ -13,7 +15,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 import app as interface
-from dronetools import artes, midia, montagem, projeto, telemetria, tracado
+from dronetools import artes, marca, midia, montagem, previa, projeto, telemetria, tracado
 
 
 def _foto(w=1080, h=1920) -> Image.Image:
@@ -309,6 +311,115 @@ class Tracado(unittest.TestCase):
         self.assertEqual(cli.get("/api/tracado", query_string=q).get_json()["voos"][0]["nome"], "Praia do Sono")
         self.assertEqual(interface._montar_args("tracado", {"voo": "20260827_1200", "nome": "Sono"}),
                          ["--filme", "--voo", "20260827_1200", "--nome", "Sono"])
+
+    # ---- no final de um vídeo
+
+    def test_final_em_todos_os_formatos(self):
+        self.take("20260827120000", _tel(*_volta()))
+        v = tracado.voos(self.pasta)[0]
+        for w, h in ((270, 480), (270, 338), (270, 270), (480, 270)):
+            f, u = tracado.Filme(v, "São Pedro da Aldeia", w, h, final=True), min(w, h) / 1080
+            for t in (1.0, 3.6, 7.0):
+                q = f.quadro(t).astype(int)
+                self.assertEqual(q.shape, (h, w, 3))
+                usado = np.nonzero((np.abs(q - artes.NOITE).max(2) > 12).any(1))[0]
+                if t > 3:                                                   # o voo inteiro, o nome e o símbolo cabem
+                    self.assertGreater(usado[0], 20 * u, f"{w}x{h} {t}")
+                self.assertLess(usado[-1], h * 0.65 if h > w * 1.5 else h - 20 * u, f"{w}x{h} {t}")   # o Reels cobre 35% embaixo
+            sem = tracado.Filme(v, "São Pedro da Aldeia", w, h, final=True)
+            sem.final = False
+            arroba = np.nonzero((f.quadro(7.0) != sem.quadro(7.0)).any((1, 2)))[0]
+            self.assertGreater(len(arroba), 5)
+            self.assertGreater(arroba[0], f.arranjo.nome * u)               # o @ fica embaixo do nome
+        np.testing.assert_array_equal(f.quadro(5.0), sem.quadro(5.0))       # e só entra no fim
+
+    def test_4k_nao_reduz_o_desenho(self):
+        self.take("20260827120000", _tel(*_volta()))
+        v = tracado.voos(self.pasta)[0]
+        g, p = tracado.Filme(v, "Sono", 3840, 2160, final=True).quadro(7.0), tracado.Filme(v, "Sono", 1920, 1080, final=True).quadro(7.0)
+        self.assertEqual(g.shape, (2160, 3840, 3))
+        self.assertLess(np.abs(np.asarray(Image.fromarray(g).resize((1920, 1080), Image.BOX), int) - p).mean(), 0.5)
+
+    def _planos(self, *nomes_e_duracoes):
+        return [montagem.Plano(k, f"c{k}", n, "vertical", 7.0, 0, d, d, 30, 0, 0, "1x") for k, (n, d) in enumerate(nomes_e_duracoes, 1)]
+
+    def test_escolhe_o_voo_do_video(self):
+        a = self.take("20260827120000", _tel(*_volta()))
+        b = self.take("20260827130000", _tel(*_volta()))
+        parado = self.take("20260827130500", _tel(np.zeros(50), np.zeros(50)))      # não entra no desenho, mas é do voo das 13h
+        def final(planos, escolha=tracado.AUTO, titulo="Paraty · RJ"):
+            return tracado.para_o_final(self.pasta, planos, escolha, titulo, (24000, 1001))
+        f = final(self._planos((a, 3), (b, 2), (parado, 2)))
+        self.assertEqual((f.voo.id, f.nome, f.quadros), ("20260827_1300", "Paraty", 168))
+        self.assertAlmostEqual(f.duracao, 7.007, places=3)
+        self.assertEqual(final(self._planos((a, 3), (b, 2))).voo.id, "20260827_1200")
+        self.assertEqual(final(self._planos((a, 3)), "20260827_1300").voo.id, "20260827_1300")
+        with self.assertRaises(midia.ErroMidia):
+            final(self._planos((a, 3)), "20200101_0000")
+        projeto.gravar_json(projeto.arq_projeto(self.pasta), {"tracado": {"20260827_1200": "Trindade", "20260827_1300": ""}})
+        self.assertEqual([final([], e).nome for e in ("20260827_1200", "20260827_1300")], ["Trindade", ""])
+        um, dois = final([], "20260827_1200"), final([], "20260827_1200")
+        self.assertEqual(um.assinatura(), dois.assinatura())
+        dois.voo.takes[0].altura = dois.voo.takes[0].altura + 1
+        self.assertNotEqual(um.assinatura(), dois.assinatura())
+
+    def test_sem_gps_avisa_antes_de_gerar(self):
+        self.take("20260827120000", None)
+        with self.assertRaisesRegex(midia.ErroMidia, "GPS"):
+            tracado.para_o_final(self.pasta, [], tracado.AUTO, None, (30, 1))
+
+    def test_opcao_da_tela_no_final(self):
+        for valor, args in (("auto", ["--final-tracado", "auto"]), ("20260827_1200", ["--final-tracado", "20260827_1200"]),
+                            ("", []), (None, []), ("--sem-marca", [])):
+            for c in ("reels", "youtube"):
+                a = interface._montar_args(c, {"do_storyboard": True, "final_tracado": valor})
+                self.assertEqual([x for x in a if x in args or "tracado" in x], args)
+
+    def test_video_termina_com_o_tracado(self):
+        """Um vídeo de verdade: o traçado entra no lugar da assinatura, com a música, e a abertura continua."""
+        nome = "DJI_20260827120000_0001_D.MP4"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=0x408040:s=180x320:d=4:r=30", "-pix_fmt", "yuv420p",
+                        "-f", "mp4", str(self.pasta / nome)], check=True)
+        telemetria.gravar_cache(self.pasta / nome, self.cache, _tel(*_volta()))
+        musica, vin = self.pasta / "m.mp3", self.pasta.parent / "assinatura.mp4"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=f=440:d=20", str(musica)], check=True)
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=180x320:d=1:r=30", "-pix_fmt", "yuv420p", str(vin)], check=True)
+        planos = [dict(n=n, cena="c001", arquivo=nome, orientacao="vertical", nota=7.0, inicio_fonte=1.0, dur_fonte=1.0, dur_saida=1.0,
+                       quadros=30, inicio_saida=n - 1.0, musica_inicio=n * 1.0, velocidade="1x", batidas=2) for n in (1, 2)]
+        doc = {"versao": 2, "formato": "reels", "musica": str(musica), "bpm": 120.0, "musica_inicio": 2.0, "musica_fim": 4.0,
+               "duracao": 2.0, "fps": "30/1", "plano_min": 1.0, "plano_max": 2.0, "versao_montagem": 1, "opcoes": {}, "planos": planos}
+        assina = {k: marca.Vinheta(vin, 1.0, 30) for k in ("abertura", "encerramento")}
+        pequeno = replace(montagem.FORMATOS["reels"], largura=180, altura=320)
+
+        def gerar(**k):
+            with redirect_stdout(io.StringIO()), mock.patch.object(marca, "configuradas", return_value=dict(assina)), \
+                    mock.patch.dict(montagem.FORMATOS, {"reels": pequeno}):
+                v = montagem.renderizar_montagem(self.pasta, json.loads(json.dumps(doc)), None, "Paraty · RJ", com_marca=False, capa_linha=False, **k)
+            return v, projeto.ler_json(next((self.pasta / midia.PASTA_EDICAO / "reels").glob("*/montagem.json")))
+
+        def quadro(v, t):
+            return np.asarray(montagem._quadro_png(v, t, 180), int)
+        v, j = gerar()
+        self.assertEqual((j["vinheta"]["encerramento"]["arquivo"], midia.probe(v).duracao), (str(vin), 4.0))    # sem marcar nada: a assinatura
+        for com_vinheta, antes in ((True, 1.0), (False, 0.0)):
+            v, j = gerar(final_tracado="auto", com_vinheta=com_vinheta)
+            info = midia.probe(v)
+            self.assertAlmostEqual(info.duracao, antes + 2 + 7, delta=0.06)
+            self.assertEqual(j["vinheta"]["encerramento"], {"tracado": "20260827_1200", "nome": "Paraty", "duracao": 7.0})
+            self.assertEqual("abertura" in j["vinheta"], com_vinheta)
+            f = tracado.Filme(tracado.voos(self.pasta)[0], "Paraty", 180, 320, final=True)
+            for t in (0.5, 3.6, 6.9):
+                self.assertLess(np.abs(quadro(v, antes + 2 + t + 0.01) - f.quadro(int(t * 30 + 0.4) / 30)).mean(), 3.0, t)
+            def volume(t):
+                r = subprocess.run(["ffmpeg", "-v", "info", "-ss", str(t), "-t", "0.4", "-i", str(v), "-vn", "-af", "volumedetect",
+                                    "-f", "null", "-"], capture_output=True, text=True).stderr
+                return float(r.split("mean_volume:")[1].split()[0])
+            meio, depois, fim = (volume(antes + t) for t in (1, 4, 8.5))
+            self.assertAlmostEqual(depois, meio, delta=1)                   # a música segue por baixo do desenho...
+            self.assertLess(fim, meio - 12)                                 # ...e só baixa no fim
+        with mock.patch.object(marca, "configuradas", return_value=dict(assina)):
+            for final, chaves in ((False, {"abertura", "encerramento"}), (True, {"abertura", "tracado"})):
+                self.assertEqual(set(previa.montar(self.pasta, doc, None, com_marca=False, final_tracado=final)["vinhetas"]), chaves)
 
 
 if __name__ == "__main__":

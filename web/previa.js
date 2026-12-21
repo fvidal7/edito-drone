@@ -498,7 +498,8 @@ function pvParametros() {
   const o = { pasta: E.pasta, formato: E.formato, recorte: E.recorte || "", ...opcoesCor(),
     titulo: $("#m-titulo").value.trim(), subtitulo: $("#m-subtitulo").value.trim(), modelo_titulo: $("#m-modelo_titulo").value,
     marca: $("#m-marca").checked && !$("#m-marca").disabled ? 1 : 0,
-    vinheta: $("#m-vinheta").checked && !$("#m-vinheta").disabled ? 1 : 0, sem_fade: $("#m-sem_fade").checked ? 1 : 0 };
+    vinheta: $("#m-vinheta").checked && !$("#m-vinheta").disabled ? 1 : 0, sem_fade: $("#m-sem_fade").checked ? 1 : 0,
+    final_tracado: finalTracado() ? 1 : "" };
   return new URLSearchParams(o).toString();
 }
 // pede a prévia de novo (storyboard, cor, título…) e continua do mesmo ponto, ou de PV.alvo ({n: plano, nele, legenda})
@@ -614,7 +615,9 @@ function pvInfo() {
   const d = PV.d, info = [];
   if (PV.gl === false) info.push("⚠ este navegador não tem WebGL 2: a prévia mostra sem a cor do vídeo.");
   const v = Object.entries(d.vinhetas || {});
-  if (v.length) info.push(`A ${v.map(([k, s]) => `${k} (${fmtS(s)})`).join(" e o ")} entra${v.length > 1 ? "m" : ""} no vídeo gerado; a prévia não mostra.`);
+  const nome = { abertura: "a abertura", encerramento: "o encerramento", tracado: "o traçado do voo no final" };
+  const txt = v.map(([k, s]) => `${nome[k]} (${fmtS(s)})`).join(" e ");
+  if (v.length) info.push(`${txt[0].toUpperCase() + txt.slice(1)} entra${v.length > 1 ? "m" : ""} no vídeo gerado; a prévia não mostra.`);
   if (d.faltam.length) info.push(`<span class="alerta">Preparando as versões leves: faltam ${d.faltam.length} de ${new Set(d.pecas.map(p => p.arquivo)).size} takes.</span>`);
   $("#pv-info").innerHTML = info.join("<br>");
 }
@@ -778,4 +781,4 @@ document.addEventListener("keydown", ev => {
 });
 // título, marca, vinheta e fade mudam a prévia na hora
 for (const id of ["m-titulo", "m-subtitulo"]) $("#" + id).addEventListener("input", () => PV.d && pvAtualizar({ atraso: 500 }));
-for (const id of ["m-modelo_titulo", "m-marca", "m-vinheta", "m-sem_fade"]) $("#" + id).addEventListener("change", () => PV.d && pvAtualizar({ atraso: 0 }));
+for (const id of ["m-modelo_titulo", "m-marca", "m-vinheta", "m-sem_fade", "m-final_tracado"]) $("#" + id).addEventListener("change", () => PV.d && pvAtualizar({ atraso: 0 }));

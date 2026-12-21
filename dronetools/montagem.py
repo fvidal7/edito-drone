@@ -42,7 +42,7 @@ import cv2
 import numpy as np
 
 from . import (config, cor, cor_cena, finais, hiperlapse, legenda, marca, midia, movimento, perfil_cor, progresso,
-               projeto, recortes, revisao, ritmo, titulo, vertical, vista)
+               projeto, recortes, revisao, ritmo, titulo, tracado, vertical, vista)
 from .cor_preview import balanco_branco, gamas_normalizacao
 from .projeto import carregar_triagem
 
@@ -1875,6 +1875,9 @@ def renderizar_plano(pasta: Path, p: Plano, fmt: Formato, plano_vert: dict | Non
 
 # --------------------------------------------------------------------------- áudio e junção
 
+FADE_NO_FIM = 4.5       # s, no máximo, da saída da música por baixo do encerramento
+
+
 def audio_final(musica: Path, m_ini: float, dur: float, destino: Path, lufs: float = -14.0,
                 fade: float | None = None, antes: float = 0.0, depois: float = 0.0) -> dict:
     """Trecho da música com fades e loudness normalizado em 2 passadas (padrão Instagram/YouTube). `fade`
@@ -1884,7 +1887,7 @@ def audio_final(musica: Path, m_ini: float, dur: float, destino: Path, lufs: flo
     fade = ritmo.fade_audio(None, dur) if fade is None else max(0.02, min(float(fade), dur / 2))
     total = antes + dur + depois
     if depois > 0:
-        fade = max(fade, min(depois + 0.5, total / 2))
+        fade = max(fade, min(depois + 0.5, FADE_NO_FIM, total / 2))    # final comprido: a música segue e só baixa no fim
     ini = m_ini - antes
     atraso = max(0.0, -ini)
     ini = max(0.0, ini)
@@ -2302,13 +2305,14 @@ def _enquadramentos(pasta: Path, fmt: Formato, planos: list[Plano], modo: str) -
 def renderizar_montagem(pasta: Path, doc: dict, trat: cor.Tratamento | None, titulo_txt: str | None = None,
                         subtitulo: str | None = None, fade_final: float = 0.6, previa: bool = False,
                         paralelo: int = PARALELO, modelo_titulo: str = "minimo", com_marca: bool = True,
-                        com_vinheta: bool = True, capa_linha: bool = True) -> Path:
+                        com_vinheta: bool = True, capa_linha: bool = True, final_tracado: str | None = None) -> Path:
     """Renderiza o plano `doc`. Só muda nele o número da versão, quando a que existe não pode ser refeita por
     cima (★ postada, renomeada por você ou aberta em outro programa): aí sai a próxima.
     Final: vídeo na pasta de vídeos prontos, planos limpos, storyboard, capa e montagem.json.
     `previa`: 540p no modo mais rápido do encoder, em _saida/planos/<formato>_previa.mp4.
     `com_marca`/`com_vinheta`: usar a marca d'água e a vinheta das Configurações (se houver). `capa_linha`: a capa com
-    a linha azul da marca, nos formatos de Reels e feed (dá para trocar depois, em `trocar_capa`)."""
+    a linha azul da marca, nos formatos de Reels e feed (dá para trocar depois, em `trocar_capa`). `final_tracado`: termina com o traçado
+    deste voo (o id dele, ou "auto") no lugar da vinheta de encerramento."""
     pasta = pasta.resolve()
     midia.exigir_ffmpeg()
     t0 = time.time()
@@ -2368,6 +2372,8 @@ def renderizar_montagem(pasta: Path, doc: dict, trat: cor.Tratamento | None, tit
 
     marca_ = marca.configurada(pasta / midia.PASTA_SAIDA / "marca") if com_marca else None
     vinhetas = marca.configuradas(fps_de(doc), fmt.largura, fmt.altura) if com_vinheta else {}
+    if final_tracado:
+        vinhetas["encerramento"] = tracado.para_o_final(pasta, planos, final_tracado, titulo_txt, fps_de(doc))
     tit = Titulo(titulo_txt or None, subtitulo or None, modelo_titulo if modelo_titulo in titulo.MODELOS else "minimo")
     legendas, sem_tempo = legenda.do_video(pasta, doc["planos"], dur, tit.texto, tit.subtitulo, tit.modelo)
     if sem_tempo:
@@ -2534,7 +2540,8 @@ def _renderizar_tudo(pasta, doc, fmt, planos, trat, tit: Titulo, fade_final, dir
           + (f", {'/'.join(perfil_cor.PERFIS[x] for x in sorted(perfis - {'normal'}))} -> Rec.709"
              if perfis - {"normal"} else "")
           + (f", marca d'água ({marca_.posicao})" if marca_ else "")
-          + (f", vinheta: {', '.join(vinhetas)}" if vinhetas else ""),
+          + (f", vinheta: {', '.join(vinhetas)}" if vinhetas else "")
+          + (f" (traçado do voo de {v.voo.inicio:%d/%m às %Hh%M})" if isinstance(v := vinhetas.get("encerramento"), tracado.Final) else ""),
           flush=True)
 
     # tarefas por assinatura: (plano, enquadramento, cor, filtros extras). No final, cada plano tem a versão
@@ -2614,11 +2621,11 @@ def _renderizar_tudo(pasta, doc, fmt, planos, trat, tit: Titulo, fade_final, dir
     # vinhetas: no formato e com o encoder dos planos (juntam sem recodificar), também em cache
     arq_vinheta: dict[str, Path] = {}
     for tipo, v in vinhetas.items():
-        k_v = hashlib.sha1(json.dumps(["vinheta", VERSAO_RENDER, marca.assinatura_vinheta(v), fmt.largura,
+        k_v = hashlib.sha1(json.dumps(["vinheta", VERSAO_RENDER, v.assinatura(), fmt.largura,
                                        fmt.altura, list(fps), list(enc_args)], default=str)
                            .encode("utf-8")).hexdigest()[:24]
-        arq_vinheta[tipo], _ = _no_cache(dir_cache, k_v, ".mp4", lambda dst, v=v: marca.renderizar_vinheta(
-            v, fmt.largura, fmt.altura, fps, enc_args, _timescale(fps), dst))
+        arq_vinheta[tipo], _ = _no_cache(dir_cache, k_v, ".mp4", lambda dst, v=v: v.renderizar(
+            fmt.largura, fmt.altura, fps, enc_args, _timescale(fps), dst))
     antes = vinhetas["abertura"].duracao if "abertura" in vinhetas else 0.0
     depois = vinhetas["encerramento"].duracao if "encerramento" in vinhetas else 0.0
 
@@ -2630,7 +2637,7 @@ def _renderizar_tudo(pasta, doc, fmt, planos, trat, tit: Titulo, fade_final, dir
     doc["fade_audio"] = round(fade_a, 3)
     k_audio = hashlib.sha1(json.dumps([str(musica), st.st_size, int(st.st_mtime), round(m_ini, 3),
                                        round(dur, 3), -14.0, round(fade_a, 3), "limitador1"]
-                                      + ([round(antes, 3), round(depois, 3), 2] if antes or depois else []))
+                                      + ([round(antes, 3), round(depois, 3), 3] if antes or depois else []))
                            .encode("utf-8")).hexdigest()[:24]
     info_audio: dict = {}
 
@@ -2667,8 +2674,7 @@ def _renderizar_tudo(pasta, doc, fmt, planos, trat, tit: Titulo, fade_final, dir
              "modelo_titulo": tit.modelo, "fade_final": fade_final, "audio": info_audio or doc.get("audio"),
              "encoder": enc_args[0], "final": str(video_final),
              "marca": marca_.assinatura() if marca_ else None,
-             "vinheta": {k: {"arquivo": str(v.arquivo), "duracao": round(v.duracao, 3)} for k, v in vinhetas.items()}
-             or None, "duracao_total": round(antes + dur + depois, 3),
+             "vinheta": {k: v.descricao() for k, v in vinhetas.items()} or None, "duracao_total": round(antes + dur + depois, 3),
              "perfis_cor": sorted(perfis),
              "renderizado_em": datetime.now().isoformat(timespec="seconds"), "conferencia": conf,
              "segundos_render": round(time.time() - t0, 1), "planos_do_cache": reaproveitados,
@@ -2690,7 +2696,7 @@ def executar(pasta: Path, formato: str, musica: Path, duracao: float, inicio_mus
              normalizar: bool = True, fps: str = "30", conform: bool = False, camera_lenta: bool = True,
              recorte: str | None = None, modelo_titulo: str = "minimo", com_marca: bool = True,
              com_vinheta: bool = True, repetir: bool = False, zoom_lento: bool = True,
-             capa_linha: bool = True) -> Path:
+             capa_linha: bool = True, final_tracado: str | None = None) -> Path:
     """Planeja e renderiza de uma vez (o plano também vira o rascunho do storyboard deste formato, ou do
     `recorte`, se for o vídeo de um recorte).
     `versao`: 1 = a montagem padrão (sempre a mesma para as mesmas opções); 2, 3… = alternativas
@@ -2706,7 +2712,7 @@ def executar(pasta: Path, formato: str, musica: Path, duracao: float, inicio_mus
     projeto.salvar_rascunho(pasta, formato, doc)
     video = renderizar_montagem(pasta, doc, trat, titulo_txt, subtitulo, fade_final,
                                 modelo_titulo=modelo_titulo, com_marca=com_marca, com_vinheta=com_vinheta,
-                                capa_linha=capa_linha)
+                                capa_linha=capa_linha, final_tracado=final_tracado)
     doc.update(final=str(video), renderizado_em=datetime.now().isoformat(timespec="seconds"))
     projeto.salvar_rascunho(pasta, formato, doc)
     return video
@@ -2715,7 +2721,7 @@ def executar(pasta: Path, formato: str, musica: Path, duracao: float, inicio_mus
 def executar_rascunho(pasta: Path, formato: str, trat: cor.Tratamento | None, titulo_txt: str | None = None,
                       subtitulo: str | None = None, fade_final: float = 0.6, previa: bool = False,
                       recorte: str | None = None, modelo_titulo: str = "minimo", com_marca: bool = True,
-                      com_vinheta: bool = True, capa_linha: bool = True) -> Path:
+                      com_vinheta: bool = True, capa_linha: bool = True, final_tracado: str | None = None) -> Path:
     """Renderiza o rascunho do storyboard (o plano editado na interface) — final ou prévia rápida."""
     pasta = pasta.resolve()
     doc = projeto.carregar_rascunho(pasta, formato, recorte)
@@ -2725,7 +2731,7 @@ def executar_rascunho(pasta: Path, formato: str, trat: cor.Tratamento | None, ti
     print(resumo_plano(doc), flush=True)
     video = renderizar_montagem(pasta, doc, trat, titulo_txt, subtitulo, fade_final, previa,
                                 PARALELO_PREVIA if previa else PARALELO, modelo_titulo, com_marca, com_vinheta,
-                                capa_linha)
+                                capa_linha, final_tracado)
     if not previa:  # o rascunho passa a apontar para o vídeo que gerou
         atual = projeto.carregar_rascunho(pasta, formato, recorte) or doc
         if atual.get("planos") == doc.get("planos"):  # não foi editado durante o render

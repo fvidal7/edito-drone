@@ -9,6 +9,7 @@
     python drone.py reels <pasta> --musica x.mp3 --look natural [--titulo "Saquarema"] [--speed-ramp]
                           [--plano-min 1.5 --plano-max 3.5] [--versao nova] [--destino feed45|quadrado]
                           [--modelo-titulo aviao|minimo|cinema|legenda] [--sem-marca] [--sem-vinheta]
+                          [--final-tracado [VOO]]
     python drone.py youtube <pasta> --musica x.mp3 --look natural [--resolucao 4k|1080] [--duracao 60]
     python drone.py plano <pasta> --formato reels --musica x.mp3 [--versao nova | --regerar]   # só planeja
     python drone.py reels <pasta> --do-storyboard [--previa] --look natural   # renderiza o storyboard
@@ -148,7 +149,7 @@ def _montar(args, formato: str) -> int:
     pasta = Path(args.pasta)
     fade = 0.0 if args.sem_fade else 0.6
     extras = dict(modelo_titulo=args.modelo_titulo, com_marca=not args.sem_marca, com_vinheta=not args.sem_vinheta,
-                  capa_linha=not args.sem_capa_linha)
+                  capa_linha=not args.sem_capa_linha, final_tracado=args.final_tracado)
     if args.do_storyboard or args.previa:
         montagem.executar_rascunho(pasta, formato, _tratamento(args, pasta), args.titulo, args.subtitulo, fade,
                                    previa=args.previa, recorte=args.recorte, **extras)
@@ -308,6 +309,9 @@ def _args_montagem(p: argparse.ArgumentParser, duracao: float, plano_min: float,
     p.add_argument("--sem-vinheta", action="store_true", help="sem a vinheta de abertura/encerramento das Configurações")
     p.add_argument("--sem-capa-linha", action="store_true",
                    help="a capa sai só com o título, sem a linha azul da marca (Reels e feed)")
+    p.add_argument("--final-tracado", nargs="?", const="auto", metavar="VOO",
+                   help="termina com o traçado do voo pelo GPS no lugar da vinheta de encerramento; sem dizer qual, o voo "
+                        "de onde veio a maior parte do vídeo (os voos: drone.py tracado <pasta>)")
     _args_velocidade(p)
     _args_cor(p)
     _arg_normalizar(p)

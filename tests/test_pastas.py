@@ -75,7 +75,8 @@ class Divisao(Base):
     def test_listar_os_voos_nao_mexe_neles(self):
         for n in (1, 2):
             (self.pasta / f"{n}.mp4").write_bytes(b"0")
-        with mock.patch.object(config, "pasta_voos", return_value=self.pasta.parent):
+        with mock.patch.object(config, "pasta_voos", return_value=self.pasta.parent), \
+                mock.patch.object(config, "pasta_melhores", return_value=self.pasta.parent / "sem biblioteca"):
             voos = interface.app.test_client().get("/api/inicio").get_json()["voos"]
         self.assertEqual([(v["nome"], v["triado"]) for v in voos], [("Voo é", True)])
         self.assertFalse(self.edicao.exists())

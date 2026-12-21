@@ -269,6 +269,8 @@ def _montar_args(comando: str, o: dict) -> list[str]:
             a.append("--sem-vinheta")
         if o.get("capa_linha") is False:
             a.append("--sem-capa-linha")
+        if re.fullmatch(r"auto|\d{8}_\d{4}", str(o.get("final_tracado") or "")):
+            a.extend(["--final-tracado", o["final_tracado"]])
     if comando == "reels" and o.get("destino") in ("reels", "feed45", "quadrado"):
         a.extend(["--destino", o["destino"]])
     if comando in ("reels", "youtube") and (o.get("do_storyboard") or o.get("previa")):
@@ -1204,7 +1206,7 @@ def api_previa():
     try:
         d = previa.montar(pasta, doc, trat, a.get("titulo") or None, a.get("subtitulo") or None,
                           a.get("modelo_titulo") or "minimo", a.get("marca") != "0", a.get("vinheta") != "0",
-                          0.0 if a.get("sem_fade") == "1" else 0.6)
+                          0.0 if a.get("sem_fade") == "1" else 0.6, bool(a.get("final_tracado")))
     except midia.ErroMidia as e:
         abort(422, str(e))
     if d["faltam"]:

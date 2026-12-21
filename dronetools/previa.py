@@ -20,7 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import config, cor, hiperlapse, legenda, marca, midia, montagem, proxy, revisao, ritmo, titulo, vertical
+from . import config, cor, hiperlapse, legenda, marca, midia, montagem, proxy, revisao, ritmo, titulo, tracado, vertical
 
 TAM_TABELA = 25           # pontos por canal da tabela de cor (25³ ≈ 15 mil cores: 0,1 s para gerar)
 
@@ -239,7 +239,7 @@ def _recorte(fmt: montagem.Formato, info: midia.InfoVideo, pv: dict | None, p: m
 
 def montar(pasta: Path, doc: dict, trat: cor.Tratamento | None, titulo_txt: str | None = None,
            subtitulo: str | None = None, modelo_titulo: str = "minimo", com_marca: bool = True,
-           com_vinheta: bool = True, fade_final: float = 0.6) -> dict:
+           com_vinheta: bool = True, fade_final: float = 0.6, final_tracado: bool = False) -> dict:
     """O que a página precisa para tocar o storyboard `doc` como o vídeo final vai sair."""
     pasta = pasta.resolve()
     fmt = montagem.FORMATOS[doc["formato"]]
@@ -282,6 +282,9 @@ def montar(pasta: Path, doc: dict, trat: cor.Tratamento | None, titulo_txt: str 
     trechos, _ = legenda.do_video(pasta, doc["planos"], dur, titulo_txt, subtitulo, modelo)
     vinhetas = {k: round(v.duracao, 2) for k, v in marca.configuradas(montagem.fps_de(doc), W, H).items()} \
         if com_vinheta else {}
+    if final_tracado:                          # no lugar da vinheta de encerramento, como em montagem
+        vinhetas.pop("encerramento", None)
+        vinhetas["tracado"] = tracado.Filme.DUR
     fade_a = ritmo.fade_audio((doc.get("trecho") or {}).get("final"), dur)
     return {
         "formato": fmt.nome, "saida": [W, H], "duracao": round(dur, 3), "fps": doc.get("fps"),

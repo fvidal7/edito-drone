@@ -247,6 +247,8 @@
           <label class="check" title="o logo das Configurações, num canto dentro da zona segura"><input type="checkbox" id="m-marca" checked> Marca d'água</label>
           <label class="check" title="abertura e/ou encerramento das Configurações, adaptados ao formato"><input type="checkbox" id="m-vinheta" checked> Vinheta</label>
           <label class="check" id="l-m-capa_linha" title="a linha azul atravessa a capa e emenda uma na outra na grade do perfil. Em Vídeos prontos dá para ligar, desligar e mudar o lugar da volta sem gerar o vídeo de novo"><input type="checkbox" id="m-capa_linha" checked> Capa com a linha azul</label>
+          <label class="check" title="o avião desenha pelo GPS o caminho do voo e termina no símbolo, com o nome do lugar e o @ (7 segundos). Entra no lugar da assinatura, só neste vídeo"><input type="checkbox" id="m-final_tracado"> Terminar com o traçado do voo</label>
+          <select id="m-final_voo" aria-label="voo do traçado" hidden></select>
           <small id="m-marca-info" class="mudo"></small>
         </div>
         <label class="check"><input type="checkbox" id="m-sem_fade"> Sem escurecer no final</label>
@@ -397,7 +399,10 @@
     <header>
       <h1>Traçado do voo</h1>
       <p>O caminho que o drone fez no ar, pelo GPS dos takes. A altura é exagerada para aparecer, e o pontilhado liga uma
-         gravação à outra (ali o caminho é estimado). Os arquivos vão para a pasta de vídeos prontos.</p>
+         gravação à outra (ali o caminho é estimado).</p>
+      <p>O pôster e o filme daqui são arquivos separados, para posts de apoio: vão para a pasta de vídeos prontos. Para um
+         vídeo acabar com o traçado, marque <b>Terminar com o traçado do voo</b> em
+         <a href="#" id="tr-ir-montar">Gerar vídeo › Mais opções</a>.</p>
     </header>
     <div id="lista-tracado" class="finais"></div>
   </section>

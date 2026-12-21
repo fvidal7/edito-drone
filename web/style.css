@@ -386,6 +386,7 @@ h2.sub { font-size: 15px; margin: 22px 0 8px; color: var(--texto); }
 .capa-box.clicavel img { cursor: crosshair; }
 .capa-box.fazendo { opacity: .5; }
 .capa-box.fazendo img { cursor: progress; }
+.marca-opcoes select { flex-basis: 100%; min-width: 0; }
 /* traçado do voo */
 .tracado .amostra { display: block; width: 100%; aspect-ratio: 4 / 5; background: #0a1a38; }
 .tracado .nome { padding: 0 12px 8px; }

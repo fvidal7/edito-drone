@@ -111,6 +111,7 @@ async function carregarVoo() {
   E.melhores = E.voo.melhores; botaoMelhores();
   infoVoo();
   if (E.vooAplicado !== E.pasta) {  // só ao abrir o voo: depois de uma tarefa, o que está nos campos fica
+    $("#m-final_tracado").checked = false; $("#m-final_voo").hidden = true;
     aplicarProjeto(E.voo.projeto || {});
     E.vooAplicado = E.pasta; E.sbChave = null;
   }
@@ -754,6 +755,7 @@ function montarFormato() {
     $("#m-" + k).checked = guardado("m-" + k, true);
     $("#m-" + k).onchange = e => guardar("m-" + k, e.target.checked);
   }
+  $("#m-final_tracado").onchange = escolherFinal;
   infoMarca();
   montarOnda();
   $("#m-duracao").oninput = e => { $("#o-duracao").textContent = e.target.value; analisarMusica(); infoRecorte(); marcarDesatualizado(); };
@@ -806,6 +808,22 @@ function infoMarca() {
   const a = $("[data-ir]", $("#m-marca-info"));
   if (a) a.onclick = ev => { ev.preventDefault(); $(`#passos [data-aba="config"]`).click(); };
 }
+// terminar com o traçado: vale para o vídeo que está sendo feito (a assinatura é o normal), por isso não fica lembrado
+async function escolherFinal() {
+  const cb = $("#m-final_tracado"), sel = $("#m-final_voo"), pasta = E.pasta;
+  sel.hidden = true;
+  if (!cb.checked) return;
+  let voos = [];
+  try { ({ voos } = await api(`/api/tracado?pasta=${enc(pasta)}`)); } catch (e) { aviso(e.message); }
+  if (E.pasta !== pasta || !cb.checked) return;
+  if (!voos.length) {
+    cb.checked = false; cb.dispatchEvent(new Event("change", { bubbles: true }));
+    return aviso("Estes takes não têm GPS gravado: não há traçado para pôr no final. O vídeo continua terminando com a assinatura.");
+  }
+  sel.innerHTML = `<option value="auto">voo: o da maior parte do vídeo</option>` + voos.map(v => `<option value="${esc(v.id)}">voo: ${esc(v.quando)} (${v.takes} take${v.takes > 1 ? "s" : ""})</option>`).join("");
+  sel.hidden = voos.length < 2;
+}
+const finalTracado = () => $("#m-final_tracado").checked ? $("#m-final_voo").value || "auto" : "";
 let analiseT, analiseN = 0;
 function analisarMusica() {
   clearTimeout(analiseT);
@@ -939,7 +957,7 @@ function opcoesRender() {
     sem_fade: $("#m-sem_fade").checked, do_storyboard: true, recorte: E.recorte,
     modelo_titulo: $("#m-modelo_titulo").value,
     marca: $("#m-marca").checked && !$("#m-marca").disabled, vinheta: $("#m-vinheta").checked && !$("#m-vinheta").disabled,
-    capa_linha: $("#m-capa_linha").checked };
+    capa_linha: $("#m-capa_linha").checked, final_tracado: finalTracado() };
   if (recortado(E.formato)) o.destino = E.formato;
   else o.resolucao = E.formato === "youtube1080" ? "1080" : "4k";
   return o;
@@ -995,7 +1013,8 @@ function resumoGrupos() {
     ligado("#m-conform") ? "conform" : "", ligado("#m-speed_ramp") ? "speed ramp" : "", ligado("#m-zoom_lento") ? "" : "sem zoom lento",
     { lugar: "por lugar", voo: "ordem do voo" }[$("#m-ordem").value] || "", ligado("#m-repetir") ? "repete cenas" : "",
     ligado("#m-marca") ? "marca" : "", ligado("#m-vinheta") ? "vinheta" : "",
-    recortado(E.formato) && ligado("#m-capa_linha") ? "capa com a linha" : ""];
+    recortado(E.formato) && ligado("#m-capa_linha") ? "capa com a linha" : "",
+    ligado("#m-final_tracado") ? "termina com o traçado" : ""];
   $("#g-mais-resumo").textContent = "· " + partes.filter(Boolean).join(" · ");
   pv("mostrarEstilo");
 }
