@@ -1,6 +1,6 @@
 // Edito Drone — estilos (Etapa 4): um estilo preenche as opções da aba Gerar vídeo (estilos/*.json, conferidos em
 // dronetools/estilo.py). Um voo novo abre no estilo padrão; "Salvar como meu padrão" troca esse padrão.
-// Usa de app.js: $, E, api, aviso, esc, COR_PADRAO, CFG_FMT, salvarProjeto, salvarCor, sincronizarCor, recortado,
+// Usa de app.js: $, E, api, aviso, esc, COR_PADRAO, CFG_FMT, salvarProjeto, salvarCor, sincronizarCor, recortado, aceitaTrios,
 // ajustarPlanos, analisarMusica, infoRecorte, marcarDesatualizado, resumoGrupos.
 
 const ladoFmt = () => recortado(E.formato) ? "vertical" : "horizontal";
@@ -28,7 +28,7 @@ function porEstilo(e) {
   porDuracao(e);
   $("#m-fps").value = e.fps; $("#m-ordem").value = e.ordem;
   $("#m-speed_ramp").checked = e.rampa; $("#m-conform").checked = e.conform; $("#m-camera_lenta").checked = e.camera_lenta;
-  $("#m-zoom_lento").checked = e.zoom_lento;
+  $("#m-zoom_lento").checked = e.zoom_lento; $("#m-trios").value = e.trios ?? 0;
   $("#m-repetir").checked = false;  // vale só para o vídeo em que foi pedido
 }
 // as opções da tela como um estilo
@@ -36,13 +36,14 @@ function estiloDaTela() {
   const lado = ladoFmt();
   return { duracao: { [lado]: +$("#m-duracao").value }, planos: { [lado]: [+$("#m-plano_min").value, +$("#m-plano_max").value] },
     fps: $("#m-fps").value, ordem: $("#m-ordem").value, rampa: $("#m-speed_ramp").checked, conform: $("#m-conform").checked,
-    camera_lenta: $("#m-camera_lenta").checked, zoom_lento: $("#m-zoom_lento").checked, modelo_titulo: $("#m-modelo_titulo").value,
+    camera_lenta: $("#m-camera_lenta").checked, zoom_lento: $("#m-zoom_lento").checked, trios: +$("#m-trios").value, modelo_titulo: $("#m-modelo_titulo").value,
     cor: { look: E.cor.look, intensidade: +E.cor.intensidade, lut: E.cor.lut, lut_intensidade: +E.cor.lut_intensidade } };
 }
 // o ritmo e a cor são os do estilo? (a duração e o modelo do título mudam de vídeo para vídeo: só com `tudo`)
 function mesmoEstilo(e, t, tudo = false) {
   const lado = ladoFmt(), c = corDoEstilo(e), [a, b] = e.planos[lado], [ta, tb] = t.planos[lado];
   return a === ta && b === tb && ["fps", "ordem", "rampa", "conform", "camera_lenta", "zoom_lento"].every(k => e[k] === t[k])
+    && (!aceitaTrios(E.formato) || (e.trios ?? 0) === t.trios)
     && c.look === t.cor.look && +c.intensidade === t.cor.intensidade && c.lut === t.cor.lut
     && (!c.lut || +c.lut_intensidade === t.cor.lut_intensidade)
     && (!tudo || (e.duracao[lado] === t.duracao[lado] && e.modelo_titulo === t.modelo_titulo));

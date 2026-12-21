@@ -11,7 +11,7 @@ import copy
 import json
 from pathlib import Path
 
-from . import config, cor, midia, montagem, projeto, titulo
+from . import config, cor, faixas, midia, montagem, projeto, titulo
 
 PASTA_ESTILOS = Path(__file__).resolve().parent.parent / "estilos"
 MEU = "meu-padrao"
@@ -24,7 +24,7 @@ PADROES: dict = {
     "titulo": "", "descricao": "",
     "duracao": {"vertical": 20, "horizontal": 60},
     "planos": {"vertical": [1.5, 3.5], "horizontal": [3, 6]},
-    "fps": "30", "conform": False, "camera_lenta": True, "rampa": False, "zoom_lento": True, "ordem": "musica",
+    "fps": "30", "conform": False, "camera_lenta": True, "rampa": False, "zoom_lento": True, "trios": 0, "ordem": "musica",
     "cor": {"look": "natural", "intensidade": 1, "lut": "", "lut_intensidade": 0.7},
     "modelo_titulo": "aviao",
 }
@@ -48,6 +48,8 @@ def _validar(e: dict) -> list[str]:
     for k in ("conform", "camera_lenta", "rampa", "zoom_lento"):
         if not isinstance(e[k], bool):
             erros.append(f"{k}: true ou false")
+    if not _numero(e["trios"], 0, faixas.MAX_POR_VIDEO) or e["trios"] != int(e["trios"]):
+        erros.append(f"trios: cenas com 3 takes juntos, de 0 a {faixas.MAX_POR_VIDEO}")
     c = e["cor"]
     if not cor.look_existe(c["look"]):
         erros.append(f"cor.look: use {', '.join(cor.nomes_looks())}")

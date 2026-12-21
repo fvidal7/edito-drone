@@ -7,7 +7,7 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-from . import projeto
+from . import faixas, projeto
 
 CAMPOS_CENA = ("id", "arquivo", "inicio", "fim", "duracao", "orientacao", "nota", "motivo")
 
@@ -35,14 +35,14 @@ def _cena(p: dict) -> dict:
 
 def planos(doc_planos: list[dict]) -> list[dict]:
     """As cenas do storyboard inteiro, para saber com quem a cena trocada dividia o vídeo."""
-    return [{k: v for k, v in _cena(p).items() if k != "nota"} for p in doc_planos]
+    return [{k: v for k, v in _cena(p).items() if k != "nota"} for p in faixas.todas(doc_planos)]
 
 
 def trocas(antes: list[dict], depois: list[dict]) -> list[dict]:
     """O que mudou de cena entre duas versões dos planos: posição, papel, a cena que saiu e a que entrou (com
     arquivo e trecho, que continuam valendo se a triagem renumerar as cenas) e as notas das duas."""
-    return [{"n": a["n"], "de": len(antes), "papel": a.get("papel") or "", "saiu": _cena(a), "entrou": _cena(b)}
-            for a, b in zip(antes, depois) if a["cena"] != b["cena"]]
+    return [{"n": p["n"], "de": len(antes), "papel": p.get("papel") or "", "saiu": _cena(a), "entrou": _cena(b)}
+            for p, r in zip(antes, depois) for a, b in zip(faixas.partes(p), faixas.partes(r)) if a["cena"] != b["cena"]]
 
 
 def validas(eventos: list[dict]) -> list[dict]:

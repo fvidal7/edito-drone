@@ -38,7 +38,7 @@ from typing import Callable
 import cv2
 import numpy as np
 
-from . import midia, projeto
+from . import faixas, midia, projeto
 
 PADRAO_FOTO = re.compile(r"^HYPERLAPSE_(\d+)\.jpe?g$", re.I)
 MIN_FOTOS = 10            # menos que isso não é um hiperlapse (nem 1 s de vídeo)
@@ -332,7 +332,7 @@ def reescalar(pasta: Path, nomes: list[str]) -> dict[str, tuple[float, float]]:
         if not sb or not isinstance(sb.get("planos"), list):
             continue
         tocou = False
-        for p in sb["planos"]:
+        for p in faixas.todas(sb["planos"]):
             if p.get("arquivo") in mudou and "inicio_fonte" in p:
                 a, b = mudou[p["arquivo"]]
                 p["inicio_fonte"] = escala(p["inicio_fonte"], b / a)

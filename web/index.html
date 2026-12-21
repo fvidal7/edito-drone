@@ -231,6 +231,11 @@
         <label class="check" title="desligado: se faltarem cenas para a duração pedida, o vídeo sai mais curto, sem repetir"><input type="checkbox" id="m-repetir"> Repetir cenas para chegar à duração pedida</label>
         <label class="check"><input type="checkbox" id="m-speed_ramp"> Speed ramp nos takes lentos</label>
         <label class="check" title="até 6% de aproximação ao longo do plano, sem perder nitidez; dá para mudar em cada plano"><input type="checkbox" id="m-zoom_lento" checked> Zoom lento nos planos quase parados</label>
+        <label id="l-m-trios" title="a tela dividida em três faixas, uma em cima da outra, cada uma com um take gravado na horizontal, tocando juntos; dá para juntar e separar em cada plano">Cenas com 3 takes juntos
+          <select id="m-trios">
+            <option value="0">nenhuma</option><option value="1">1 no vídeo</option><option value="2">2 no vídeo</option>
+            <option value="3">3 no vídeo</option><option value="4">4 no vídeo</option>
+          </select></label>
         <label class="check" title="aproxima o brilho e o balanço de branco das cenas entre si (sem saltos de exposição nem de cor entre os planos)"><input type="checkbox" id="m-normalizar" checked> Igualar brilho e cor entre as cenas</label>
       </div>
       <h2 class="sub">Título, marca d'água e vinheta</h2>
@@ -313,8 +318,9 @@
               <button class="sec mini" data-acao="inserir" title="divide o plano e põe outra cena na segunda metade">Inserir cena</button>
               <button class="sec mini" data-acao="tirar" title="tira o plano: o vizinho ocupa o tempo e o final da música não muda (Del)">Tirar</button>
               <button class="sec mini" data-acao="nunca" title="não usar esta cena: marca ⛔ na triagem (fica fora de todas as gerações) e troca este plano pela sugerida">⛔ Nunca usar</button>
+              <button class="sec mini" data-acao="juntar" title="a tela dividida em três faixas: a cena deste plano no meio e mais dois takes horizontais, tocando juntos" hidden>Juntar 3 takes</button>
               <button class="sec mini" data-acao="enquadrar" title="que parte do take horizontal aparece: seguir um assunto ou marcar à mão" hidden>Enquadrar…</button>
-              <label class="inline" title="aproximação leve ao longo do plano; no automático, só entra quando a imagem quase não se mexe">Zoom lento
+              <label class="inline" id="l-pn-zoom" title="aproximação leve ao longo do plano; no automático, só entra quando a imagem quase não se mexe">Zoom lento
                 <select id="pn-zoom">
                   <option value="auto">automático</option>
                   <option value="aproximar">aproximar</option>
@@ -325,6 +331,18 @@
               <label class="inline" title="endireita o horizonte, com um corte leve nas bordas: + se o lado direito está mais baixo, − se está mais alto">Nivelar
                 <input type="number" id="pn-nivel" min="-5" max="5" step="0.1" value="0">°</label>
               <button class="sec mini" id="pn-nivel-medir" title="mede a linha do horizonte neste trecho; só responde quando ela é clara">medir</button>
+            </div>
+            <div class="pn-faixas" id="pn-faixas" hidden>
+              <div class="tres" id="pn-tres"></div>
+              <div>
+                <div><b>3 takes juntos</b> · escolhido: <span id="pn-faixa-nome"></span></div>
+                <small class="mudo">Clique em outro para mudar: trecho, cena, nível e cor valem só para o take escolhido. Batidas, legenda e trava valem para os três.</small>
+                <div class="linha">
+                  <button class="sec mini" data-faixa="sobe" title="troca de lugar com o de cima">↑ Subir</button>
+                  <button class="sec mini" data-faixa="desce" title="troca de lugar com o de baixo">↓ Descer</button>
+                  <button class="sec mini" data-faixa="separar" title="volta a ser um plano comum, com o take escolhido na tela inteira">Separar: fica só este</button>
+                </div>
+              </div>
             </div>
             <div class="pn-trecho" id="pn-trecho" hidden></div>
             <div class="pn-legenda" id="pn-legenda">

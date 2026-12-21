@@ -41,7 +41,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from . import (config, cor, cor_cena, finais, hiperlapse, legenda, marca, midia, movimento, perfil_cor, progresso,
+from . import (config, cor, cor_cena, faixas, finais, hiperlapse, legenda, marca, midia, movimento, perfil_cor, progresso,
                projeto, recortes, revisao, ritmo, titulo, tracado, vertical, vista)
 from .cor_preview import balanco_branco, gamas_normalizacao
 from .projeto import carregar_triagem
@@ -129,11 +129,26 @@ class Plano:
     zoom: list | None = None # zoom lento [no primeiro quadro, no último] (None = sem; ver movimento.py)
     giro: float = 0.0        # graus que o horizonte está torto no take (positivo = lado direito mais baixo)
     legenda: dict | None = None   # texto na tela enquanto este plano passa (legenda.py)
+    faixas: list | None = None    # numa cena com 3 takes juntos, os outros dois: [em cima, embaixo] (faixas.py)
 
 
 def plano_de(d: dict) -> Plano:
     nomes = {f.name for f in fields(Plano)}
     return Plano(**{k: v for k, v in d.items() if k in nomes})
+
+
+def partes(p: Plano) -> list[Plano]:
+    """O plano como os takes que aparecem nele, de cima para baixo (num plano comum, só ele)."""
+    if not p.faixas:
+        return [p]
+    nomes = {f.name for f in fields(Plano)} & set(faixas.CAMPOS)
+    um = replace(p, faixas=None, zoom=None, rampa=1.0)
+    cima, baixo = (replace(um, **{"giro": 0.0, "wb": None, **{k: v for k, v in q.items() if k in nomes}}) for q in p.faixas)
+    return [cima, um, baixo]
+
+
+def nome_das_cenas(p: Plano) -> str:
+    return "+".join(q.cena for q in partes(p))
 
 
 # --------------------------------------------------------------------------- escolha das cenas
@@ -230,7 +245,7 @@ def usos_anteriores(cenas: list[dict], montagens: list[dict]) -> dict[str, int]:
     mesmo arquivo que cobre a maior parte do material usado (≥ 50 %)."""
     usos: dict[str, int] = {}
     for j in montagens:
-        for pl in j.get("planos", []):
+        for pl in faixas.todas(j.get("planos", [])):
             c = cena_do_plano(cenas, pl)
             if c is not None:
                 usos[c["id"]] = usos.get(c["id"], 0) + 1
@@ -934,7 +949,7 @@ def montar_plano(pasta: Path, formato: str, musica: Path, duracao: float, inicio
                  plano_max: float | None = None, modo: str = "fixo", versao: int | str = 1,
                  ordem_takes: str = "musica", normalizar: bool = True, rascunho: dict | None = None,
                  fps: str = "30", conform: bool = False, camera_lenta: bool = True,
-                 recorte: str | None = None, repetir: bool = False, zoom_lento: bool = True) -> dict:
+                 recorte: str | None = None, repetir: bool = False, zoom_lento: bool = True, trios: int = 0) -> dict:
     """Planeja a montagem (sem renderizar nada) e devolve o plano. `rampa`: pico do speed ramp (1 = sem), só nas
     cenas lentas; `lento`: até que movimento (%/s) a cena conta como lenta (None = pelo voo). `recorte`: só as cenas desse recorte
     (selecionadas na triagem ou não; ver recortes.py). `versao`: 1 = a montagem padrão
@@ -944,8 +959,10 @@ def montar_plano(pasta: Path, formato: str, musica: Path, duracao: float, inicio
     0,8x); `camera_lenta`: takes de 50 fps ou mais entram em câmera lenta. `ordem_takes`: "musica", "voo" ou
     "lugar" (casa com a música, juntando os planos de cada lugar). Faltando cenas para a duração pedida, o vídeo
     sai mais curto, na maior duração em que nenhuma cena volta; com `repetir`, mantém a duração. `zoom_lento`: as
-    cenas quase paradas ganham uma aproximação leve ao longo do plano."""
+    cenas quase paradas ganham uma aproximação leve ao longo do plano. `trios`: em quantas cenas do vídeo vertical entram 3
+    takes horizontais juntos, um em cada terço da tela (faixas.py), se houver takes para isso."""
     fmt = FORMATOS[formato]
+    trios = min(max(0, int(trios)), faixas.MAX_POR_VIDEO) if faixas.aceita(fmt) else 0
     p_min = plano_min if plano_min is not None else fmt.plano_min
     p_max = plano_max if plano_max is not None else fmt.plano_max
     if p_min <= 0 or p_max <= 0:
@@ -1056,7 +1073,7 @@ def montar_plano(pasta: Path, formato: str, musica: Path, duracao: float, inicio
             rampa=pico, gama=round(gamas.get(c["id"], 1.0), 4), batidas=max(1, kb - ka), fator=f,
             papel=papeis[k - 1], wb=wbs.get(c["id"]), zoom=movimento.zoom(c, d, pico, None, zoom_lento)))
     _herdar_legendas(rascunho, planos)
-    return {
+    plano = {
         "versao": projeto.SCHEMA_MONTAGEM, "formato": fmt.nome, "pasta": str(pasta), "musica": str(musica),
         "bpm": round(m.bpm, 2), "musica_inicio": round(m_ini, 3), "musica_fim": round(m_fim, 3),
         "duracao": round(m_fim - m_ini, 3), "plano_min": p_min, "plano_max": p_max,
@@ -1064,7 +1081,7 @@ def montar_plano(pasta: Path, formato: str, musica: Path, duracao: float, inicio
         "normalizar": normalizar,
         "opcoes": {"rampa": rampa, "lento": lento, "lento_auto": lento_auto, "modo": modo, "normalizar": normalizar, "fps": str(fps),
                    "conform": bool(conform), "camera_lenta": bool(camera_lenta), "repetir": bool(repetir),
-                   "zoom_lento": bool(zoom_lento)},
+                   "zoom_lento": bool(zoom_lento), **({"trios": trios} if trios else {})},
         "usos_evitados": len(usos), "postadas_evitadas": len(penal),
         "agito": agito_musica(m, m_ini, m_fim) if casar else None,
         "trecho": {"final": tr.final, "descricao": tr.descrever(), "drop": ritmo.drop_em(m, m_ini, m_fim)},
@@ -1076,6 +1093,11 @@ def montar_plano(pasta: Path, formato: str, musica: Path, duracao: float, inicio
         "editado": False, "planejado_em": datetime.now().isoformat(timespec="seconds"),
         "planos": [asdict(p) for p in planos],
     }
+    if trios:
+        rng = np.random.default_rng([n_versao, zlib.crc32(slug.encode()), 3]) if n_versao > 1 else None
+        por_trios(Contexto(pasta, fmt, doc, cenas, m, ids, vistas), plano, trios, rng, _descontos(usos, penal))
+        plano["editado"] = False
+    return plano
 
 
 def peso_do_lugar(ordem_takes: str | None) -> float:
@@ -1087,6 +1109,7 @@ def resumo_plano(doc: dict) -> str:
     tr = sum(1 for p in doc["planos"] if p.get("travado"))
     lentas = sum(1 for p in doc["planos"] if float(p.get("fator", 1.0)) < 0.999)
     rampas = sum(1 for p in doc["planos"] if float(p.get("rampa", 1.0)) > 1)
+    juntos = sum(1 for p in doc["planos"] if p.get("faixas"))
     pediu_rampa = float((doc.get("opcoes") or {}).get("rampa", 1.0)) > 1
     num, den = fps_de(doc)
     trecho = (doc.get("trecho") or {}).get("descricao")
@@ -1105,6 +1128,7 @@ def resumo_plano(doc: dict) -> str:
                if doc.get("encurtado") else "")
             + (f" · {num / den:.3f} fps" if (num, den) != (FPS_NUM, FPS_DEN) else "")
             + (f" · {lentas} em câmera lenta" if lentas else "")
+            + (f" · 3 takes juntos em {juntos} {'plano' if juntos == 1 else 'planos'}" if juntos else "")
             + (f" · speed ramp em {rampas} {'plano' if rampas == 1 else 'planos'}" if rampas else
                " · speed ramp: nenhuma cena lenta o bastante para ele" if pediu_rampa else "")
             + (f" · {tr} planos travados" if tr else "") + (" · editado à mão" if doc.get("editado") else ""))
@@ -1165,9 +1189,10 @@ def _pedacos(ctx: Contexto, doc: dict, fora: dict | None = None) -> list[tuple[i
     """(número do plano, pedaço usado) dos planos com cena conhecida, sem o plano `fora`."""
     out = []
     for p in doc["planos"]:
-        c = _cena_atual(ctx, p) if p is not fora and p["cena"] else None
-        if c is not None:
-            out.append((p["n"], Pedaco(c, float(p["inicio_fonte"]), float(p.get("rampa", 1.0)), float(p["dur_saida"]))))
+        for q in faixas.partes(p):
+            c = _cena_atual(ctx, q) if q is not fora and q["cena"] else None
+            if c is not None:
+                out.append((p["n"], Pedaco(c, float(q["inicio_fonte"]), float(q.get("rampa", 1.0)), float(p["dur_saida"]))))
     return out
 
 
@@ -1179,8 +1204,10 @@ def _dentro(c: dict, ini: float, L: float) -> float:
 def _encaixar(ctx: Contexto, doc: dict, p: dict, c: dict | None, refazer_inicio: bool) -> None:
     """Acerta o trecho do arquivo de um plano depois de mudar a duração ou a cena: mantém o início se o
     pedaço ainda cabe na cena; senão (ou com `refazer_inicio`) escolhe o melhor pedaço pela curva. O início
-    escolhido à mão (`deslizar`) só recua ou avança o que for preciso para caber."""
+    escolhido à mão (`deslizar`) só recua ou avança o que for preciso para caber. `p` pode ser também um dos takes de uma
+    cena com 3 (faixas.py): ali não entram speed ramp nem zoom lento, que já são três movimentos na tela."""
     d = float(p["dur_saida"])
+    junto = faixas.em_faixa(p)
     if c is None:  # cena sumiu da triagem: mantém o trecho, só não deixa passar do fim do arquivo
         p["dur_fonte"] = round(d * float(p.get("fator", 1.0)) * _fator_rampa(p.get("rampa", 1.0)), 3)
         dur_arq = projeto.duracao_arquivo(ctx.triagem, p["arquivo"])
@@ -1190,9 +1217,9 @@ def _encaixar(ctx: Contexto, doc: dict, p: dict, c: dict | None, refazer_inicio:
     op = doc.get("opcoes", {})
     f = _fator(c)
     pico = float(p.get("rampa", 1.0))
-    if refazer_inicio:
+    if refazer_inicio and not junto:
         pico = _pico(c, d, float(op.get("rampa", 1.0)), float(op.get("lento", 1.0)))
-    elif pico > 1 and (f < 1.0 or c["fim"] - c["inicio"] < d * _fator_rampa(pico) + 0.1):
+    elif pico > 1 and (junto or f < 1.0 or c["fim"] - c["inicio"] < d * _fator_rampa(pico) + 0.1):
         pico = 1.0  # não cabe mais a rampa (ou a cena agora é câmera lenta)
     L = d * f * _fator_rampa(pico)
     ini = float(p["inicio_fonte"])
@@ -1200,7 +1227,7 @@ def _encaixar(ctx: Contexto, doc: dict, p: dict, c: dict | None, refazer_inicio:
     if p.get("trecho_manual") and not refazer_inicio:
         ini = _dentro(c, ini, L)
     elif refazer_inicio or not cabe:
-        ja = [float(q["inicio_fonte"]) for q in doc["planos"] if q is not p and q["cena"] == c["id"]]
+        ja = [float(q["inicio_fonte"]) for q in faixas.todas(doc["planos"]) if q is not p and q["cena"] == c["id"]]
         evitar = _evitador(c, L, [o for _, o in _pedacos(ctx, doc, p)], ctx.vistas) if refazer_inicio else None
         ini = _melhor_inicio(c, L, ja, None, p.get("papel", ""), evitar)
     if refazer_inicio:
@@ -1214,7 +1241,7 @@ def _encaixar(ctx: Contexto, doc: dict, p: dict, c: dict | None, refazer_inicio:
              inicio_fonte=round(ini, 3), dur_fonte=round(L, 3), rampa=pico, velocidade=_velocidade(pico, f),
              fator=f)
     if p.get("zoom_modo") != "dividido":   # os dois pedaços de um plano dividido continuam o mesmo zoom
-        p["zoom"] = movimento.zoom(c, d, pico, p.get("zoom_modo"), bool(op.get("zoom_lento")))
+        p["zoom"] = None if junto else movimento.zoom(c, d, pico, p.get("zoom_modo"), bool(op.get("zoom_lento")))
 
 
 def recalcular(ctx: Contexto, doc: dict) -> dict:
@@ -1252,7 +1279,9 @@ def recalcular(ctx: Contexto, doc: dict) -> dict:
         for p, papel in zip(doc["planos"], _papeis(cortes, ctx.m, doc.get("ordem_takes") != "voo")):
             p["papel"] = papel
     for p in doc["planos"]:
-        _encaixar(ctx, doc, p, _cena_atual(ctx, p), refazer_inicio=False)
+        for q in faixas.partes(p):
+            q["dur_saida"] = p["dur_saida"]
+            _encaixar(ctx, doc, q, _cena_atual(ctx, q), refazer_inicio=False)
     return doc
 
 
@@ -1260,6 +1289,17 @@ def _plano_n(doc: dict, n: int) -> dict:
     if not 1 <= n <= len(doc["planos"]):
         raise midia.ErroMidia(f"plano {n} não existe")
     return doc["planos"][n - 1]
+
+
+def parte_n(doc: dict, n: int, faixa: int | None = None) -> dict:
+    """O take do plano `n` em que uma edição mexe: numa cena com 3, o da posição `faixa` (0 = em cima, 1 = no meio, 2 =
+    embaixo; None = no meio); num plano comum, ele mesmo."""
+    p = _plano_n(doc, n)
+    if not p.get("faixas") or faixa is None:
+        return p
+    if not 0 <= faixa < faixas.QUANTAS:
+        raise midia.ErroMidia(f"faixa: de 0 a {faixas.QUANTAS - 1}")
+    return faixas.partes(p)[faixa]
 
 
 def mover(ctx: Contexto, doc: dict, de: int, para: int) -> dict:
@@ -1280,11 +1320,12 @@ def mudar_batidas(ctx: Contexto, doc: dict, n: int, batidas: int) -> dict:
     batidas = int(batidas)
     if not 1 <= batidas <= MAX_BATIDAS:
         raise midia.ErroMidia(f"um plano tem de 1 a {MAX_BATIDAS} batidas")
-    c = _cena_atual(ctx, p)
     periodo = 60.0 / float(doc["bpm"])
-    if c is not None and batidas > p["batidas"] and batidas * periodo > _material(c) + 0.1:
-        raise midia.ErroMidia(f"a cena {c['id']} só tem {_material(c):.1f} s; {batidas} batidas pedem "
-                              f"{batidas * periodo:.1f} s — troque a cena ou ajuste o trecho dela na triagem")
+    for q in faixas.partes(p):
+        c = _cena_atual(ctx, q)
+        if c is not None and batidas > p["batidas"] and batidas * periodo > _material(c) + 0.1:
+            raise midia.ErroMidia(f"a cena {c['id']} só tem {_material(c):.1f} s; {batidas} batidas pedem "
+                                  f"{batidas * periodo:.1f} s — troque a cena ou ajuste o trecho dela na triagem")
     total = sum(q["batidas"] for q in doc["planos"]) - p["batidas"] + batidas
     if total * periodo > ctx.fmt.dur_max + 0.5:
         raise midia.ErroMidia(f"o {ctx.fmt.nome} vai até {ctx.fmt.dur_max:g} s")
@@ -1300,10 +1341,10 @@ def mudar_batidas(ctx: Contexto, doc: dict, n: int, batidas: int) -> dict:
     return doc
 
 
-def deslizar(ctx: Contexto, doc: dict, n: int, inicio: float) -> dict:
+def deslizar(ctx: Contexto, doc: dict, n: int, inicio: float, faixa: int | None = None) -> dict:
     """Usa outro pedaço da mesma cena no plano `n`, começando em `inicio` (s do take): a duração e os cortes não
     mudam. O início fica marcado como escolhido à mão, para as próximas edições não o trocarem."""
-    p = _plano_n(doc, n)
+    p = parte_n(doc, n, faixa)
     c = _cena_atual(ctx, p)
     if c is None:
         raise midia.ErroMidia(f"a cena {p['cena']} saiu da triagem: troque a cena do plano {n}")
@@ -1314,10 +1355,10 @@ def deslizar(ctx: Contexto, doc: dict, n: int, inicio: float) -> dict:
     return recalcular(ctx, doc)
 
 
-def nivelar(doc: dict, n: int, graus: float) -> dict:
+def nivelar(doc: dict, n: int, graus: float, faixa: int | None = None) -> dict:
     """Gira a imagem do plano `n` para endireitar o horizonte, que no take está `graus` torto (positivo = lado
     direito mais baixo; 0 = como veio)."""
-    p = _plano_n(doc, n)
+    p = parte_n(doc, n, faixa)
     if not abs(graus) <= movimento.GIRO_MAX:
         raise midia.ErroMidia(f"nivelar: use de -{movimento.GIRO_MAX:g} a {movimento.GIRO_MAX:g} graus")
     p.pop("giro", None)
@@ -1342,8 +1383,8 @@ def _legendas_por_cena(doc: dict | None) -> dict[str, dict]:
     out: dict[str, dict] = {}
     for p in (doc or {}).get("planos", []):
         leg = p.get("legenda")
-        if leg and leg.get("cena") == p["cena"]:
-            out.setdefault(p["cena"], leg)
+        if leg and any(leg.get("cena") == q["cena"] for q in faixas.partes(p)):
+            out.setdefault(leg["cena"], leg)
     return out
 
 
@@ -1360,6 +1401,8 @@ def mudar_zoom(ctx: Contexto, doc: dict, n: int, modo: str) -> dict:
     p = _plano_n(doc, n)
     if modo not in movimento.MODOS:
         raise midia.ErroMidia(f"zoom: use {', '.join(movimento.MODOS)}")
+    if p.get("faixas"):
+        raise midia.ErroMidia("o zoom lento não entra numa cena com 3 takes juntos")
     if _cena_atual(ctx, p) is None:
         raise midia.ErroMidia(f"a cena {p['cena']} saiu da triagem: troque a cena do plano {n}")
     p.pop("zoom_modo", None)
@@ -1370,11 +1413,11 @@ def mudar_zoom(ctx: Contexto, doc: dict, n: int, modo: str) -> dict:
 
 
 def _sobra(ctx: Contexto, doc: dict, p: dict) -> int:
-    """Quantas batidas o plano ainda pode ganhar com o material da cena dele."""
-    c = _cena_atual(ctx, p)
-    if c is None:
+    """Quantas batidas o plano ainda pode ganhar com o material da cena dele (numa cena com 3 takes, da mais curta)."""
+    cs = [_cena_atual(ctx, q) for q in faixas.partes(p)]
+    if any(c is None for c in cs):
         return 0
-    cabem = int((_material(c) + 0.1) / (60.0 / float(doc["bpm"])) + 1e-6)
+    cabem = int((min(_material(c) for c in cs) + 0.1) / (60.0 / float(doc["bpm"])) + 1e-6)
     return max(0, min(MAX_BATIDAS, cabem) - int(p["batidas"]))
 
 
@@ -1436,13 +1479,16 @@ def dividir(ctx: Contexto, doc: dict, n: int, em: float | None = None) -> dict:
     novo.pop("legenda", None)      # fica no primeiro pedaço
     p["batidas"], novo["batidas"] = k, b - k
     doc["planos"].insert(n, novo)
-    fixo = p.get("trecho_manual")
-    novo["trecho_manual"] = p["trecho_manual"] = True   # os dois pedaços ficam onde estão
+    pares = list(zip(faixas.partes(p), faixas.partes(novo)))
+    soltos = [q for a, c in pares if not a.get("trecho_manual") for q in (a, c)]
+    for q in (q for par in pares for q in par):
+        q["trecho_manual"] = True   # os dois pedaços ficam onde estão
     recalcular(ctx, doc)
-    novo["inicio_fonte"] = round(float(p["inicio_fonte"]) + float(p["dur_fonte"]), 3)
+    for a, c in pares:
+        c["inicio_fonte"] = round(float(a["inicio_fonte"]) + float(a["dur_fonte"]), 3)
     recalcular(ctx, doc)
-    if not fixo:
-        del p["trecho_manual"], novo["trecho_manual"]
+    for q in soltos:
+        del q["trecho_manual"]
     if zoom:
         p["zoom"], novo["zoom"] = movimento.dividir(zoom, float(p["dur_saida"]) / dur)
         p["zoom_modo"] = novo["zoom_modo"] = "dividido"
@@ -1456,7 +1502,7 @@ def inserir(ctx: Contexto, doc: dict, n: int, id_cena: str | None = None, em: fl
     modo = _plano_n(doc, n).get("zoom_modo")
     dividir(ctx, doc, n, em)
     p, novo = doc["planos"][n - 1:n + 1]
-    novo["travado"] = False
+    novo.update(travado=False, faixas=None)
     novo.pop("evitar", None)
     motivo = ""
     if id_cena is None:
@@ -1471,9 +1517,18 @@ def inserir(ctx: Contexto, doc: dict, n: int, id_cena: str | None = None, em: fl
     return ctx.por_id[id_cena], motivo
 
 
-def trocar(ctx: Contexto, doc: dict, n: int, id_cena: str) -> dict:
-    """Põe outra cena no plano `n` (mesma duração), no melhor pedaço dela."""
-    p = _plano_n(doc, n)
+def _por_cena(ctx: Contexto, doc: dict, p: dict, c: dict) -> None:
+    """A cena `c` no take `p` (um plano ou uma das faixas), no melhor pedaço dela e com o brilho igualado."""
+    _encaixar(ctx, doc, p, c, refazer_inicio=True)
+    normalizar = doc.get("opcoes", {}).get("normalizar", True)
+    gamas = gamas_normalizacao(ctx.triagem["cenas"]) if normalizar else {}
+    p["gama"] = round(gamas.get(c["id"], 1.0), 4)
+    p["wb"] = _wbs(ctx, normalizar).get(c["id"])
+
+
+def trocar(ctx: Contexto, doc: dict, n: int, id_cena: str, faixa: int | None = None) -> dict:
+    """Põe outra cena no plano `n` (mesma duração), no melhor pedaço dela. Numa cena com 3 takes, `faixa` diz qual."""
+    dono, p = _plano_n(doc, n), parte_n(doc, n, faixa)
     c = ctx.por_id.get(id_cena)
     if c is None:
         raise midia.ErroMidia(f"cena {id_cena} não existe na triagem")
@@ -1483,14 +1538,15 @@ def trocar(ctx: Contexto, doc: dict, n: int, id_cena: str) -> dict:
         raise midia.ErroMidia(f"a cena {id_cena} não está no recorte (inclua na aba Triagem)")
     if ctx.fmt.so_horizontais and c["orientacao"] != "horizontal":
         raise midia.ErroMidia(f"o {ctx.fmt.nome} só usa cenas horizontais")
+    if dono.get("faixas"):
+        if c["orientacao"] != "horizontal":
+            raise midia.ErroMidia(f"a cena {id_cena} é vertical: numa cena com 3 takes juntos só entram os horizontais")
+        if any(q["cena"] == id_cena for q in faixas.partes(dono) if q is not p):
+            raise midia.ErroMidia(f"a cena {id_cena} já está neste plano, em outra faixa")
     if _material(c) < p["dur_saida"] - 0.05:
         raise midia.ErroMidia(f"a cena {id_cena} tem {_material(c):.1f} s; o plano pede {p['dur_saida']:.1f} s")
     saiu = p["cena"]
-    _encaixar(ctx, doc, p, c, refazer_inicio=True)
-    normalizar = doc.get("opcoes", {}).get("normalizar", True)
-    gamas = gamas_normalizacao(ctx.triagem["cenas"]) if normalizar else {}
-    p["gama"] = round(gamas.get(c["id"], 1.0), 4)
-    p["wb"] = _wbs(ctx, normalizar).get(c["id"])
+    _por_cena(ctx, doc, p, c)
     if saiu and saiu != c["id"]:  # a sugestão deste plano não volta para a cena que acabou de sair
         p["evitar"] = [i for i in p.get("evitar", []) if i not in (saiu, c["id"])][-(MAX_EVITAR - 1):] + [saiu]
     doc["editado"] = True
@@ -1511,12 +1567,16 @@ def travar(doc: dict, n: int, travado: bool) -> dict:
 MAX_EVITAR = 12  # cenas que já passaram por um plano e a sugestão não repete (até esgotar as outras)
 
 
-def _candidatas(ctx: Contexto, p: dict) -> list[dict]:
+def _candidatas(ctx: Contexto, p: dict, dono: dict | None = None) -> list[dict]:
     """Cenas que cabem no plano `p`: não ⛔, do formato (e do recorte), com material para a duração dele,
-    não a atual."""
-    return [c for c in ctx.triagem["cenas"] if not c.get("nunca") and c["id"] != p["cena"]
+    não a atual. `dono`: o plano, quando `p` é uma das faixas dele; numa cena com 3 takes, só os horizontais que ainda não
+    estão nela."""
+    dono = dono or p
+    deitadas = ctx.fmt.so_horizontais or bool(dono.get("faixas"))
+    ja = {q["cena"] for q in faixas.partes(dono)}
+    return [c for c in ctx.triagem["cenas"] if not c.get("nunca") and c["id"] not in ja
             and (ctx.ids is None or c["id"] in ctx.ids)
-            and (not ctx.fmt.so_horizontais or c["orientacao"] == "horizontal")
+            and (not deitadas or c["orientacao"] == "horizontal")
             and _material(c) >= p["dur_saida"] - 0.05]
 
 
@@ -1539,25 +1599,36 @@ def _planos_com_a_vista(ctx: Contexto, doc: dict, p: dict, cenas: list[dict]) ->
     return out
 
 
-def sugerida(ctx: Contexto, doc: dict, n: int, cand: list[dict] | None = None) -> tuple[dict | None, str]:
+def sugerida(ctx: Contexto, doc: dict, n: int, cand: list[dict] | None = None,
+             faixa: int | None = None) -> tuple[dict | None, str]:
     """A melhor cena para pôr no plano `n` no lugar da atual, e o porquê em poucas palavras.
     Prefere as selecionadas que ainda não estão no vídeo e não passaram por este plano; entre elas, a que
     casa a intensidade do movimento com a energia do trecho da música (o gancho e o drop pedem impacto),
-    não quebra a continuidade com os vizinhos e tem nota alta (★ primeiro)."""
-    p = _plano_n(doc, n)
-    cand = _candidatas(ctx, p) if cand is None else cand
+    não quebra a continuidade com os vizinhos e tem nota alta (★ primeiro). Numa cena com 3 takes (`faixa` diz qual),
+    conta combinar com os outros dois (`_custo_junto`)."""
+    dono, p = _plano_n(doc, n), parte_n(doc, n, faixa)
+    cand = _candidatas(ctx, p, dono) if cand is None else cand
     if not cand:
         return None, ""
-    usadas = {q["cena"] for q in doc["planos"] if q is not p}
+    usadas = {q["cena"] for q in faixas.todas(doc["planos"]) if q is not p}
     evitar = set(p.get("evitar", []))
     atual = _cena_atual(ctx, p)
-    # do melhor grupo para o pior: a primeira faixa com alguma cena ganha
-    faixas = [lambda c: ctx.escolhida(c) and c["id"] not in usadas and c["id"] not in evitar,
+    # do melhor grupo para o pior: o primeiro com alguma cena ganha
+    grupos = [lambda c: ctx.escolhida(c) and c["id"] not in usadas and c["id"] not in evitar,
               lambda c: c["id"] not in usadas and c["id"] not in evitar,
               lambda c: ctx.escolhida(c) and c["id"] not in evitar,
               lambda c: c["id"] not in evitar,
               lambda c: True]
-    grupo = next(g for g in ([c for c in cand if f(c)] for f in faixas) if g)
+    grupo = next(g for g in ([c for c in cand if f(c)] for f in grupos) if g)
+
+    if dono.get("faixas"):
+        irmas = [c for q in faixas.partes(dono) if q is not p and (c := _cena_atual(ctx, q)) is not None]
+        repetem = _planos_com_a_vista(ctx, doc, p, grupo)
+        melhor = min(grupo, key=lambda c: _custo_junto(c, irmas, c["id"] in repetem))
+        motivo = (["★ obrigatória"] if melhor.get("estrela") else []) + [
+            f"mesma vista do plano {repetem[melhor['id']]:02d}" if melhor["id"] in repetem else "combina com os outros dois takes"]
+        motivo += ["já está no vídeo"] if melhor["id"] in usadas else [] if ctx.escolhida(melhor) else ["fora da seleção"]
+        return melhor, " · ".join([*motivo, f"nota {float(melhor['nota']):.1f}".replace(".", ",")])
 
     def pos_em(valores: np.ndarray, x: float) -> float:  # posição de x entre os valores (0 a 1)
         return float(np.searchsorted(np.sort(valores), x, side="right") / max(len(valores), 1))
@@ -1610,15 +1681,16 @@ def sugerida(ctx: Contexto, doc: dict, n: int, cand: list[dict] | None = None) -
     return melhor, " · ".join(motivo)
 
 
-def sugerir_e_trocar(ctx: Contexto, doc: dict, n: int) -> tuple[str, dict, str]:
+def sugerir_e_trocar(ctx: Contexto, doc: dict, n: int, faixa: int | None = None) -> tuple[str, dict, str]:
     """Troca o plano `n` pela cena sugerida (cliques seguidos vão passando por outras cenas).
     Devolve (cena que saiu, cena que entrou, motivo)."""
-    p = _plano_n(doc, n)
+    p = parte_n(doc, n, faixa)
     saiu = p["cena"]
-    c, motivo = sugerida(ctx, doc, n)
+    c, motivo = sugerida(ctx, doc, n, faixa=faixa)
     if c is None:
-        raise midia.ErroMidia(f"nenhuma outra cena tem material para os {p['dur_saida']:.1f} s do plano {n}")
-    trocar(ctx, doc, n, c["id"])
+        raise midia.ErroMidia(f"nenhuma outra cena {'horizontal ' if faixas.em_faixa(p) else ''}tem material para os "
+                              f"{p['dur_saida']:.1f} s do plano {n}")
+    trocar(ctx, doc, n, c["id"], faixa)
     return saiu, c, motivo
 
 
@@ -1627,24 +1699,166 @@ def tirar_cena(ctx: Contexto, doc: dict, id_cena: str) -> list[tuple[int, str | 
     recebe a cena sugerida e é destravado. Devolve [(plano, cena nova ou None se nada coube)]."""
     trocas = []
     for p in doc["planos"]:
-        if p["cena"] != id_cena:
-            continue
-        c, _ = sugerida(ctx, doc, p["n"])
-        if c is not None:
-            trocar(ctx, doc, p["n"], c["id"])
-            p["travado"] = False
-        trocas.append((p["n"], c["id"] if c else None))
+        for k, q in enumerate(faixas.partes(p)):
+            if q["cena"] != id_cena:
+                continue
+            c, _ = sugerida(ctx, doc, p["n"], faixa=k)
+            if c is not None:
+                trocar(ctx, doc, p["n"], c["id"], k)
+                p["travado"] = False
+            trocas.append((p["n"], c["id"] if c else None))
     return trocas
 
 
-def sugestoes(ctx: Contexto, doc: dict, n: int, limite: int = 24) -> list[dict]:
+# --------------------------------------------------------------------------- 3 takes juntos (faixas.py)
+
+MIN_JUNTOS = 1.2             # s: num plano mais curto que isso não dá tempo de olhar os três
+CUSTO_VISTA_JUNTO = 0.60     # duas faixas (ou a faixa e outro plano) com a mesma vista
+CUSTO_PARECE_JUNTO = 0.25   # a cena se parece com outra do vídeo, mesmo com um pedaço diferente: só se faltar opção
+CUSTO_ARQUIVO_JUNTO = 0.20   # dois pedaços do mesmo take, lado a lado
+CUSTO_MANOBRA_JUNTO = 0.05   # movimentos diferentes prendem mais o olho
+PESO_NOTA_JUNTO = 0.15       # por ponto da nota
+
+
+def _custo_junto(c: dict, irmas: list[dict], repete: bool, desconto: float = 0.0) -> float:
+    """Quanto a cena `c` combina mal com as `irmas` que dividem a tela com ela (menor = melhor): vista diferente, do mesmo
+    lugar e com nota alta. `desconto`: pontos a tirar da nota."""
+    k = -PESO_NOTA_JUNTO * (float(c["nota"]) - desconto) - (0.30 if c.get("estrela") else 0)
+    k += CUSTO_VISTA_JUNTO if repete else 0
+    for i in irmas:
+        k += CUSTO_ARQUIVO_JUNTO if i["arquivo"] == c["arquivo"] else 0
+        k += CUSTO_MANOBRA_JUNTO if manobra_base(i) == manobra_base(c) else 0
+        k += CUSTO_LUGAR if None not in (i.get("_lugar"), c.get("_lugar")) and i["_lugar"] != c["_lugar"] else 0
+    return k
+
+
+def _descontos(usos: dict[str, int], penal: dict[str, float]) -> dict[str, float]:
+    """Pontos a tirar da nota de cada cena já usada em outras versões e em vídeos postados (como em `ranking`)."""
+    return {k: 2.5 * usos.get(k, 0) + penal.get(k, 0.0) for k in {*usos, *penal}}
+
+
+def _escolher_juntas(ctx: Contexto, doc: dict, p: dict, fixas: list[dict], quantas: int,
+                     rng: np.random.Generator | None, desconto: dict[str, float], da_casa: bool) -> list[dict]:
+    """As cenas horizontais que faltam para o plano `p` ter 3 takes, contando com as `fixas`: de preferência
+    selecionadas e que ainda não estão no vídeo (com `da_casa`, só essas)."""
+    usadas = {q["cena"] for q in faixas.todas(doc["planos"]) if q is not p}
+    serve = [c for c in ctx.triagem["cenas"] if c["orientacao"] == "horizontal" and not c.get("nunca")
+             and (ctx.ids is None or c["id"] in ctx.ids) and _material(c) >= float(p["dur_saida"]) - 0.05
+             and c["id"] not in {f["id"] for f in fixas}]
+    grupos = [lambda c: ctx.escolhida(c) and c["id"] not in usadas]
+    if not da_casa:
+        grupos += [lambda c: c["id"] not in usadas, ctx.escolhida, lambda c: True]
+    repetem = _planos_com_a_vista(ctx, doc, p, serve)     # a vista dos outros planos do vídeo
+    outras = [o.cena for _, o in _pedacos(ctx, doc, p)]
+    parecem = {c["id"] for c in serve if ctx.vistas is not None and any(ctx.vistas.iguais(c, o) for o in outras if o["id"] != c["id"])}
+    ruido = {c["id"]: float(rng.normal(0, 0.08)) if rng is not None else 0.0 for c in serve}
+    novas: list[dict] = []
+    while len(novas) < quantas:
+        restam = [c for c in serve if all(c is not e for e in novas)]
+        grupo = next((g for g in ([c for c in restam if f(c)] for f in grupos) if g), None)
+        if grupo is None:
+            break
+        irmas = [*fixas, *novas]
+
+        def custo(c: dict) -> float:
+            igual = c["id"] in repetem or (ctx.vistas is not None and any(ctx.vistas.iguais(c, i) for i in irmas))
+            parece = CUSTO_PARECE_JUNTO if not igual and c["id"] in parecem else 0
+            return _custo_junto(c, irmas, igual, desconto.get(c["id"], 0.0)) + parece + ruido[c["id"]]
+        novas.append(min(grupo, key=custo))
+    if len(novas) < quantas:
+        tem = len(serve) + len(fixas)
+        raise midia.ErroMidia(f"para juntar 3 takes faltam cenas horizontais com {float(p['dur_saida']):.1f} s ou mais "
+                              f"({'nenhuma serve' if not tem else 'só uma serve' if tem == 1 else f'só {tem} servem'}): "
+                              "encurte o plano ou ponha mais na triagem")
+    return novas
+
+
+def juntar_takes(ctx: Contexto, doc: dict, n: int, rng: np.random.Generator | None = None,
+           desconto: dict[str, float] | None = None, da_casa: bool = False) -> dict:
+    """O plano `n` vira uma cena com 3 takes horizontais, um em cada terço da tela, na mesma duração. A cena dele, se é
+    horizontal, fica no meio com o mesmo trecho; as outras são escolhidas (nota alta, vistas diferentes). A melhor das que
+    entram vai em cima, porque o texto do Instagram cobre a parte de baixo."""
+    p = _plano_n(doc, n)
+    if not faixas.aceita(ctx.fmt):
+        raise midia.ErroMidia("3 takes juntos: só nos vídeos verticais (9:16 e 4:5)")
+    if p.get("faixas"):
+        raise midia.ErroMidia(f"o plano {n} já tem 3 takes juntos")
+    c = _cena_atual(ctx, p)
+    fica = c if c is not None and c["orientacao"] == "horizontal" and not c.get("nunca") else None
+    novas = _escolher_juntas(ctx, doc, p, [fica] if fica else [], faixas.QUANTAS - bool(fica), rng, desconto or {}, da_casa)
+    novas.sort(key=lambda c: -float(c["nota"]))
+    meio = fica or novas.pop(0)
+    p["faixas"] = [faixas.nova(p["dur_saida"]) for _ in novas]
+    p.pop("zoom_modo", None)
+    for q, nova in ([] if fica else [(p, meio)]) + list(zip(p["faixas"], novas)):
+        _por_cena(ctx, doc, q, nova)
+    doc["editado"] = True
+    return recalcular(ctx, doc)
+
+
+def separar_takes(ctx: Contexto, doc: dict, n: int, faixa: int | None = None) -> dict:
+    """A cena com 3 takes volta a ser um plano comum, com o take da `faixa` (sem dizer, o do meio) na tela inteira."""
+    p, q = _plano_n(doc, n), parte_n(doc, n, faixa)
+    if not p.get("faixas"):
+        raise midia.ErroMidia(f"o plano {n} não tem 3 takes juntos")
+    c = faixas.conteudo(q)
+    p["faixas"] = None
+    faixas.por_conteudo(p, c)
+    doc["editado"] = True
+    return recalcular(ctx, doc)
+
+
+def inverter(doc: dict, n: int, de: int, para: int) -> dict:
+    """Troca de lugar dois takes de uma cena com 3 (0 = em cima, 1 = no meio, 2 = embaixo)."""
+    if not _plano_n(doc, n).get("faixas"):
+        raise midia.ErroMidia(f"o plano {n} não tem 3 takes juntos")
+    a, b = parte_n(doc, n, int(de)), parte_n(doc, n, int(para))
+    ca, cb = faixas.conteudo(a), faixas.conteudo(b)
+    faixas.por_conteudo(a, cb)
+    faixas.por_conteudo(b, ca)
+    doc["editado"] = True
+    return doc
+
+
+def por_trios(ctx: Contexto, doc: dict, quantos: int, rng: np.random.Generator | None = None,
+              desconto: dict[str, float] | None = None) -> int:
+    """Põe 3 takes juntos em até `quantos` planos do storyboard e devolve em quantos deu. Prefere o drop da música, os
+    planos mais longos, os que já têm cena horizontal e longe uns dos outros; o gancho e o final ficam como estão. Um
+    plano com ★ ou legenda numa cena vertical não perde a cena."""
+    planos, tentados = doc["planos"], set()
+    maior = max(float(p["dur_saida"]) for p in planos)
+
+    def pode(p: dict) -> bool:
+        c = _cena_atual(ctx, p)
+        sai = p["orientacao"] != "horizontal"
+        return (p["n"] not in tentados and not p.get("faixas") and not p.get("travado") and p["dur_saida"] >= MIN_JUNTOS
+                and not (len(planos) >= 3 and p.get("papel") in ("gancho", "final"))
+                and not (sai and (p.get("legenda") or (c or {}).get("estrela"))))
+
+    def pontos(p: dict) -> float:
+        perto = min((abs(p["n"] - q["n"]) for q in planos if q.get("faixas")), default=4)
+        return (0.5 * min(perto, 4) / 4 + 0.4 * float(p["dur_saida"]) / maior + (0.3 if p.get("papel") == "drop" else 0)
+                + (0.2 if p["orientacao"] == "horizontal" else 0) + (float(rng.normal(0, 0.15)) if rng is not None else 0))
+    feitos = 0
+    while feitos < quantos and (cand := [p for p in planos if pode(p)]):
+        p = max(cand, key=pontos)
+        tentados.add(p["n"])
+        try:
+            juntar_takes(ctx, doc, p["n"], rng, desconto, da_casa=True)
+        except midia.ErroMidia:
+            continue
+        feitos += 1
+    return feitos
+
+
+def sugestoes(ctx: Contexto, doc: dict, n: int, limite: int = 24, faixa: int | None = None) -> list[dict]:
     """Cenas para trocar no plano `n`: a sugerida primeiro; depois as selecionadas que ainda não estão no
     vídeo e têm material para a duração dele, pela nota (as com ★ primeiro e, por último, as que repetem a vista de
     outro plano); depois as já usadas e as descartadas (não ⛔)."""
-    p = _plano_n(doc, n)
-    usadas = {q["cena"] for q in doc["planos"]}
-    cand = _candidatas(ctx, p)
-    sug, motivo = sugerida(ctx, doc, n, cand)
+    p = parte_n(doc, n, faixa)
+    usadas = {q["cena"] for q in faixas.todas(doc["planos"])}
+    cand = _candidatas(ctx, p, _plano_n(doc, n))
+    sug, motivo = sugerida(ctx, doc, n, cand, faixa)
     repetem = _planos_com_a_vista(ctx, doc, p, cand)
     cand.sort(key=lambda c: (c is not sug, not ctx.escolhida(c), c["id"] in usadas, not c.get("estrela"),
                              c["id"] in repetem, -c["nota"]))
@@ -1666,13 +1880,15 @@ def regerar(ctx: Contexto, doc: dict, rascunho_atual: dict | None = None) -> dic
         pedido = doc.get("pedido") or {"duracao": doc["duracao"], "inicio_musica": doc["musica_inicio"]}
         num, den = fps_de(doc)
         fps = next((k for k, v in FPS_SAIDA.items() if v == (num, den)), "30")
+        # tantas cenas com 3 takes quantas há agora, inclusive as que você juntou à mão
+        trios = max(sum(1 for p in doc["planos"] if p.get("faixas")), 0 if doc.get("editado") else int(op.get("trios", 0)))
         return montar_plano(ctx.pasta, doc["formato"], musica, pedido["duracao"], pedido.get("inicio_musica"),
                             float(op.get("rampa", 1.0)), None if op.get("lento_auto") else float(op.get("lento", 1.0)),
                             doc["plano_min"],
                             doc["plano_max"], op.get("modo", "fixo"), "nova", doc.get("ordem_takes", "musica"),
                             bool(op.get("normalizar", True)), rascunho_atual or doc, fps,
                             bool(op.get("conform", False)), bool(op.get("camera_lenta", "fps" in op)),
-                            doc.get("recorte"), bool(op.get("repetir", False)))
+                            doc.get("recorte"), bool(op.get("repetir", False)), bool(op.get("zoom_lento", True)), trios)
     rec = doc.get("recorte")
     novo = json.loads(json.dumps(doc))
     n_versao = proxima_versao(ctx.pasta, ctx.fmt, musica, rascunho_atual or doc, rec)
@@ -1681,7 +1897,7 @@ def regerar(ctx: Contexto, doc: dict, rascunho_atual: dict | None = None) -> dic
     anteriores = _anteriores(_dir_formato(ctx.pasta, ctx.fmt, rec))
     usos = usos_anteriores(ctx.triagem["cenas"], [j for d, j in anteriores.items() if d != dir_trab])
     penal = penalidade_postadas(ctx.triagem["cenas"], ctx.pasta, dir_trab, rec)
-    ids_travados = {p["cena"] for p in travados}
+    ids_travados = {q["cena"] for q in faixas.todas(travados)}
     idx_livres = [k for k, p in enumerate(novo["planos"]) if not p.get("travado")]
     livres = [novo["planos"][k] for k in idx_livres]
     adjacente = [b == a + 1 for a, b in zip(idx_livres, idx_livres[1:])]
@@ -1690,7 +1906,7 @@ def regerar(ctx: Contexto, doc: dict, rascunho_atual: dict | None = None) -> dic
     casar = doc.get("ordem_takes", "musica") != "voo"
     agito = agito_musica(ctx.m, doc["musica_inicio"], doc["musica_fim"]) if casar else None
     vistas = ctx.vistas or vista.Vistas(ctx.pasta / midia.PASTA_SAIDA / "triagem")
-    ja = [c for p in travados if (c := _cena_atual(ctx, p))]
+    ja = [c for q in faixas.todas(travados) if (c := _cena_atual(ctx, q))]
     dir_triagem = ctx.pasta / midia.PASTA_SAIDA / "triagem"
     try:
         rank = ranking(cand, menor, dir_triagem, rng, 1.0, usos, agito, penal, vistas, ja)
@@ -1707,8 +1923,9 @@ def regerar(ctx: Contexto, doc: dict, rascunho_atual: dict | None = None) -> dic
     gamas = gamas_normalizacao(ctx.triagem["cenas"]) if op.get("normalizar", True) else {}
     wbs = _wbs(ctx, op.get("normalizar", True))
     legendas = _legendas_por_cena({"planos": livres})
+    juntos = [p["n"] for p in livres if p.get("faixas")]
     for p in livres:
-        p["cena"] = ""  # o encaixe não deve evitar o pedaço da cena que saiu
+        p["cena"], p["faixas"] = "", None  # o encaixe não deve evitar o pedaço da cena que saiu
         p.pop("evitar", None)
         p.pop("legenda", None)
     for p, c in zip(livres, ordem):
@@ -1717,6 +1934,11 @@ def regerar(ctx: Contexto, doc: dict, rascunho_atual: dict | None = None) -> dic
         p["wb"] = wbs.get(c["id"])
         if leg := legendas.pop(c["id"], None):
             p["legenda"] = leg
+    for n in juntos:   # a cena com 3 takes continua sendo uma, com outros takes (se ainda houver)
+        try:
+            juntar_takes(ctx, novo, n, rng, _descontos(usos, penal), da_casa=True)
+        except midia.ErroMidia:
+            pass
     novo.update(versao_montagem=n_versao, editado=True, usos_evitados=len(usos), postadas_evitadas=len(penal),
                 planejado_em=datetime.now().isoformat(timespec="seconds"))
     for k in ("final", "renderizado_em", "postado", "id"):
@@ -1822,19 +2044,20 @@ def _entrada_do_plano(info: midia.InfoVideo, p: Plano, fmt: Formato, pv: dict | 
     return pre, vf, movimento.filtro_zoom(p.zoom, p.quadros, *saida, p.giro) if mexe else ""
 
 
-SEM_MEMORIA = b"Cannot allocate memory"
-ESPERA_MEMORIA = 5.0   # s antes de tentar de novo
+def _entrada_da_faixa(info: midia.InfoVideo, p: Plano, w: int, h: int, metodo: str) -> tuple[list[str], str, str]:
+    """Como `_entrada_do_plano`, para um dos takes de uma cena com 3: já lido no tamanho da faixa (três 4K abertos ao
+    mesmo tempo não cabem na memória), cobrindo a faixa toda e centrado."""
+    lw, lh = movimento.tamanho(info, w, h) if p.giro else (w, h)
+    W, H = info.largura_exib, info.altura_exib
+    pre, vf, _ = midia.entrada_reduzida(info, math.ceil(max(W, H) * max(lw / W, lh / H)), metodo)
+    vf += (f",scale={lw}:{lh}:force_original_aspect_ratio=increase:flags=lanczos,crop={lw}:{lh},setsar=1,format=yuv420p")
+    return pre, vf, movimento.filtro_zoom(None, p.quadros, w, h, p.giro) if p.giro else ""
 
 
-def renderizar_plano(pasta: Path, p: Plano, fmt: Formato, plano_vert: dict | None, trat: cor.Tratamento | None,
-                     destino: Path, extras: list[str], enc_args: tuple[str, list[str], str],
-                     lado_maior: int | None = None, fps: tuple[int, int] = (FPS_NUM, FPS_DEN)) -> None:
-    """Um plano já no formato final. `extras` = filtros aplicados depois da cor (título, legenda, marca, fade);
-    `lado_maior` = decodificar reduzido (prévia); `fps` = quadros por segundo da saída."""
-    enc, args, pix = enc_args
-    info = midia.probe(midia.caminho_take(pasta, p.arquivo))
-    metodo = midia.decodificador_para(info)
-    pre, vf, anda = _entrada_do_plano(info, p, fmt, plano_vert, metodo, lado_maior, fps)
+def _filtros_do_take(info: midia.InfoVideo, p: Plano, entrada: tuple[list[str], str, str], trat: cor.Tratamento | None,
+                     inter: str, fps: tuple[int, int]) -> tuple[list[str], str]:
+    """(args do take até o -i, filtros do tamanho até a cor) de um take do plano."""
+    pre, vf, anda = entrada
     if p.rampa > 1:
         vf += f",setpts='{_expr_rampa(p.rampa, p.dur_fonte)}'"
     elif p.fator < 0.999:  # câmera lenta / conform: cada segundo do original ocupa 1/fator na tela
@@ -1844,16 +2067,45 @@ def renderizar_plano(pasta: Path, p: Plano, fmt: Formato, plano_vert: dict | Non
     vf += f",fps={fps[0]}/{fps[1]}"
     vf += f",tpad=stop_mode=clone:stop_duration={FOLGA_FIM}"  # faltou um nada no fim: repete o último quadro
     vf += f",{anda}" if anda else ""
-    # cor sai em yuv 10 bits planar (drawtext/fade trabalham nele); converte para o encoder no fim
-    inter = "yuv420p10le" if pix in ("p010le", "yuv420p10le") else "yuv420p"
     # D-Log M/HLG -> Rec.709 antes de tudo; depois brilho, balanço de branco, LUT e look
     vf += "," + cor.cadeia_cor(trat, p.gama, inter, perfil_cor.filtro_de(info), p.wb)
+    return [*pre, "-ss", f"{p.inicio_fonte:.3f}", "-t", f"{p.dur_fonte + 0.4:.3f}", "-i", str(info.caminho)], vf
+
+
+SEM_MEMORIA = b"Cannot allocate memory"
+ESPERA_MEMORIA = 5.0   # s antes de tentar de novo
+
+
+def renderizar_plano(pasta: Path, p: Plano, fmt: Formato, plano_vert: dict | None,
+                     trat: cor.Tratamento | list[cor.Tratamento | None] | None, destino: Path, extras: list[str], enc_args: tuple[str, list[str], str],
+                     lado_maior: int | None = None, fps: tuple[int, int] = (FPS_NUM, FPS_DEN)) -> None:
+    """Um plano já no formato final. `extras` = filtros aplicados depois da cor (título, legenda, marca, fade);
+    `lado_maior` = decodificar reduzido (prévia); `fps` = quadros por segundo da saída. Numa cena com 3 takes, `trat` é a
+    lista com a cor de cada um, e eles saem empilhados numa passada só."""
+    enc, args, pix = enc_args
+    # cor sai em yuv 10 bits planar (drawtext/fade trabalham nele); converte para o encoder no fim
+    inter = "yuv420p10le" if pix in ("p010le", "yuv420p10le") else "yuv420p"
+    if p.faixas:
+        takes, cadeias = [], []
+        for k, (q, t, h) in enumerate(zip(partes(p), trat or [None] * faixas.QUANTAS, faixas.alturas(fmt.altura))):
+            info = midia.probe(midia.caminho_take(pasta, q.arquivo))
+            entrada = _entrada_da_faixa(info, q, fmt.largura, h, midia.decodificador_para(info))
+            a, v = _filtros_do_take(info, q, entrada, t, inter, fps)
+            takes += a
+            cadeias.append(f"[{k}:v]{v}[faixa{k}]")
+        # shortest: um take que acaba antes encurta o plano, e a contagem de quadros lá embaixo avisa
+        vf = ";".join(cadeias) + ";" + "".join(f"[faixa{k}]" for k in range(len(cadeias))) \
+            + f"vstack=inputs={len(cadeias)}:shortest=1"
+    else:
+        info = midia.probe(midia.caminho_take(pasta, p.arquivo))
+        entrada = _entrada_do_plano(info, p, fmt, plano_vert, midia.decodificador_para(info), lado_maior, fps)
+        takes, vf = _filtros_do_take(info, p, entrada, trat, inter, fps)
 
     for e in extras:  # a legenda e a marca d'água começam com um rótulo ([a];movie=...): sem vírgula antes
         vf += e if e.startswith("[") else "," + e
     vf += f",format={pix}"
-    cmd = ["ffmpeg", "-v", "error", "-y", "-nostdin", *pre, "-ss", f"{p.inicio_fonte:.3f}",
-           "-t", f"{p.dur_fonte + 0.4:.3f}", "-i", str(info.caminho), "-vf", vf, "-frames:v", str(p.quadros),
+    filtro = ["-filter_complex", f"{vf}[tela]", "-map", "[tela]"] if p.faixas else ["-vf", vf]
+    cmd = ["ffmpeg", "-v", "error", "-y", "-nostdin", *takes, *filtro, "-frames:v", str(p.quadros),
            "-an", *args, "-video_track_timescale", str(_timescale(fps)), "-f", "mp4", str(destino)]
     r = subprocess.run(cmd, capture_output=True)
     if r.returncode != 0 and SEM_MEMORIA in r.stderr:  # costuma ser um aperto passageiro: 4K usa mais de 1 GB
@@ -1862,14 +2114,14 @@ def renderizar_plano(pasta: Path, p: Plano, fmt: Formato, plano_vert: dict | Non
     if r.returncode != 0:
         destino.unlink(missing_ok=True)  # não deixa arquivo pela metade
         if SEM_MEMORIA in r.stderr:
-            raise midia.ErroMidia(f"faltou memória no computador para a cena {p.cena}: feche programas pesados (o "
+            raise midia.ErroMidia(f"faltou memória no computador para a cena {nome_das_cenas(p)}: feche programas pesados (o "
                                   "navegador com muitas abas, por exemplo) e rode de novo. O que já ficou pronto é aproveitado")
-        raise midia.ErroMidia(f"falha no plano {p.n} ({p.cena}, {enc}): {r.stderr.decode(errors='replace')[-900:]}")
+        raise midia.ErroMidia(f"falha no plano {p.n} ({nome_das_cenas(p)}, {enc}): {r.stderr.decode(errors='replace')[-900:]}")
     # o ffmpeg não reclama quando o trecho passa do fim do arquivo: só grava menos quadros
     n = contar_quadros(destino)
     if n < p.quadros:
         destino.unlink(missing_ok=True)
-        raise midia.ErroMidia(f"plano {p.n} ({p.cena}): {p.arquivo} acaba antes do fim do trecho (saíram {n} de "
+        raise midia.ErroMidia(f"plano {p.n} ({nome_das_cenas(p)}): {'um dos takes' if p.faixas else p.arquivo} acaba antes do fim do trecho (saíram {n} de "
                               f"{p.quadros} quadros). Troque a cena ou ajuste o trecho dela na Triagem")
 
 
@@ -1994,6 +2246,8 @@ def plano_da_capa(planos: list[Plano], cenas: list[dict] | None, evitar_ate: flo
             pont[k] -= 0.5
         if p.rampa > 1:
             pont[k] -= 0.1
+        if p.faixas:        # três imagens pequenas não seguram uma capa: só se não houver outra
+            pont[k] -= 1.5
     return int(np.argmax(pont))
 
 
@@ -2028,7 +2282,9 @@ def _quadro_da_capa(planos: list[Plano], cenas: list[dict] | None, fmt: Formato,
 
 def _quadro_do_take(pasta: Path, p: Plano, fmt: Formato, trat: cor.Tratamento | None, modo: str, dir_tmp: Path):
     """O quadro do meio do plano, com o recorte e a cor dele, sem título, legenda nem marca d'água. None se não der."""
-    um = replace(p, inicio_fonte=p.inicio_fonte + p.dur_fonte / 2, dur_fonte=0.2, quadros=1, rampa=1.0, fator=1.0, zoom=None)
+    um = replace(p, inicio_fonte=p.inicio_fonte + p.dur_fonte / 2, dur_fonte=0.2, quadros=1, rampa=1.0, fator=1.0, zoom=None,
+                 faixas=[{**q, "inicio_fonte": q["inicio_fonte"] + q["dur_fonte"] / 2, "dur_fonte": 0.2, "fator": 1.0}
+                         for q in p.faixas] if p.faixas else None)
     enc = ("libx264", ["-c:v", "libx264", "-preset", "veryfast", "-crf", "6", *midia._cauda("libx264")], "yuv420p")
     arq = dir_tmp / f"capa{SUFIXO_TMP}.mp4"
     try:
@@ -2157,8 +2413,8 @@ def storyboard(planos: list[Plano], video: Path, fmt: Formato, destino: Path, ti
         if len(r.stdout) == TW * TH * 3:
             folha.paste(Image.frombytes("RGB", (TW, TH), r.stdout), (x, y))
         papel = p.papel or ("gancho" if k == 0 else "")
-        d.text((x, y + TH + 4), f"{p.n:02d} · {p.cena}" + (f"  ({papel})" if papel else ""), font=f_id, fill=BRANCO)
-        d.text((x, y + TH + 24), f"{_nome_curto(p.arquivo)} {p.inicio_fonte:.1f}s · {p.dur_saida:.2f}s",
+        d.text((x, y + TH + 4), f"{p.n:02d} · {nome_das_cenas(p)}" + (f"  ({papel})" if papel else ""), font=f_id, fill=BRANCO)
+        d.text((x, y + TH + 24), f"{'3 takes juntos' if p.faixas else f'{_nome_curto(p.arquivo)} {p.inicio_fonte:.1f}s'} · {p.dur_saida:.2f}s",
                font=f_txt, fill=CINZA)
         d.text((x, y + TH + 42), f"{p.velocidade} · nota {p.nota:.1f}", font=f_txt, fill=CINZA)
     folha.save(destino, quality=88)
@@ -2179,10 +2435,15 @@ def _dir_cache(pasta: Path) -> Path:
     return pasta / midia.PASTA_SAIDA / PASTA_CACHE
 
 
-def assinatura(pasta: Path, p: Plano, fmt: Formato, pv: dict | None, trat: cor.Tratamento | None,
+def assinatura(pasta: Path, p: Plano, fmt: Formato, pv: dict | None, trat: cor.Tratamento | list[cor.Tratamento | None] | None,
                enc_args: tuple[str, list[str], str], extras: dict | None, lado_maior: int | None,
                fps: tuple[int, int] = (FPS_NUM, FPS_DEN)) -> str:
     """Tudo o que muda os quadros de um plano renderizado. Mesma assinatura = mesmo arquivo."""
+    if p.faixas:
+        cada = [assinatura(pasta, q, replace(fmt, altura=h), None, t, enc_args, None, lado_maior, fps)
+                for q, t, h in zip(partes(p), trat or [None] * faixas.QUANTAS, faixas.alturas(fmt.altura))]
+        return hashlib.sha1(json.dumps({"faixas": [faixas.VERSAO, *cada], "extras": extras}, sort_keys=True,
+                                       ensure_ascii=False).encode("utf-8")).hexdigest()[:24]
     st = midia.caminho_take(pasta, p.arquivo).stat()
     lut = None
     if trat and trat.lut:
@@ -2277,9 +2538,11 @@ def _cenas_ou_nada(pasta: Path) -> list[dict]:
         return []
 
 
-def cores_dos_planos(pasta: Path, planos: list[Plano], trat: cor.Tratamento | None) -> list[cor.Tratamento | None]:
-    """A cor de cada plano: a do vídeo com o ajuste da cena dele, lido na hora do render."""
-    return cor_cena.dos_planos(pasta, planos, trat, _cenas_ou_nada(pasta))
+def cores_dos_planos(pasta: Path, planos: list[Plano], trat: cor.Tratamento | None) -> list:
+    """A cor de cada plano: a do vídeo com o ajuste da cena dele, lido na hora do render. Numa cena com 3 takes, a lista
+    com a de cada um."""
+    ts = iter(cor_cena.dos_planos(pasta, [q for p in planos for q in partes(p)], trat, _cenas_ou_nada(pasta)))
+    return [[next(ts) for _ in partes(p)] if p.faixas else next(ts) for p in planos]
 
 
 def _enquadramentos(pasta: Path, fmt: Formato, planos: list[Plano], modo: str) -> list[dict | None]:
@@ -2291,6 +2554,9 @@ def _enquadramentos(pasta: Path, fmt: Formato, planos: list[Plano], modo: str) -
     dir_cache = pasta / midia.PASTA_SAIDA / "triagem" / "cache"
     out, calculados = [], {}
     for p in planos:
+        if p.faixas:       # o take entra quase inteiro na faixa: não há o que enquadrar
+            out.append(None)
+            continue
         c = cena_do_plano(tri, asdict(p)) or {"id": p.cena, "arquivo": p.arquivo, "orientacao": p.orientacao,
                                                "inicio": p.inicio_fonte, "fim": p.inicio_fonte + p.dur_fonte}
         pv = vertical.plano_da_cena(existentes, c)
@@ -2323,10 +2589,11 @@ def renderizar_montagem(pasta: Path, doc: dict, trat: cor.Tratamento | None, tit
     planos = [plano_de(p) for p in doc["planos"]]
     if not planos:
         raise midia.ErroMidia("o plano não tem nenhum plano de imagem")
-    hiperlapse.refazer_faltando(pasta, [p.arquivo for p in planos])
-    for p in planos:
-        if not midia.caminho_take(pasta, p.arquivo).is_file():
-            raise midia.ErroMidia(f"arquivo do plano {p.n} não encontrado: {p.arquivo}")
+    tomadas = [q for p in planos for q in partes(p)]
+    hiperlapse.refazer_faltando(pasta, [q.arquivo for q in tomadas])
+    for q in tomadas:
+        if not midia.caminho_take(pasta, q.arquivo).is_file():
+            raise midia.ErroMidia(f"arquivo do plano {q.n} não encontrado: {q.arquivo}")
     dur = float(doc["duracao"])
     n_versao = int(doc.get("versao_montagem", 1))
     modo = doc.get("opcoes", {}).get("modo", "fixo")
@@ -2526,16 +2793,19 @@ def _renderizar_tudo(pasta, doc, fmt, planos, trat, tit: Titulo, fade_final, dir
 
     enquadramentos = _enquadramentos(pasta, fmt, planos, modo)
     trats = cores_dos_planos(pasta, planos, trat)
-    n_cor = sum(1 for t in trats if t != trat)
-    gs = [p.gama for p in planos]
-    n_wb = sum(1 for p in planos if not cor.neutro(p.wb))
-    perfis = {perfil_cor.de(midia.probe(midia.caminho_take(pasta, p.arquivo))) for p in planos}
+    tomadas = [q for p in planos for q in partes(p)]
+    n_cor = sum(1 for t in trats if any(x != trat for x in (t if isinstance(t, list) else [t])))
+    n_juntos = sum(1 for p in planos if p.faixas)
+    gs = [q.gama for q in tomadas]
+    n_wb = sum(1 for q in tomadas if not cor.neutro(q.wb))
+    perfis = {perfil_cor.de(midia.probe(midia.caminho_take(pasta, q.arquivo))) for q in tomadas}
     print(f"renderizando {len(planos)} planos {fmt.largura}x{fmt.altura} com {enc_args[0]}"
           + (" (prévia rápida)" if previa else "")
           + (f", cor: {trat.rotulo()}" if trat else "") + (f", título: {tit.texto!r} ({tit.modelo})" if tit.texto else "")
           + (f", brilho igualado (γ {min(gs):.2f}–{max(gs):.2f})" if any(abs(g - 1) > 1e-3 for g in gs) else "")
           + (f", balanço de branco igualado em {n_wb}" if n_wb else "")
           + (f", cor própria em {n_cor}" if n_cor else "")
+          + (f", 3 takes juntos em {n_juntos}" if n_juntos else "")
           + (f", legenda em {n_leg}" if n_leg else "")
           + (f", {'/'.join(perfil_cor.PERFIS[x] for x in sorted(perfis - {'normal'}))} -> Rec.709"
              if perfis - {"normal"} else "")
@@ -2607,7 +2877,7 @@ def _renderizar_tudo(pasta, doc, fmt, planos, trat, tit: Titulo, fade_final, dir
                 feitos += 1
                 reaproveitados += veio
                 p, *_, extras = tarefas[chave]
-                print(f"  {p.n:02d} {p.cena} {Path(p.arquivo).stem[-8:]} @{p.inicio_fonte:6.2f}s  {p.dur_saida:.2f}s  "
+                print(f"  {p.n:02d} {nome_das_cenas(p)} {Path(p.arquivo).stem[-8:]} @{p.inicio_fonte:6.2f}s  {p.dur_saida:.2f}s  "
                       f"{p.velocidade}{'  com título/legenda/marca/fade' if extras else ''}  "
                       f"({'do cache' if veio else f'{seg:.0f}s'})", flush=True)
                 progresso.evento(0.03 + 0.85 * feitos / total, "planos", feitos=feitos, total=total)
@@ -2696,7 +2966,7 @@ def executar(pasta: Path, formato: str, musica: Path, duracao: float, inicio_mus
              normalizar: bool = True, fps: str = "30", conform: bool = False, camera_lenta: bool = True,
              recorte: str | None = None, modelo_titulo: str = "minimo", com_marca: bool = True,
              com_vinheta: bool = True, repetir: bool = False, zoom_lento: bool = True,
-             capa_linha: bool = True, final_tracado: str | None = None) -> Path:
+             capa_linha: bool = True, final_tracado: str | None = None, trios: int = 0) -> Path:
     """Planeja e renderiza de uma vez (o plano também vira o rascunho do storyboard deste formato, ou do
     `recorte`, se for o vídeo de um recorte).
     `versao`: 1 = a montagem padrão (sempre a mesma para as mesmas opções); 2, 3… = alternativas
@@ -2707,7 +2977,7 @@ def executar(pasta: Path, formato: str, musica: Path, duracao: float, inicio_mus
     print(f"analisando {musica.name}...", flush=True)
     doc = montar_plano(pasta, formato, musica, duracao, inicio_musica, rampa, lento, plano_min, plano_max, modo,
                        versao, ordem_takes, normalizar, projeto.carregar_rascunho(pasta, formato, recorte), fps,
-                       conform, camera_lenta, recorte, repetir, zoom_lento)
+                       conform, camera_lenta, recorte, repetir, zoom_lento, trios=trios)
     print(resumo_plano(doc), flush=True)
     projeto.salvar_rascunho(pasta, formato, doc)
     video = renderizar_montagem(pasta, doc, trat, titulo_txt, subtitulo, fade_final,

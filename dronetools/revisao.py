@@ -10,7 +10,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from . import legenda, midia, titulo, vista
+from . import faixas, legenda, midia, titulo, vista
 
 MAX_POR_TIPO = 3
 PARADO_PCT_S = 1.0       # %/s de velocidade da imagem abaixo do qual a cena está quase parada
@@ -27,6 +27,11 @@ def _s(v: float) -> str:
 
 def _n(p: dict) -> str:
     return f"plano {int(p['n']):02d}"
+
+
+def _onde(p: dict, k: int) -> str:
+    """O plano ou, numa cena com 3 takes, qual deles: "plano 04 (em cima)"."""
+    return _n(p) + (f" ({faixas.POSICOES[k]})" if p.get("faixas") else "")
 
 
 def _diz(out: list, ok, texto: str, n: int | None = None, tipo: str = "") -> None:
@@ -52,52 +57,55 @@ def antes(pasta: Path, doc: dict, titulo_txt: str | None = None, subtitulo: str 
     tem_tri = tri is not None
     tri = tri or {"cenas": []}
     por_id = {c["id"]: c for c in tri["cenas"]}
+    # cada take do vídeo: (plano, o take, como chamá-lo); uma cena com 3 takes conta três
+    takes = [(p, q, _onde(p, k)) for p in planos for k, q in enumerate(faixas.partes(p))]
     cenas = []
-    for p in planos:
-        c = por_id.get(p["cena"])
-        cenas.append(c if c is not None and c["arquivo"] == p["arquivo"] else montagem.cena_do_plano(tri["cenas"], p))
+    for _, q, _ in takes:
+        c = por_id.get(q["cena"])
+        cenas.append(c if c is not None and c["arquivo"] == q["arquivo"] else montagem.cena_do_plano(tri["cenas"], q))
 
     # cena repetida
     onde: dict[str, int] = {}
     rep = []
-    for p in planos:
-        if p["cena"] in onde:
-            rep.append((p, onde[p["cena"]]))
-        onde.setdefault(p["cena"], p["n"])
-    for p, primeiro in rep[:MAX_POR_TIPO]:
-        _diz(out, False, f"{_n(p)}: a cena {p['cena']} já está no plano {primeiro:02d}", p["n"], "repetida")
+    for p, q, nome in takes:
+        if q["cena"] in onde:
+            rep.append((p, nome, q["cena"], onde[q["cena"]]))
+        onde.setdefault(q["cena"], p["n"])
+    for p, nome, cena, primeiro in rep[:MAX_POR_TIPO]:
+        _diz(out, False, f"{nome}: a cena {cena} já está no plano {primeiro:02d}", p["n"], "repetida")
 
     # vista repetida: mesmo critério da escolha automática (vista.py), no pedaço usado de cada cena
     vistas = vista.Vistas(pasta / midia.PASTA_SAIDA / "triagem")
-    pedacos = [montagem.Pedaco(c, float(p["inicio_fonte"]), float(p.get("rampa", 1.0)), float(p["dur_saida"]))
-               if c else None for p, c in zip(planos, cenas)]
-    pares = [(planos[j], planos[i]) for i, j in montagem.pares_de_vista(pedacos, vistas)
-             if planos[i]["cena"] != planos[j]["cena"]]
-    for p, q in pares[:MAX_POR_TIPO]:
-        _diz(out, False, f"{_n(p)}: vista parecida com a do plano {q['n']:02d}", p["n"], "vista")
+    pedacos = [montagem.Pedaco(c, float(q["inicio_fonte"]), float(q.get("rampa", 1.0)), float(p["dur_saida"]))
+               if c else None for (p, q, _), c in zip(takes, cenas)]
+    pares = [(takes[j], takes[i]) for i, j in montagem.pares_de_vista(pedacos, vistas)
+             if takes[i][1]["cena"] != takes[j][1]["cena"]]
+    for (p, _, nome), (outro, _, _) in pares[:MAX_POR_TIPO]:
+        _diz(out, False, f"{nome}: vista parecida com a " + ("de outro take do mesmo plano" if outro is p
+             else f"do plano {outro['n']:02d}"), p["n"], "vista")
 
     # ⛔ e cenas que saíram da triagem
-    for p, c in zip(planos, cenas):
+    for (p, q, nome), c in zip(takes, cenas):
         if c is None:
             if tem_tri:
-                _diz(out, False, f"{_n(p)}: a cena {p['cena']} saiu da triagem", p["n"], "sumiu")
+                _diz(out, False, f"{nome}: a cena {q['cena']} saiu da triagem", p["n"], "sumiu")
         elif c.get("nunca"):
-            _diz(out, False, f"{_n(p)}: a cena {c['id']} está marcada ⛔", p["n"], "nunca")
+            _diz(out, False, f"{nome}: a cena {c['id']} está marcada ⛔", p["n"], "nunca")
 
     # material que acaba antes do fim do plano (o render pararia com erro)
-    for p in planos:
+    for p, q, nome in takes:
         try:
-            dur_arq = midia.probe(midia.caminho_take(pasta, p["arquivo"])).duracao
+            dur_arq = midia.probe(midia.caminho_take(pasta, q["arquivo"])).duracao
         except midia.ErroMidia:
-            _diz(out, False, f"{_n(p)}: o arquivo {p['arquivo']} não abre", p["n"], "arquivo")
+            _diz(out, False, f"{nome}: o arquivo {q['arquivo']} não abre", p["n"], "arquivo")
             continue
-        falta = float(p["inicio_fonte"]) + float(p["dur_fonte"]) - dur_arq
+        falta = float(q["inicio_fonte"]) + float(q["dur_fonte"]) - dur_arq
         if dur_arq and falta > FOLGA_FIM:
-            _diz(out, False, f"{_n(p)}: o take acaba {_s(falta)} antes do fim do plano", p["n"], "curto")
+            _diz(out, False, f"{nome}: o take acaba {_s(falta)} antes do fim do plano", p["n"], "curto")
 
     # quase parado e sem o zoom lento
-    parados = [(p, c) for p, c in zip(planos, cenas)
-               if c and float((c.get("metricas") or {}).get("velocidade_pct_s", 99)) < PARADO_PCT_S
+    parados = [(p, c) for (p, _, _), c in zip(takes, cenas)
+               if c and not p.get("faixas") and float((c.get("metricas") or {}).get("velocidade_pct_s", 99)) < PARADO_PCT_S
                and float(p.get("rampa", 1)) <= 1 and not p.get("zoom")]
     for p, c in parados[:MAX_POR_TIPO]:
         _diz(out, None, f"{_n(p)}: imagem quase parada ({c.get('manobra') or 'pairando'}) e sem zoom lento",
@@ -132,11 +140,21 @@ def antes(pasta: Path, doc: dict, titulo_txt: str | None = None, subtitulo: str 
             _diz(out, False, f"{_n(p)}: a legenda não tem tempo de aparecer ("
                  + ("o título ainda está na tela" if float(p["inicio_saida"]) < com_titulo else "o plano é curto")
                  + "): ponha em outro plano", p["n"], "legenda")
-        elif leg and leg.get("cena") != p["cena"]:
+        elif leg and all(leg.get("cena") != q["cena"] for q in faixas.partes(p)):
             _diz(out, False, f"{_n(p)}: a cena mudou depois que você escreveu a legenda \"{leg['texto']}\": confira",
                  p["n"], "legenda")
     if n_leg := sum(1 for tr in trechos if tr.n is not None):
         _diz(out, True, f"legenda em {n_leg} plano{'s' if n_leg > 1 else ''}", None, "legenda")
+
+    # 3 takes juntos: quantos o "Montar storyboard" conseguiu pôr
+    pediu, tem = int((doc.get("opcoes") or {}).get("trios") or 0), sum(1 for p in planos if p.get("faixas"))
+    if tem:
+        _diz(out, True, f"3 takes juntos em {tem} plano{'s' if tem > 1 else ''}", None, "trios")
+    if tem < pediu and not doc.get("editado"):
+        _diz(out, None, f"cenas com 3 takes juntos: pediu {pediu}, "
+             + (f"só deu para {tem}" if tem else "não deu para nenhuma")
+             + ". Cada uma pede 3 cenas horizontais selecionadas, com a duração do plano e fora do resto do vídeo; o gancho "
+             "e o final ficam como estão", None, "trios")
 
     # duração
     vinhetas = vinhetas or {}

@@ -25,7 +25,7 @@ from datetime import datetime
 from flask import Flask, Response, abort, jsonify, request, send_file, send_from_directory
 from werkzeug.exceptions import HTTPException
 
-from dronetools import config, cor, gabarito, hiperlapse, midia, progresso, projeto
+from dronetools import config, cor, faixas, gabarito, hiperlapse, midia, progresso, projeto
 
 RAIZ = Path(__file__).resolve().parent
 WEB = RAIZ / "web"
@@ -205,7 +205,7 @@ def _proxies_depois_da_triagem(pasta: Path) -> None:
         sb = []
         for arq in (pasta / midia.PASTA_EDICAO).rglob("planos/*.json"):
             try:
-                sb += [p["arquivo"] for p in projeto.ler_json(arq).get("planos", [])]
+                sb += [p["arquivo"] for p in faixas.todas(projeto.ler_json(arq).get("planos", []))]
             except (ValueError, OSError, AttributeError):
                 pass
         cenas = sorted(tri.get("cenas", []), key=lambda c: -float(c.get("nota", 0)))
@@ -302,6 +302,8 @@ def _montar_args(comando: str, o: dict) -> list[str]:
             a.append("--sem-camera-lenta")
         if o.get("zoom_lento") is False:
             a.append("--sem-zoom-lento")
+        if comando == "reels":
+            a.extend(["--trios", str(int(o.get("trios") or 0))])
     if comando in ("reels", "youtube", "takes") and o.get("normalizar") is False:
         a.append("--sem-normalizar")
     if comando in ("reels", "youtube", "takes") and o.get("recorte"):
@@ -780,8 +782,8 @@ def _plano_para_tela(pasta: Path, doc: dict | None) -> dict:
     enq = vertical.carregar_planos(projeto.arq_enquadramento(pasta)) if vert else {}
     cores = cor_cena.ler(pasta)
     vista.marcar_lugares(tri["cenas"], vista.Vistas(pasta / midia.PASTA_SAIDA / "triagem"))
-    visual, onde = [], None
-    for p in doc["planos"]:
+
+    def ver(p: dict, enquadra: bool = True) -> tuple[dict, dict | None]:
         c = por_id.get(p["cena"])
         if c is None or c["arquivo"] != p["arquivo"]:
             c = montagem.cena_do_plano(tri["cenas"], p)
@@ -790,16 +792,23 @@ def _plano_para_tela(pasta: Path, doc: dict | None) -> dict:
         thumbs = [f for f in pasta_th.glob("*.jpg") if f.stem.isdigit()] if pasta_th.is_dir() else []
         img = min(thumbs, key=lambda f: abs(int(f.stem) - meio)) if thumbs else None
         x = None
-        if vert and p["orientacao"] == "horizontal" and c is not None:
+        if enquadra and vert and p["orientacao"] == "horizontal" and c is not None:
             pv = vertical.plano_da_cena(enq, c)
             x = round(vertical.posicao(pv, meio), 3) if pv else None
+        return {"img": _rel(pasta, img) if img else None, "x": x,
+                "manobra": (c or {}).get("manobra", ""), "cena": c["id"] if c else None, "estrela": bool((c or {}).get("estrela")),
+                "cena_ini": c["inicio"] if c else None, "cena_fim": c["fim"] if c else None,
+                "nunca": bool((c or {}).get("nunca")), "sumiu": c is None, "curto": midia.nome_curto(p["arquivo"]),
+                "cor": cor_cena.da_cena(cores, c) or None}, c
+    visual, onde = [], None
+    for p in doc["planos"]:
+        v, c = ver(p, not p.get("faixas"))
         lugar = (c or {}).get("_lugar")
         mudou, onde = onde is not None and lugar not in (None, onde), onde if lugar is None else lugar
-        visual.append({"img": _rel(pasta, img) if img else None, "x": x, "voo": legenda.dados_do_voo(pasta, p), "mudou_lugar": mudou,
-                       "manobra": (c or {}).get("manobra", ""), "cena": c["id"] if c else None, "estrela": bool((c or {}).get("estrela")),
-                       "cena_ini": c["inicio"] if c else None, "cena_fim": c["fim"] if c else None,
-                       "nunca": bool((c or {}).get("nunca")), "sumiu": c is None, "curto": midia.nome_curto(p["arquivo"]),
-                       "cor": cor_cena.da_cena(cores, c) or None})
+        v |= {"voo": legenda.dados_do_voo(pasta, p), "mudou_lugar": mudou}
+        if p.get("faixas"):   # 3 takes juntos: o de cada faixa, de cima para baixo
+            v["faixas"] = [ver(q, False)[0] for q in faixas.partes(p)]
+        visual.append(v)
     previa = projeto.arq_previa(pasta, doc["formato"], doc.get("recorte"))
     return {"plano": doc, "visual": visual, "resumo": montagem.resumo_plano(doc).strip(),
             "historico": historico.resumo(pasta, doc["formato"], doc.get("recorte")),
@@ -843,7 +852,7 @@ def api_plano_montar():
                 o.get("normalizar") is not False, atual,
                 str(o.get("fps")) if str(o.get("fps")) in montagem.FPS_SAIDA else "30",
                 bool(o.get("conform")), o.get("camera_lenta") is not False, recorte,
-                bool(o.get("repetir")), o.get("zoom_lento") is not False)
+                bool(o.get("repetir")), o.get("zoom_lento") is not False, int(num("trios", 0)))
         except (TypeError, ValueError):
             abort(400, "opções inválidas")
         except midia.ErroMidia as e:
@@ -852,7 +861,7 @@ def api_plano_montar():
         if atual:
             historico.guardar(pasta, formato, atual, "montar de novo")
     gabarito.registrar(pasta, "storyboard_montar", None, formato=formato, versao=doc["versao_montagem"],
-                       planos=[p["cena"] for p in doc["planos"]], **({"recorte": recorte} if recorte else {}))
+                       planos=[p["cena"] for p in faixas.todas(doc["planos"])], **({"recorte": recorte} if recorte else {}))
     return jsonify(_plano_para_tela(pasta, doc))
 
 
@@ -861,7 +870,8 @@ ACOES_PLANO = {  # ação -> o que aparece no desfazer
     "trecho": "mudar o trecho do plano {n}", "zoom": "mudar o zoom do plano {n}",
     "nivelar": "nivelar o plano {n}", "legenda": "mudar a legenda do plano {n}", "cor": "mudar a cor da cena do plano {n}", "trocar": "trocar a cena do plano {n}", "sugerir": "trocar a cena do plano {n}",
     "nunca": "marcar ⛔ a cena do plano {n}", "tirar": "tirar o plano {n}", "dividir": "dividir o plano {n}",
-    "inserir": "inserir depois do plano {n}", "regerar": "outra versão"}
+    "inserir": "inserir depois do plano {n}", "regerar": "outra versão", "juntar": "juntar 3 takes no plano {n}",
+    "separar": "separar os 3 takes do plano {n}", "faixas": "mudar a ordem dos takes do plano {n}"}
 MARCAS_CENA = ("nunca", "selecionada", "estrela")
 
 
@@ -869,8 +879,9 @@ MARCAS_CENA = ("nunca", "selecionada", "estrela")
 def api_plano_editar():
     """Edições do storyboard: mover, trocar, sugerir (troca pela cena sugerida), nunca (marca a cena do
     plano ⛔ na triagem e troca os planos que a usavam), batidas, trecho (desliza dentro da cena), tirar, dividir,
-    inserir, travar, legenda (texto na tela), cor (a da cena, que vale em todos os vídeos do voo), regerar (só os não travados). Cada uma vira
-    um passo do desfazer."""
+    inserir, travar, legenda (texto na tela), cor (a da cena, que vale em todos os vídeos do voo), regerar (só os não travados),
+    juntar (3 takes horizontais na mesma cena), separar e faixas (a ordem deles). Numa cena com 3 takes, `faixa` (0 a 2,
+    de cima para baixo) diz em qual a edição mexe. Cada uma vira um passo do desfazer."""
     from dronetools import cor_cena, historico, montagem
 
     d = request.get_json()
@@ -890,8 +901,9 @@ def api_plano_editar():
         doc_antes = json.loads(json.dumps(doc))
         antes = doc_antes["planos"]
         try:
+            faixa = _faixa(d.get("faixa"))
             if acao == "nunca":
-                id_cena = montagem._plano_n(doc, int(d["n"]))["cena"]
+                id_cena = montagem.parte_n(doc, int(d["n"]), faixa)["cena"]
                 with _trava_triagem:
                     tri = projeto.ler_triagem(pasta) or abort(404, "rode a triagem primeiro")
                     era = {c["id"]: {k: bool(c.get(k)) for k in MARCAS_CENA} for c in tri["cenas"]}
@@ -910,11 +922,13 @@ def api_plano_editar():
             elif acao == "travar":
                 montagem.travar(doc, int(d["n"]), bool(d.get("travado")))
             elif acao == "nivelar":
-                montagem.nivelar(doc, int(d["n"]), float(d["graus"]))
+                montagem.nivelar(doc, int(d["n"]), float(d["graus"]), faixa)
             elif acao == "legenda":
                 montagem.legendar(doc, int(d["n"]), d["legenda"])
+            elif acao == "faixas":
+                montagem.inverter(doc, int(d["n"]), int(d["de"]), int(d["para"]))
             elif acao == "cor":
-                cor_antes = cor_cena.guardar(pasta, _cena_do_plano_n(pasta, doc, int(d["n"]), d.get("cena")), d["cor"])
+                cor_antes = cor_cena.guardar(pasta, _cena_do_plano_n(pasta, doc, int(d["n"]), d.get("cena"), faixa), d["cor"])
                 if cor_antes is None:   # nada mudou: não vira um passo do desfazer
                     return jsonify(_plano_para_tela(pasta, doc))
             else:
@@ -924,7 +938,7 @@ def api_plano_editar():
                 elif acao == "batidas":
                     montagem.mudar_batidas(ctx, doc, int(d["n"]), int(d["batidas"]))
                 elif acao == "trecho":
-                    montagem.deslizar(ctx, doc, int(d["n"]), float(d["inicio"]))
+                    montagem.deslizar(ctx, doc, int(d["n"]), float(d["inicio"]), faixa)
                 elif acao == "zoom":
                     montagem.mudar_zoom(ctx, doc, int(d["n"]), str(d["modo"]))
                 elif acao == "tirar":
@@ -936,9 +950,13 @@ def api_plano_editar():
                     d["cena"] = c["id"]
                     extra = {"inserido": {"n": int(d["n"]) + 1, "cena": c["id"], "motivo": motivo}}
                 elif acao == "trocar":
-                    montagem.trocar(ctx, doc, int(d["n"]), str(d["cena"]))
+                    montagem.trocar(ctx, doc, int(d["n"]), str(d["cena"]), faixa)
+                elif acao == "juntar":
+                    montagem.juntar_takes(ctx, doc, int(d["n"]))
+                elif acao == "separar":
+                    montagem.separar_takes(ctx, doc, int(d["n"]), faixa)
                 elif acao == "sugerir":
-                    saiu, c, motivo = montagem.sugerir_e_trocar(ctx, doc, int(d["n"]))
+                    saiu, c, motivo = montagem.sugerir_e_trocar(ctx, doc, int(d["n"]), faixa)
                     d["cena"] = c["id"]
                     extra = {"sugerida": {"n": int(d["n"]), "saiu": saiu, "entrou": c["id"], "motivo": motivo}}
                 else:
@@ -953,7 +971,7 @@ def api_plano_editar():
         gabarito.registrar(pasta, evento, cena, **ex, origem="storyboard")
     trocados = gabarito.trocas(antes, doc["planos"]) if acao in ("trocar", "sugerir", "nunca") else []
     gabarito.registrar(pasta, f"storyboard_{acao}", None, formato=formato, versao=doc["versao_montagem"],
-                       **{("id_cena" if k == "cena" else k): d[k] for k in ("n", "para", "batidas", "cena", "travado", "inicio", "modo", "graus", "cor", "legenda")
+                       **{("id_cena" if k == "cena" else k): d[k] for k in ("n", "faixa", "de", "para", "batidas", "cena", "travado", "inicio", "modo", "graus", "cor", "legenda")
                           if k in d},
                        **({"tirada": gabarito.planos([antes[int(d["n"]) - 1]])[0]} if acao == "tirar" else {}),
                        **({"trocas": trocados, "planos_antes": gabarito.planos(antes)} if trocados else {}),
@@ -961,14 +979,15 @@ def api_plano_editar():
     return jsonify(_plano_para_tela(pasta, doc) | extra)
 
 
-def _cena_do_plano_n(pasta: Path, doc: dict, n: int, id_cena: str | None = None) -> dict:
-    """A cena do plano `n` ou, com `id_cena`, a que a tela mostrava (o plano pode ter mudado de lugar no meio)."""
+def _cena_do_plano_n(pasta: Path, doc: dict, n: int, id_cena: str | None = None, faixa: int | None = None) -> dict:
+    """A cena do plano `n` (numa cena com 3 takes, a da `faixa`) ou, com `id_cena`, a que a tela mostrava (o plano pode
+    ter mudado de lugar no meio)."""
     from dronetools import montagem
 
     cenas = projeto.carregar_triagem(pasta)["cenas"]
     if c := next((c for c in cenas if id_cena and c["id"] == id_cena), None):
         return c
-    p = montagem._plano_n(doc, n)
+    p = montagem.parte_n(doc, n, faixa)
     c = montagem.cena_do_plano(cenas, p)
     if c is None:
         raise midia.ErroMidia(f"a cena {p['cena']} saiu da triagem: troque a cena do plano {n}")
@@ -987,7 +1006,7 @@ def api_plano_cor():
     if erros:
         abort(422, "; ".join(erros))
     try:
-        p = montagem._plano_n(doc or abort(404, "monte o storyboard primeiro"), int(d.get("n") or 0))
+        p = montagem.parte_n(doc or abort(404, "monte o storyboard primeiro"), int(d.get("n") or 0), _faixa(d.get("faixa")))
         dados, vinheta = cor_cena.tabela_ao_vivo(_tratamento_da_tela(pasta, d), c, float(p.get("gama", 1.0)), p.get("wb"))
     except (TypeError, ValueError):
         abort(400, "pedido incompleto")
@@ -1004,13 +1023,18 @@ def api_plano_horizonte():
     pasta = _pasta(request.args.get("pasta"))
     doc = projeto.carregar_rascunho(pasta, _formato(request.args.get("formato")), _recorte(request.args.get("recorte")))
     try:
-        p = montagem._plano_n(doc or abort(404, "monte o storyboard primeiro"), int(request.args.get("n", 0)))
+        p = montagem.parte_n(doc or abort(404, "monte o storyboard primeiro"), int(request.args.get("n", 0)),
+                             _faixa(request.args.get("faixa")))
         a = float(p["inicio_fonte"])
         return jsonify({"graus": horizonte.medir(pasta, p["arquivo"], a, a + float(p["dur_fonte"]))})
     except ValueError:
         abort(400, "pedido incompleto")
     except midia.ErroMidia as e:
         abort(422, str(e))
+
+
+def _faixa(v) -> int | None:
+    return None if v in (None, "") else int(v)
 
 
 def _segundos(v) -> float | None:
@@ -1068,7 +1092,7 @@ def api_plano_sugestoes():
 
     try:
         ctx = montagem.contexto(pasta, doc)
-        lista = montagem.sugestoes(ctx, doc, int(request.args.get("n", 1)))
+        lista = montagem.sugestoes(ctx, doc, int(request.args.get("n", 1)), faixa=_faixa(request.args.get("faixa")))
     except ValueError:
         abort(400, "plano inválido")
     except midia.ErroMidia as e:
@@ -1302,7 +1326,7 @@ def api_final_postado():
     _gravar_json(dir_v / "montagem.json", j)
     gabarito.registrar(pasta, "versao_postada" if postar else "versao_despostada", None, nome=f.name,
                        formato=j.get("formato"), versao=j.get("versao_montagem"),
-                       planos=[p.get("cena") for p in j.get("planos", [])])
+                       planos=[p.get("cena") for p in faixas.todas(j.get("planos", []))])
     return jsonify({"finais": _finais(pasta)})
 
 

@@ -1,6 +1,7 @@
 // Edito Drone — editar o storyboard (Etapa 4): o painel do plano selecionado (trecho, batidas, dividir, inserir,
-// tirar, legenda), desfazer e refazer, e os atalhos do teclado.
-// Usa de app.js: $, $$, E, aviso, fmtS, pv, editarPlano, proibirDoPlano, sincronizarCena, miniatura, recortado; de
+// tirar, legenda), desfazer e refazer, e os atalhos do teclado. Numa cena com 3 takes juntos, o painel mexe num take de
+// cada vez: PV.faixa (0 em cima, 1 no meio, 2 embaixo).
+// Usa de app.js: $, $$, E, aviso, fmtS, pv, editarPlano, proibirDoPlano, sincronizarCena, miniatura, recortado, aceitaTrios, nomesTrio; de
 // previa.js: PV, pvIr, pvIrPlano, pvSelecionar, pvTocar, pvTempo; de enquadrar.js: eqAbrir; de corcena.js: ccPainel, ccGuardar.
 
 const PASSO_TRECHO = 0.5;
@@ -10,24 +11,65 @@ const planoN = n => E.sb?.plano?.planos.find(p => p.n === n);
 // o plano em que os atalhos mexem: o selecionado ou o que está na prévia
 const planoAlvo = () => planoN(PV.sel) || planoN(PV.d?.pecas[Math.max(0, PV.k)]?.n);
 
+const FAIXAS = ["de cima", "do meio", "de baixo"];
+// o take em que o painel mexe: o plano ou, com 3 takes juntos, o da faixa escolhida (com `faixa` para mandar ao servidor)
+const takeDe = (pl, k = PV.faixa) => !pl?.faixas ? pl : k === 1 ? { ...pl, faixa: 1 }
+  : { ...pl, giro: 0, trecho_manual: false, ...pl.faixas[k ? 1 : 0], faixa: k };
+const vistoDe = q => { const v = E.sb?.visual?.[q.n - 1] || {}; return v.faixas?.[q.faixa] || v; };
+
 // ------------------------------------------------------------------ painel do plano
 function edPainel(pl) {
   const box = $("#sb-painel");
   box.hidden = !pl;
   if (!pl) return;
-  const v = E.sb.visual?.[pl.n - 1] || {}, bt = acao => $(`[data-acao="${acao}"]`, box);
+  const q = takeDe(pl), v = vistoDe(q), trio = !!pl.faixas, bt = acao => $(`[data-acao="${acao}"]`, box);
   $("#pn-titulo").textContent = `Plano ${nn(pl.n)}`;
-  $("#pn-info").textContent = `${pl.cena} · ${fmtS(pl.dur_saida)} · ${pl.batidas} batida${pl.batidas > 1 ? "s" : ""}`
-    + (v.manobra ? ` · ${v.manobra}` : "") + (pl.travado ? " · travado" : "");
+  $("#pn-info").textContent = `${trio ? nomesTrio(pl) : pl.cena} · ${fmtS(pl.dur_saida)} · ${pl.batidas} batida${pl.batidas > 1 ? "s" : ""}`
+    + (v.manobra && !trio ? ` · ${v.manobra}` : "") + (pl.travado ? " · travado" : "");
   bt("travar").textContent = pl.travado ? "Destravar" : "Travar";
   bt("menos").disabled = bt("dividir").disabled = bt("inserir").disabled = pl.batidas < 2;
   bt("tirar").disabled = E.sb.plano.planos.length < 2;
-  bt("enquadrar").hidden = v.sumiu || pl.orientacao !== "horizontal" || !recortado(E.formato);
-  edZoom(pl); edNivel(pl);
-  edTrecho(pl, v);
-  lgPainel(pl, v);
-  ccPainel(pl, v);
+  bt("juntar").hidden = trio || !aceitaTrios(E.formato);
+  bt("enquadrar").hidden = trio || v.sumiu || pl.orientacao !== "horizontal" || !recortado(E.formato);
+  $("#l-pn-zoom").hidden = trio;
+  edFaixas(pl);
+  edZoom(pl); edNivel(q);
+  edTrecho(q, v);
+  lgPainel(pl, E.sb.visual?.[pl.n - 1] || {});
+  ccPainel(q, v);
 }
+// 3 takes juntos: qual deles o painel mostra, a ordem e a volta a um plano comum
+function edFaixas(pl) {
+  const box = $("#pn-faixas"), k = PV.faixa;
+  box.hidden = !pl.faixas;
+  if (!pl.faixas) return;
+  const tres = $("#pn-tres"), q = takeDe(pl), v = vistoDe(q);
+  tres.innerHTML = [0, 1, 2].map(i => {
+    const x = takeDe(pl, i), vx = vistoDe(x);
+    return `<button data-k="${i}" class="${i === k ? "ativo" : ""}" title="o take ${FAIXAS[i]}" style="${vx.img ? `background-image:url('${arq(vx.img)}')` : ""}"><span>${x.cena}</span>${vx.nunca ? "<em>⛔</em>" : ""}</button>`;
+  }).join("");
+  $$("button", tres).forEach(b => b.onclick = () => edFaixa(+b.dataset.k));
+  $("#pn-faixa-nome").textContent = `o ${FAIXAS[k]}, ${q.cena}${v.manobra ? ` · ${v.manobra}` : ""}${v.sumiu ? " · cena saiu da triagem" : ""}${v.nunca ? " · marcada ⛔" : ""}`;
+  $("[data-faixa=sobe]", box).disabled = k === 0;
+  $("[data-faixa=desce]", box).disabled = k === 2;
+}
+function edFaixa(k) {
+  if (k === PV.faixa) return;
+  edDescarregar();          // o trecho do outro take que ainda não foi guardado
+  PV.faixa = k;
+  pvSelecionar(PV.sel);
+}
+$("#pn-faixas").onclick = ev => {
+  const b = ev.target.closest("button[data-faixa]"), pl = planoN(PV.sel);
+  if (!b || !pl?.faixas) return;
+  b.blur();
+  const k = PV.faixa, para = b.dataset.faixa === "sobe" ? k - 1 : k + 1;
+  edFila(async () => {
+    if (b.dataset.faixa === "separar") return editarPlano({ acao: "separar", n: pl.n, faixa: k }, `Plano ${nn(pl.n)}: ficou só a ${takeDe(pl, k).cena}. Ctrl+Z desfaz.`);
+    PV.faixa = para;        // o painel continua no mesmo take, no lugar novo
+    if (!await editarPlano({ acao: "faixas", n: pl.n, de: k, para })) PV.faixa = k;
+  });
+};
 // zoom lento do plano: automático (só nas cenas quase paradas) ou escolhido por você
 function edZoom(pl) {
   const sel = $("#pn-zoom"), z = pl.zoom, pct = z ? `${(Math.abs(z[1] - z[0]) * 100).toFixed(1).replace(".0", "").replace(".", ",")}%` : "";
@@ -47,12 +89,12 @@ const graus = v => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(1).
 function edNivel(pl) {
   const el = $("#pn-nivel");
   if (document.activeElement !== el) el.value = pl.giro || 0;
-  $("#pn-nivel-medir").disabled = !!E.sb.visual?.[pl.n - 1]?.sumiu;
+  $("#pn-nivel-medir").disabled = !!vistoDe(pl).sumiu;
 }
-function edNivelar(n, v, msg) {
+function edNivelar(n, v, msg, faixa) {
   return edFila(() => {
-    if (Math.abs((planoN(n)?.giro || 0) - v) < 0.005) return msg && aviso(msg, "info", 4000);
-    return editarPlano({ acao: "nivelar", n, graus: v }, msg);
+    if (Math.abs((takeDe(planoN(n), faixa)?.giro || 0) - v) < 0.005) return msg && aviso(msg, "info", 4000);
+    return editarPlano({ acao: "nivelar", n, graus: v, faixa }, msg);
   });
 }
 {
@@ -63,19 +105,19 @@ function edNivelar(n, v, msg) {
   };
   el.onblur = () => linhas(false);
   el.onchange = () => {
-    const pl = planoN(PV.sel), v = Math.max(-5, Math.min(5, +el.value || 0));
+    const pl = takeDe(planoN(PV.sel)), v = Math.max(-5, Math.min(5, +el.value || 0));
     el.value = v;
-    if (pl) edNivelar(pl.n, v);
+    if (pl) edNivelar(pl.n, v, null, pl.faixa);
   };
   $("#pn-nivel-medir").onclick = async ev => {
-    const b = ev.currentTarget, pl = planoN(PV.sel);
+    const b = ev.currentTarget, pl = takeDe(planoN(PV.sel));
     b.blur();
     if (!pl) return;
     b.disabled = true; b.textContent = "medindo…";
     try {
-      const r = await api(`/api/plano/horizonte?pasta=${enc(E.pasta)}&formato=${enc(E.formato)}&recorte=${enc(E.recorte || "")}&n=${pl.n}`);
-      if (planoN(pl.n)?.cena === pl.cena) await edNivelar(pl.n, r.graus, Math.abs(r.graus) < 0.05 ? "O horizonte deste plano já está reto."
-        : `Horizonte torto ${graus(r.graus)}: nivelado. Confira na prévia; Ctrl+Z desfaz.`);
+      const r = await api(`/api/plano/horizonte?pasta=${enc(E.pasta)}&formato=${enc(E.formato)}&recorte=${enc(E.recorte || "")}&n=${pl.n}&faixa=${pl.faixa ?? ""}`);
+      if (takeDe(planoN(pl.n), pl.faixa)?.cena === pl.cena) await edNivelar(pl.n, r.graus, Math.abs(r.graus) < 0.05 ? "O horizonte deste plano já está reto."
+        : `Horizonte torto ${graus(r.graus)}: nivelado. Confira na prévia; Ctrl+Z desfaz.`, pl.faixa);
     } catch (e) { aviso(e.message, "info"); }
     b.disabled = false; b.textContent = "medir";
   };
@@ -89,12 +131,12 @@ function edFila(f) {
 const edAcao = acao => edFila(() => edFazer(acao, planoAlvo()));
 async function edFazer(acao, pl) {
   if (!pl) return;
-  const n = pl.n;
+  const n = pl.n, faixa = takeDe(pl).faixa;
   switch (acao) {
     case "menos": return pl.batidas > 1 && editarPlano({ acao: "batidas", n, batidas: pl.batidas - 1 });
     case "mais": return editarPlano({ acao: "batidas", n, batidas: pl.batidas + 1 });
     case "travar": return editarPlano({ acao: "travar", n, travado: !pl.travado });
-    case "sugerir": return editarPlano({ acao: "sugerir", n }, r =>
+    case "sugerir": return editarPlano({ acao: "sugerir", n, faixa }, r =>
       `Plano ${nn(n)}: ${r.sugerida.saiu} → ${r.sugerida.entrou} (${r.sugerida.motivo}). De novo para outra.`);
     case "tirar": return editarPlano({ acao: "tirar", n }, `Plano ${nn(n)} tirado: o vizinho ocupou o tempo. Ctrl+Z desfaz.`,
       { sel: PV.sel && n });
@@ -103,7 +145,9 @@ async function edFazer(acao, pl) {
     case "inserir": return editarPlano({ acao: "inserir", n, em: edCorte(n) }, r =>
       `Entrou a ${r.inserido.cena} no plano ${nn(r.inserido.n)}${r.inserido.motivo ? ` (${r.inserido.motivo})` : ""}. Se quiser outra, escolha na lista.`,
       { sel: n + 1 });
-    case "nunca": return proibirDoPlano(pl);
+    case "nunca": return proibirDoPlano(takeDe(pl));
+    case "juntar": return editarPlano({ acao: "juntar", n }, r =>
+      `Plano ${nn(n)}: ${nomesTrio(r.plano.planos[n - 1])} juntos.${pl.orientacao !== "horizontal" ? ` A ${pl.cena} é vertical e saiu.` : ""} Para mudar um deles, clique nele no painel; Ctrl+Z desfaz.`);
     case "enquadrar": return eqAbrir(E.sb.visual?.[n - 1]?.cena || pl.cena, pl.inicio_fonte + pl.dur_fonte / 2);
   }
 }
@@ -121,7 +165,7 @@ $("#pn-acoes").onclick = ev => {
 $("#pn-fechar").onclick = () => pvSelecionar(null);
 
 // ------------------------------------------------------------------ trecho: deslizar dentro da cena
-const inicioAtual = pl => EP.pend?.n === pl.n ? EP.pend.ini : pl.inicio_fonte;
+const inicioAtual = pl => EP.pend?.n === pl.n && EP.pend.faixa === pl.faixa ? EP.pend.ini : pl.inicio_fonte;
 function edTrecho(pl, v) {
   const box = $("#pn-trecho"), a = v.cena_ini, b = v.cena_fim, L = pl.dur_fonte;
   box.hidden = a == null;
@@ -163,14 +207,14 @@ function edTrecho(pl, v) {
 }
 // mostra na hora (janela e prévia) e guarda um pouco depois, para vários toques seguidos virarem uma edição só
 function edDeslizar(pl, ini, agendar = true) {
-  const v = E.sb.visual?.[pl.n - 1] || {};
+  const v = vistoDe(pl);
   if (v.cena_ini == null) { aviso("A cena deste plano saiu da triagem: troque a cena."); return; }
   ini = +Math.max(v.cena_ini, Math.min(ini, v.cena_fim - pl.dur_fonte)).toFixed(3);
-  EP.pend = { n: pl.n, ini };
+  EP.pend = { n: pl.n, faixa: pl.faixa, ini };
   if (PV.sel === pl.n) EP.mostrar?.(ini);
   const p = PV.d?.pecas.find(x => x.n === pl.n);
   if (p) {
-    p.inicio = ini;
+    (p.faixas?.[pl.faixa] || p).inicio = ini;
     cancelAnimationFrame(EP.raf);
     EP.raf = requestAnimationFrame(() => {
       const t = pvTempo();
@@ -184,9 +228,9 @@ async function edDescarregar() {
   clearTimeout(EP.t);
   const d = EP.pend;
   EP.pend = null;
-  if (!d || planoN(d.n)?.inicio_fonte === d.ini) return;
+  if (!d || takeDe(planoN(d.n), d.faixa)?.inicio_fonte === d.ini) return;
   await edLivre();
-  await editarPlano({ acao: "trecho", n: d.n, inicio: d.ini });
+  await editarPlano({ acao: "trecho", n: d.n, inicio: d.ini, faixa: d.faixa });
 }
 
 // ------------------------------------------------------------------ legenda do plano
@@ -292,7 +336,8 @@ document.addEventListener("keydown", ev => {
     if (!ev.altKey) return irParaPlano(seta);
     const pl = planoAlvo();
     if (PV.sel !== pl.n) pvSelecionar(pl.n);
-    edDeslizar(pl, inicioAtual(pl) + seta * PASSO_TRECHO);
+    const q = takeDe(pl);
+    edDeslizar(q, inicioAtual(q) + seta * PASSO_TRECHO);
   });
   if (ev.altKey) return;
   if (k === "+" || k === "=") feito(() => edAcao("mais"));

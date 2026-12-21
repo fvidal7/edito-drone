@@ -23,6 +23,7 @@ cenas, a edição à mão e, por último, o movimento e o enquadramento.
 | 6. Hiperlapse (pedida depois) | As pastas de fotos do hiperlapse viram takes estáveis, prontos para a montagem | 1–2 |
 | 7. Looks (pedida depois) | Galeria com quadros do seu voo, looks suaves e exagerados, e um criador para fazer os seus | 1–2 |
 | 8. Cor por cena (pedida depois) | Acertar luz, cor e look de uma cena só, vendo o resultado ao lado | 1 |
+| 10. Três takes na mesma cena (pedida depois) | No vídeo vertical, três takes horizontais tocando juntos, um em cada terço da tela | 1 |
 
 São 8 a 12 sessões no total. Uma sessão é uma conversa de trabalho como as que fizeram as Fases A a E, mais o seu
 teste num vídeo de verdade. É estimativa: as Etapas 2 e 4 têm mais tela do que qualquer fase anterior.
@@ -525,6 +526,32 @@ segundo depois do último movimento, e cada gravação é um passo do Ctrl+Z.
 - Pela linha de comando não há controle próprio: `drone.py reels`, `youtube`, `takes` e `vertical --render` aplicam o que
   estiver no arquivo.
 - Testes em `tests/test_etapa8.py`.
+
+## Etapa 10 — Três takes na mesma cena · 1 sessão
+
+Pedida em 21/12/2026: num vídeo vertical, uma cena pode ser a junção de três takes gravados na horizontal, passando ao
+mesmo tempo, cada um num terço da tela.
+
+**10.1 Continua sendo um plano.** Uma duração, uma legenda, uma trava, um lugar na linha do tempo. A cena do plano é a do
+meio, e `faixas` guarda a de cima e a de baixo, cada uma com cena, trecho, nível e cor. Storyboards antigos não mudam.
+
+**10.2 À mão ou sozinho.** "Juntar 3 takes" no painel do plano, ou "Cenas com 3 takes juntos" (0 a 4) ao montar. Sozinho,
+ele evita o gancho e o final, prefere o drop e os planos longos, não repete cena e foge de vistas parecidas.
+
+**10.3 Uma passada só.** Os três são lidos já reduzidos, tratados e empilhados pelo ffmpeg de uma vez.
+
+*Pronto quando:* o vídeo gerado sair igual ao que a prévia mostrou, com os três takes tocando juntos.
+
+**Feito (21/12/2026), conferido numa cópia do voo `Saquarema`.**
+
+| Medida | Resultado |
+|---|---|
+| Vídeo de 19 s, 5 planos, 2 com três takes | 63 s para gerar; o ffmpeg usou no máximo 1,1 GB |
+| Prévia ao vivo, cada faixa contra o tempo da música | até 11 ms de diferença |
+| 16 storyboards com 2 cenas triplas (20 e 38 s) | nenhuma cena repetida |
+
+- "Outra versão" ignorava o zoom lento desligado; corrigido junto.
+- Testes em `tests/test_faixas.py`.
 
 ## Depois: Fases G e H
 

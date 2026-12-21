@@ -20,7 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import config, cor, hiperlapse, legenda, marca, midia, montagem, proxy, revisao, ritmo, titulo, tracado, vertical
+from . import config, cor, faixas, hiperlapse, legenda, marca, midia, montagem, proxy, revisao, ritmo, titulo, tracado, vertical
 
 TAM_TABELA = 25           # pontos por canal da tabela de cor (25³ ≈ 15 mil cores: 0,1 s para gerar)
 
@@ -244,27 +244,37 @@ def montar(pasta: Path, doc: dict, trat: cor.Tratamento | None, titulo_txt: str 
     pasta = pasta.resolve()
     fmt = montagem.FORMATOS[doc["formato"]]
     planos = [montagem.plano_de(p) for p in doc["planos"]]
-    hiperlapse.exigir_videos(pasta, [p.arquivo for p in planos])
+    hiperlapse.exigir_videos(pasta, [q.arquivo for p in planos for q in montagem.partes(p)])
     modo = doc.get("opcoes", {}).get("modo", "fixo")
     enq = montagem._enquadramentos(pasta, fmt, planos, modo)
     pecas, arquivos = [], []
-    for p, pv, trat_p in zip(planos, enq, montagem.cores_dos_planos(pasta, planos, trat)):
+
+    def peca(p: montagem.Plano, trat_p: cor.Tratamento | None, pv: dict | None, junto: bool = False) -> dict:
         info = midia.probe(midia.caminho_take(pasta, p.arquivo))
         arquivos.append(p.arquivo)
         px = proxy.pronto(pasta, p.arquivo)
-        pecas.append({
+        if px:
+            proxy._usado(px)
+        return {
             "n": p.n, "cena": p.cena, "arquivo": p.arquivo, "curto": midia.nome_curto(p.arquivo),
             "inicio": round(p.inicio_fonte, 4), "dur_fonte": round(p.dur_fonte, 4),
             "duracao": round(p.dur_saida, 4), "no_video": round(p.inicio_saida, 4),
             "fator": p.fator, "rampa": p.rampa, "zoom": p.zoom, "giro": p.giro, "papel": p.papel, "travado": p.travado,
             "orientacao": p.orientacao, "largura": info.largura_exib, "altura": info.altura_exib,
             "dur_arquivo": round(info.duracao, 3),
-            "recorte": _recorte(fmt, info, pv, p),
+            "recorte": {"tipo": "cobrir"} if junto else _recorte(fmt, info, pv, p),
             "cor": TABELAS.chave(trat_p, p.gama, p.wb), "vinheta": round(cor.vinheta_de(trat_p), 4),
             "proxy": {"rel": _rel(pasta, px), "v": int(px.stat().st_mtime)} if px else None,
-        })
-        if px:
-            proxy._usado(px)
+        }
+    for p, pv, trat_p in zip(planos, enq, montagem.cores_dos_planos(pasta, planos, trat)):
+        if not p.faixas:
+            pecas.append(peca(p, trat_p, pv))
+            continue
+        # 3 takes juntos: a peça é a do meio, com as três em "faixas", de cima para baixo, e onde cada uma fica (px)
+        hs = faixas.alturas(fmt.altura)
+        cada = [{**peca(q, t, None, True), "faixa": k, "y": sum(hs[:k]), "h": hs[k]}
+                for k, (q, t) in enumerate(zip(montagem.partes(p), trat_p))]
+        pecas.append({**{k: v for k, v in cada[faixas.MEIO].items() if k not in ("faixa", "y", "h")}, "faixas": cada})
     dur = float(doc["duracao"])
     W, H = fmt.largura, fmt.altura
     tit = None

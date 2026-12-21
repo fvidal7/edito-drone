@@ -56,6 +56,9 @@ function vazio(el, txt) { el.innerHTML = `<div class="vazio">${txt}</div>`; }
 // formato recortado (9:16, 4:5, 1:1): as cenas horizontais são recortadas; senão é 16:9 (YouTube)
 const infoFmt = f => E.inicio?.formatos?.[f] || { largura: 1080, altura: 1920, recortado: f === "reels" };
 const recortado = f => !!infoFmt(f).recortado;
+const aceitaTrios = f => infoFmt(f).altura > infoFmt(f).largura;    // 3 takes juntos: só em vídeo em pé (dronetools/faixas.py)
+// as imagens de uma cena com 3 takes, uma em cada faixa, de cima para baixo
+const tresImagens = urls => `<div class="tres">${urls.map(u => `<i${u ? ` style="background-image:url('${u}')"` : ""}></i>`).join("")}</div>`;
 const fmtDoNome = nome => (nome.match(/_(reels|feed45|quadrado|youtube1080|youtube)(?:_v\d+)?\.mp4$/) || [])[1];
 
 // miniatura em cache (1 por segundo) mais perto do instante t de um arquivo
@@ -749,7 +752,7 @@ function montarFormato() {
   }
   montarEstilos(); porEstilo(estiloDoVoo());
   E.cor = corDoEstilo(estiloDoVoo()); sincronizarCor();
-  for (const k of ["speed_ramp", "normalizar", "ordem", "repetir", "fps", "conform", "camera_lenta", "zoom_lento"]) $("#m-" + k).onchange = marcarDesatualizado;
+  for (const k of ["speed_ramp", "normalizar", "ordem", "repetir", "fps", "conform", "camera_lenta", "zoom_lento", "trios"]) $("#m-" + k).onchange = marcarDesatualizado;
   $("#m-inicio_musica").addEventListener("change", analisarMusica);
   for (const k of ["marca", "vinheta", "capa_linha"]) {
     $("#m-" + k).checked = guardado("m-" + k, true);
@@ -770,6 +773,7 @@ function aplicarFormato(reset) {
   const c = CFG_FMT[E.formato];
   $$("#formatos button").forEach(b => b.classList.toggle("ativo", b.dataset.fmt === E.formato));
   $("#l-m-capa_linha").hidden = !recortado(E.formato);   // é para a grade do perfil
+  $("#l-m-trios").hidden = !aceitaTrios(E.formato);
   const d = $("#m-duracao"); d.min = c.min; d.max = c.max;
   if (reset) porDuracao(estiloDoVoo());
   $("#o-duracao").textContent = d.value;
@@ -948,7 +952,7 @@ function opcoesPlano() {
     plano_min: $("#m-plano_min").value, plano_max: $("#m-plano_max").value, ordem: $("#m-ordem").value, repetir: $("#m-repetir").checked,
     speed_ramp: $("#m-speed_ramp").checked, normalizar: $("#m-normalizar").checked,
     fps: $("#m-fps").value, conform: $("#m-conform").checked, camera_lenta: $("#m-camera_lenta").checked,
-    zoom_lento: $("#m-zoom_lento").checked };
+    zoom_lento: $("#m-zoom_lento").checked, trios: aceitaTrios(E.formato) ? +$("#m-trios").value : 0 };
   const ini = $("#m-inicio_musica").value; if (ini !== "") o.inicio_musica = ini;
   return o;
 }
@@ -984,6 +988,7 @@ function preencherOpcoes() {
       $("#m-fps").value = o.fps; $("#m-conform").checked = !!o.conform; $("#m-camera_lenta").checked = !!o.camera_lenta;
     }
     if (o.zoom_lento !== undefined) $("#m-zoom_lento").checked = o.zoom_lento;   // …nem esta os de antes da Etapa 5
+    if (aceitaTrios(p.formato)) $("#m-trios").value = o.trios ?? 0;
     E.camposDoSb = true;
   } else if (E.camposDoSb) {  // os campos ainda mostram outro storyboard: voltam ao estilo do voo
     const proj = E.voo?.projeto || {};
@@ -1011,6 +1016,7 @@ function resumoGrupos() {
   const ligado = id => $(id).checked && !$(id).disabled, virg = v => String(v).replace(".", ",");
   const partes = [`planos de ${virg($("#m-plano_min").value)} a ${virg($("#m-plano_max").value)} s`, `${$("#m-fps").value} fps`,
     ligado("#m-conform") ? "conform" : "", ligado("#m-speed_ramp") ? "speed ramp" : "", ligado("#m-zoom_lento") ? "" : "sem zoom lento",
+    aceitaTrios(E.formato) && +$("#m-trios").value ? `3 takes juntos em ${$("#m-trios").value}` : "",
     { lugar: "por lugar", voo: "ordem do voo" }[$("#m-ordem").value] || "", ligado("#m-repetir") ? "repete cenas" : "",
     ligado("#m-marca") ? "marca" : "", ligado("#m-vinheta") ? "vinheta" : "",
     recortado(E.formato) && ligado("#m-capa_linha") ? "capa com a linha" : "",
@@ -1040,7 +1046,7 @@ async function editarPlano(corpo, msg, { sel = 0, url = "/api/plano/editar", cal
   if (corpo.acao !== "cor") await pv("ccGuardar");                        // …e a cor da cena
   if (corpo.acao !== "legenda") await pv("lgEsperar");                    // …e a legenda que está sendo gravada
   if (ocupado.v) return;
-  if (corpo.n && typeof PV !== "undefined" && !PV.alvo) PV.alvo = { n: corpo.para || corpo.n, nele: ["zoom", "nivelar", "cor", "legenda"].includes(corpo.acao), legenda: corpo.acao === "legenda" };
+  if (corpo.n && typeof PV !== "undefined" && !PV.alvo) PV.alvo = { n: corpo.para || corpo.n, nele: ["zoom", "nivelar", "cor", "legenda", "juntar", "separar", "faixas"].includes(corpo.acao), legenda: corpo.acao === "legenda" };
   ocupado.v = true; if (!calmo) $("#storyboard").classList.add("ocupado");
   try {
     const r = await api(url, { pasta: E.pasta, formato: E.formato, recorte: E.recorte, ...corpo });
@@ -1100,6 +1106,9 @@ function avisoDuracao(p) {
 const linhaLegenda = (pl, v) => pl.legenda
   ? `<div class="sb-leg" title="legenda deste plano">${pl.legenda.tipo === "frase" ? "❝" : "◉"} ${esc(pl.legenda.texto)}</div>`
   : v.mudou_lugar ? '<div class="mudo" title="pelo GPS: bom ponto para uma legenda com o nome">◉ muda de lugar aqui</div>' : "";
+// o que a tela sabe de cada take do plano: um só, ou os três de uma cena com 3 takes juntos
+const takesVistos = v => v?.faixas || [v || {}];
+const nomesTrio = pl => [pl.faixas[0].cena, pl.cena, pl.faixas[1].cena].join(" + ");
 const PAPEIS = { gancho: "abre o vídeo: a cena de mais impacto", drop: "entra no salto de energia da música",
   final: "fecha o vídeo: cena calma, de preferência se afastando, subindo ou vista de cima" };
 function renderStoryboard() {
@@ -1118,16 +1127,17 @@ function renderStoryboard() {
     return;
   }
   const trav = p.planos.filter(x => x.travado).length;
-  const proibidos = (E.sb.visual || []).filter(v => v.nunca).length;
+  const proibidos = (E.sb.visual || []).filter(v => takesVistos(v).some(x => x.nunca)).length;
   const velho = desatualizado();
   const rampas = p.planos.filter(x => x.rampa > 1).length, zooms = p.planos.filter(x => x.zoom).length;
-  const cores = (E.sb.visual || []).filter(v => v.cor).length;
+  const cores = (E.sb.visual || []).filter(v => takesVistos(v).some(x => x.cor)).length, trios = p.planos.filter(x => x.faixas).length;
   $("#sb-resumo").innerHTML = (p.recorte ? `<span class="rec">✂ ${esc(p.recorte_nome || p.recorte)}</span> · ` : "")
     + `${esc(p.musica.split("\\").pop())} · ${fmtS(p.duracao)} · ${p.planos.length} planos · versão ${p.versao_montagem}`
     + (p.trecho?.descricao ? ` · <span title="onde o trecho da música começa e termina">${esc(p.trecho.descricao)}</span>` : "")
     + (rampas ? ` · speed ramp em ${rampas} plano${rampas > 1 ? "s" : ""}`
       : (p.opcoes?.rampa ?? 1) > 1 ? ` · <span title="a rampa só entra nas cenas mais calmas do voo, com material de sobra">speed ramp: nenhuma cena serviu</span>` : "")
     + (zooms ? ` · <span title="aproximação leve nos planos quase parados; mude no painel de cada plano">zoom lento em ${zooms}</span>` : "")
+    + (trios ? ` · <span title="a tela dividida em três, cada faixa com um take horizontal">3 takes juntos em ${trios}</span>` : "")
     + (cores ? ` · <span title="cenas com ajuste de cor, look ou força próprios; mude no painel de cada plano">cor própria em ${cores}</span>` : "")
     + (trav ? ` · ${trav} travado${trav > 1 ? "s" : ""}` : "") + (p.editado ? " · editado à mão" : "")
     + (p.final ? ` · <span class="ok">gerado</span>` : "")
@@ -1140,23 +1150,26 @@ function renderStoryboard() {
   box.style.setProperty("--asp", vert ? `${fi.largura} / ${fi.altura}` : "16 / 9");
   box.innerHTML = "";
   p.planos.forEach((pl, k) => {
-    const v = E.sb.visual?.[k] || {};
+    const v = E.sb.visual?.[k] || {}, vs = takesVistos(v), trio = !!v.faixas;
+    const sumiu = vs.some(x => x.sumiu), nunca = vs.some(x => x.nunca), cor = vs.find(x => x.cor)?.cor;
     const el = document.createElement("div");
-    el.className = "sb-plano" + (pl.travado ? " travado" : "") + (v.sumiu ? " sumiu" : "") + (v.nunca ? " nunca" : "");
+    el.className = "sb-plano" + (pl.travado ? " travado" : "") + (sumiu ? " sumiu" : "") + (nunca ? " nunca" : "");
     el.dataset.n = pl.n;
     let pos = "50%", tam = "cover";
     if (vert && pl.orientacao === "horizontal") { tam = "auto 100%"; pos = `${v.x == null ? 50 : Math.min(100, Math.max(0, (v.x - frac / 2) / (1 - frac) * 100))}% 50%`; }
     el.innerHTML = `
-      <div class="sb-img" style="background-image:url('${v.img ? arq(v.img) : ""}');background-size:${tam};background-position:${pos}">
+      <div class="sb-img" ${trio ? `>${tresImagens(vs.map(x => x.img ? arq(x.img) : ""))}`
+        : `style="background-image:url('${v.img ? arq(v.img) : ""}');background-size:${tam};background-position:${pos}">`}
         <span class="tag">${String(pl.n).padStart(2, "0")}</span>
         ${(pl.papel || (k === 0 ? "gancho" : "")) ? `<span class="papel ${pl.papel || "gancho"}" title="${PAPEIS[pl.papel || "gancho"] || ""}">${pl.papel || "gancho"}</span>` : ""}
         ${(pl.fator ?? 1) < 0.999 ? `<span class="lenta" title="câmera lenta">${(+pl.fator).toFixed(2).replace(".", ",")}x</span>` : ""}
-        ${v.estrela ? '<span class="sb-estrela" title="★ obrigatória">★</span>' : ""}
+        ${vs.some(x => x.estrela) ? '<span class="sb-estrela" title="★ obrigatória">★</span>' : ""}
         ${pl.travado ? '<span class="sb-cad" title="travado">🔒</span>' : ""}
-        ${v.nunca ? '<span class="sb-nunca" title="cena marcada ⛔ nunca usar: troque este plano">⛔</span>' : ""}
+        ${nunca ? '<span class="sb-nunca" title="cena marcada ⛔ nunca usar: troque este plano">⛔</span>' : ""}
       </div>
-      <div class="sb-info"><b>${pl.cena}</b> <span class="mudo">${esc(v.curto || curto(pl.arquivo))}${v.manobra ? " · " + esc(v.manobra) : ""}</span>
-        <div class="mudo">${fmtS(pl.dur_saida)} · nota ${(+pl.nota).toFixed(1)}${pl.rampa > 1 ? " · rampa" : ""}${pl.zoom ? " · zoom" : ""}${pl.giro ? " · nivelado" : ""}${v.cor ? ` · <span title="${esc(pv("ccResumo", v.cor) || "")}">cor própria</span>` : ""}${v.sumiu ? " · cena saiu da triagem" : ""}${v.nunca ? " · marcada ⛔" : ""}</div>${linhaLegenda(pl, v)}</div>`;
+      <div class="sb-info">${trio ? `<b>3 takes</b> <span class="mudo">${nomesTrio(pl)}</span>`
+        : `<b>${pl.cena}</b> <span class="mudo">${esc(v.curto || curto(pl.arquivo))}${v.manobra ? " · " + esc(v.manobra) : ""}</span>`}
+        <div class="mudo">${fmtS(pl.dur_saida)}${trio ? "" : ` · nota ${(+pl.nota).toFixed(1)}`}${pl.rampa > 1 ? " · rampa" : ""}${pl.zoom ? " · zoom" : ""}${pl.giro || pl.faixas?.some(q => q.giro) ? " · nivelado" : ""}${cor ? ` · <span title="${esc(pv("ccResumo", cor) || "")}">cor própria</span>` : ""}${sumiu ? " · cena saiu da triagem" : ""}${nunca ? " · marcada ⛔" : ""}</div>${linhaLegenda(pl, v)}</div>`;
     arrastavel(el, $(".sb-img", el), pl.n, () => { pv("pvSelecionar", pl.n); pv("pvIrPlano", pl.n); });
     if (typeof PV !== "undefined") el.classList.toggle("sel", PV.sel === pl.n);
     box.appendChild(el);
@@ -1219,7 +1232,7 @@ function sincronizarCena(cena, resumo) {
   resumoTriagem(resumo); aplicarFiltro(); infoVoo();
 }
 async function proibirDoPlano(pl) {
-  const r = await editarPlano({ acao: "nunca", n: pl.n }, r => {
+  const r = await editarPlano({ acao: "nunca", n: pl.n, faixa: pl.faixa }, r => {
     const t = r.trocas.map(x => `plano ${String(x.n).padStart(2, "0")} → ${x.cena || "nenhuma cena coube, troque à mão"}`);
     return `${pl.cena} marcada ⛔: não entra mais em nenhuma geração (libere na Triagem). ${t.join(", ")}.`;
   });

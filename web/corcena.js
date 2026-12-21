@@ -4,11 +4,12 @@
 // Enquanto um controle anda, o servidor devolve a tabela de cor do plano com o ajuste (/api/plano/cor, nada é gravado)
 // e a prévia ao vivo troca só a tabela das peças daquela cena, tocando ou parada. Ao parar, grava: um passo do Ctrl+Z.
 // Usa de app.js: $, E, api, enc, esc, aviso, pv, guardado, guardar, editarPlano, opcoesCor; de cor.js: lkAjuste, LK_LUZ,
-// LK_COR, TITULOS_GRUPO, lookDe, corLerTabela; de previa.js: PV, pvIrPlano, pvAoVivo, pvSolta; de editar.js: planoN, edLivre, edFila.
+// LK_COR, TITULOS_GRUPO, lookDe, corLerTabela; de previa.js: PV, pvIrPlano, pvMostra, pvAoVivo, pvSolta; de editar.js: planoN, takeDe, vistoDe,
+// edLivre.
 
 const CC_CONTROLES = ["exposicao", "contraste", "altas", "sombras", "temperatura", "matiz", "saturacao"];
 const CC_ESPERA = 450;    // ms parado para gravar: vários toques no mesmo controle viram um passo só do desfazer
-const CC = { cena: null, n: 0, onde: "", val: null, salvo: "", pend: false, t: 0, indo: false, outra: false, sem: null };
+const CC = { cena: null, n: 0, faixa: undefined, onde: "", val: null, salvo: "", pend: false, t: 0, indo: false, outra: false, sem: null };
 
 const ccVazia = () => ({ ajuste: {}, look: "", forca: 1 });
 const ccDoServidor = c => ({ ajuste: { ...c?.ajuste }, look: c?.look || "", forca: c?.forca ?? 1 });
@@ -42,7 +43,7 @@ function ccPainel(pl, v) {
   if (!cena) { CC.cena = null; return; }
   const salvo = JSON.stringify([ccOnde(), cena, v.cor || null]);
   const mesma = CC.cena === cena && CC.onde === ccOnde();
-  CC.n = pl.n;
+  CC.n = pl.n; CC.faixa = pl.faixa;
   // o controle na mão não é redesenhado, nem quando o que chegou é o que ele já mostra
   if (mesma && (CC.pend || CC.salvo === salvo || JSON.stringify(ccCorpo()) === JSON.stringify(ccCorpo(ccDoServidor(v.cor))))) {
     if (!CC.pend) CC.salvo = salvo;
@@ -90,15 +91,14 @@ function ccMontar() {
 function ccMudou() {
   CC.pend = true;
   ccLooks();
-  const p = PV.d?.pecas[PV.k];
-  if (p && E.sb.visual?.[p.n - 1]?.cena !== CC.cena) pvIrPlano(CC.n);   // a prévia vai para a cena
+  if (!pvMostra(CC.cena)) pvIrPlano(CC.n);   // a prévia vai para a cena
   if (CC.indo) CC.outra = true; else ccPedir();   // um pedido por vez; ao voltar, sai o do último valor
   clearTimeout(CC.t);
   CC.t = setTimeout(ccGuardar, CC_ESPERA);
 }
 async function ccTabela(cor, n = CC.n) {
   return corLerTabela(await fetch("/api/plano/cor", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ pasta: E.pasta, formato: E.formato, recorte: E.recorte, ...opcoesCor(), n, cor }) }));
+    body: JSON.stringify({ pasta: E.pasta, formato: E.formato, recorte: E.recorte, ...opcoesCor(), n, faixa: CC.faixa, cor }) }));
 }
 async function ccPedir() {
   const cena = CC.cena;
@@ -121,7 +121,7 @@ async function ccGuardar() {
   }
   const r = await editarPlano({ acao: "cor", n, cena, cor }, null, { calmo: true });
   if (CC.pend) return;       // mexeu de novo enquanto gravava: a próxima gravação resolve
-  if (!r && CC.cena === cena) { CC.salvo = ""; ccPainel(planoN(PV.sel), E.sb.visual?.[PV.sel - 1] || {}); }   // recusado: volta ao que estava
+  if (!r && CC.cena === cena) { const q = takeDe(planoN(PV.sel)); CC.salvo = ""; ccPainel(q, q ? vistoDe(q) : {}); }   // recusado: volta ao que estava
   pvSolta(!r);
 }
 $("#pn-look").onchange = ev => { CC.val.look = ev.target.value; ev.target.blur(); ccMudou(); };
@@ -136,8 +136,8 @@ $("#pn-cor-zerar").onclick = ev => { ev.currentTarget.blur(); CC.val = ccVazia()
       return;
     }
     b.dataset.segura = "1";
-    const p = PV.d?.pecas[PV.k], cena = CC.cena, chave = JSON.stringify([cena, CC.n, opcoesCor()]);
-    if (p && E.sb.visual?.[p.n - 1]?.cena !== cena) pvIrPlano(CC.n);
+    const cena = CC.cena, chave = JSON.stringify([cena, CC.n, CC.faixa, opcoesCor()]);
+    if (!pvMostra(cena)) pvIrPlano(CC.n);
     try {
       if (CC.sem?.chave !== chave) CC.sem = { chave, t: await ccTabela(null) };
       if (b.dataset.segura && CC.cena === cena) { PV.semAjuste = { cena, ...pvTexturaDe(CC.sem.t) }; pvRedesenhar(); }

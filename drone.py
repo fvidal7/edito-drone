@@ -161,13 +161,13 @@ def _montar(args, formato: str) -> int:
                       args.rampa if args.speed_ramp else 1.0, args.lento, p_min, p_max, getattr(args, "modo", "fixo"),
                       args.titulo, args.subtitulo, fade, _versao(args.versao), args.ordem, not args.sem_normalizar,
                       args.fps, args.conform, not args.sem_camera_lenta, args.recorte, repetir=args.repetir,
-                      zoom_lento=not args.sem_zoom_lento, **extras)
+                      zoom_lento=not args.sem_zoom_lento, trios=args.trios, **extras)
     return 0
 
 
 def cmd_plano(args) -> int:
     """Só planeja (rascunho do storyboard); nada é renderizado."""
-    from dronetools import montagem, projeto
+    from dronetools import faixas, montagem, projeto
 
     pasta = Path(args.pasta).resolve()
     formato = {"youtube4k": "youtube"}.get(args.formato, args.formato)
@@ -187,11 +187,11 @@ def cmd_plano(args) -> int:
                                     args.rampa if args.speed_ramp else 1.0, args.lento, p_min, p_max, args.modo,
                                     _versao(args.versao), args.ordem, not args.sem_normalizar, atual, args.fps,
                                     args.conform, not args.sem_camera_lenta, args.recorte, args.repetir,
-                                    not args.sem_zoom_lento)
+                                    not args.sem_zoom_lento, trios=args.trios)
     projeto.salvar_rascunho(pasta, formato, doc)
     print(montagem.resumo_plano(doc))
     for p in doc["planos"]:
-        print(f"  {p['n']:02d} {p['cena']} {midia.nome_curto(p['arquivo']):>6} @{p['inicio_fonte']:6.2f}s  "
+        print(f"  {p['n']:02d} {faixas.nomes(p)} {midia.nome_curto(p['arquivo']):>6} @{p['inicio_fonte']:6.2f}s  "
               f"{p['batidas']:>2} batidas ({p['dur_saida']:.2f}s)  {p['velocidade']}"
               + ("  [travado]" if p.get("travado") else ""))
     print(f"storyboard: {projeto.arq_rascunho(pasta, formato, args.recorte)}")
@@ -294,6 +294,8 @@ def _args_montagem(p: argparse.ArgumentParser, duracao: float, plano_min: float,
                         "cada lugar juntos; voo = ordem cronológica")
     p.add_argument("--repetir", action="store_true",
                    help="faltando cenas, repete para chegar à duração pedida (padrão: o vídeo sai mais curto)")
+    p.add_argument("--trios", type=int, default=0, metavar="N",
+                   help="em quantas cenas de um vídeo vertical entram 3 takes horizontais juntos, um em cada terço da tela")
     p.add_argument("--versao", default="1",
                    help="1 = montagem padrão; 2, 3… = alternativas com outras cenas; 'nova' = próxima livre")
     p.add_argument("--titulo", help="texto na tela no começo (ex.: \"Saquarema · RJ\")")
@@ -476,6 +478,7 @@ def main(argv: list[str] | None = None) -> int:
     pl.add_argument("--plano", type=float)
     pl.add_argument("--ordem", choices=("musica", "lugar", "voo"), default="musica")
     pl.add_argument("--repetir", action="store_true")
+    pl.add_argument("--trios", type=int, default=0, metavar="N", help="cenas com 3 takes horizontais juntos (9:16 e 4:5)")
     pl.add_argument("--versao", default="1")
     pl.add_argument("--speed-ramp", action="store_true")
     pl.add_argument("--rampa", type=float, default=2.0)
