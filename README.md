@@ -89,17 +89,22 @@ plano abre o painel dele, com:
   nitidez. O automático cuida disso; dá para escolher em cada plano ou desligar tudo em Mais opções.
 - **Nivelar**: endireita o horizonte, em graus, com um corte leve nas bordas. **medir** sugere o valor quando a linha do
   horizonte é clara; nos outros casos, acerte no olho pelas linhas que aparecem sobre a prévia.
-- **Enquadrar…** (take horizontal em vídeo 9:16, 4:5 ou 1:1): mostra o take inteiro com o recorte por cima. **Seguir um
+- **Enquadrar…** (take horizontal em vídeo 9:16, 4:5 ou 1:1, ou take vertical numa faixa de **3 takes juntos**): mostra o
+  take inteiro com o recorte por cima (no vertical, a tira da altura que aparece na faixa). **Seguir um
   assunto**: pare onde ele aparece bem e clique nele; o recorte anda junto na cena inteira. **Marcar à mão**: arraste o
   recorte em vários momentos e ele vai de um ponto ao outro. Vale para a cena em todos os formatos e fica fora do Ctrl+Z:
   para desfazer, **Voltar ao automático**.
-- **Juntar 3 takes** (vídeo 9:16 ou 4:5): a tela se divide em três faixas, uma em cima da outra, cada uma com um take
-  gravado na horizontal, tocando ao mesmo tempo. A cena do plano fica no meio, com o mesmo trecho, e o programa escolhe as
-  outras duas entre as que ainda não estão no vídeo; se a cena do plano é vertical, ela sai e entram três. Clique numa das
-  três imagens para escolher em qual mexer: trecho, troca, ⛔, nível e cor valem só para ela. **↑ Subir** e **↓ Descer**
-  mudam a ordem, e **Separar: fica só este** volta a um plano comum. Batidas, legenda e trava são do plano. No 9:16 o take
-  aparece quase inteiro (perde uns 5% nas laterais); no 4:5 a faixa é mais baixa e corta um quarto da altura. Sem speed
-  ramp nem zoom lento. Para o programa já montar assim, escolha quantas em **Cenas com 3 takes juntos** (Mais opções).
+- **Juntar 3 takes** (vídeo 9:16 ou 4:5): a tela se divide em três faixas, uma em cima da outra, cada uma com um take,
+  tocando ao mesmo tempo. A cena do plano fica no meio, com o mesmo trecho, e o programa escolhe as outras duas entre as
+  que ainda não estão no vídeo, os takes gravados na horizontal antes. Clique numa das três imagens para escolher em qual
+  mexer: trecho, troca, ⛔, nível e cor valem só para ela. **↑ Subir** e **↓ Descer** mudam a ordem, e **Separar: fica só
+  este** volta a um plano comum. Batidas, legenda e trava são do plano. No 9:16 um take horizontal aparece quase inteiro
+  (perde uns 5% nas laterais); no 4:5 a faixa é mais baixa e corta um quarto da altura. De um take vertical aparece uma
+  tira da altura, na largura toda: a do meio, ou a que você escolher em **Enquadrar…** com a faixa selecionada (arrastando
+  ou seguindo um assunto, como nas cenas horizontais; vale para a cena em todos os vídeos). Um vertical em que a imagem sobe
+  ou desce depressa só entra se não houver outro: na faixa ela passaria voando, e a lista de troca avisa "corre na faixa".
+  Sem speed ramp nem zoom lento. Para o programa já montar assim, escolha quantas em **Cenas com 3 takes juntos** (Mais
+  opções).
 - **Legenda**: um texto que se desenha na tela enquanto o plano passa. **Lugar** marca o ponto com a lente da marca e
   sublinha o nome; embaixo cabe uma linha sua. A **hora** da gravação e a **altura** do drone, que muda com o voo, só
   aparecem se você marcar.
@@ -215,7 +220,7 @@ $mus = "C:\...\musica.mp3"
 # ou em duas etapas: só planejar (storyboard em _edicao\planos\reels.json, editável) e depois renderizar
 .venv\Scripts\python drone.py plano   $voo --formato reels --musica $mus
 .venv\Scripts\python drone.py plano   $voo --formato reels --regerar      # outra versão, mantém os travados
-.venv\Scripts\python drone.py plano   $voo --formato reels --musica $mus --trios 2   # 2 cenas com 3 takes horizontais juntos
+.venv\Scripts\python drone.py plano   $voo --formato reels --musica $mus --trios 2   # 2 cenas com 3 takes juntos
 .venv\Scripts\python drone.py reels   $voo --do-storyboard --previa --look natural   # prévia 540p
 .venv\Scripts\python drone.py reels   $voo --do-storyboard --look natural --titulo "Saquarema · RJ"
 .venv\Scripts\python drone.py youtube $voo --musica $mus --look natural --titulo "Saquarema · RJ" --duracao 60

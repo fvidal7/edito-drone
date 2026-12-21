@@ -231,7 +231,7 @@
         <label class="check" title="desligado: se faltarem cenas para a duração pedida, o vídeo sai mais curto, sem repetir"><input type="checkbox" id="m-repetir"> Repetir cenas para chegar à duração pedida</label>
         <label class="check"><input type="checkbox" id="m-speed_ramp"> Speed ramp nos takes lentos</label>
         <label class="check" title="até 6% de aproximação ao longo do plano, sem perder nitidez; dá para mudar em cada plano"><input type="checkbox" id="m-zoom_lento" checked> Zoom lento nos planos quase parados</label>
-        <label id="l-m-trios" title="a tela dividida em três faixas, uma em cima da outra, cada uma com um take gravado na horizontal, tocando juntos; dá para juntar e separar em cada plano">Cenas com 3 takes juntos
+        <label id="l-m-trios" title="a tela dividida em três faixas, uma em cima da outra, cada uma com um take, tocando juntos: os gravados na horizontal entram antes; de um vertical aparece a tira do meio da altura. Dá para juntar e separar em cada plano">Cenas com 3 takes juntos
           <select id="m-trios">
             <option value="0">nenhuma</option><option value="1">1 no vídeo</option><option value="2">2 no vídeo</option>
             <option value="3">3 no vídeo</option><option value="4">4 no vídeo</option>
@@ -318,8 +318,8 @@
               <button class="sec mini" data-acao="inserir" title="divide o plano e põe outra cena na segunda metade">Inserir cena</button>
               <button class="sec mini" data-acao="tirar" title="tira o plano: o vizinho ocupa o tempo e o final da música não muda (Del)">Tirar</button>
               <button class="sec mini" data-acao="nunca" title="não usar esta cena: marca ⛔ na triagem (fica fora de todas as gerações) e troca este plano pela sugerida">⛔ Nunca usar</button>
-              <button class="sec mini" data-acao="juntar" title="a tela dividida em três faixas: a cena deste plano no meio e mais dois takes horizontais, tocando juntos" hidden>Juntar 3 takes</button>
-              <button class="sec mini" data-acao="enquadrar" title="que parte do take horizontal aparece: seguir um assunto ou marcar à mão" hidden>Enquadrar…</button>
+              <button class="sec mini" data-acao="juntar" title="a tela dividida em três faixas: a cena deste plano no meio e mais dois takes (os horizontais antes), tocando juntos" hidden>Juntar 3 takes</button>
+              <button class="sec mini" data-acao="enquadrar" title="que parte do take aparece: seguir um assunto ou marcar à mão" hidden>Enquadrar…</button>
               <label class="inline" id="l-pn-zoom" title="aproximação leve ao longo do plano; no automático, só entra quando a imagem quase não se mexe">Zoom lento
                 <select id="pn-zoom">
                   <option value="auto">automático</option>

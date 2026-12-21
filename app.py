@@ -800,6 +800,20 @@ def _plano_para_tela(pasta: Path, doc: dict | None) -> dict:
                 "cena_ini": c["inicio"] if c else None, "cena_fim": c["fim"] if c else None,
                 "nunca": bool((c or {}).get("nunca")), "sumiu": c is None, "curto": midia.nome_curto(p["arquivo"]),
                 "cor": cor_cena.da_cena(cores, c) or None}, c
+    def tira(q: dict, c: dict | None, h: int) -> float | None:
+        """Num take vertical de uma faixa: onde fica a tira que aparece, em % (0 = em cima), para a miniatura."""
+        fmt = montagem.FORMATOS[doc["formato"]]
+        try:
+            info = midia.probe(midia.caminho_take(pasta, q["arquivo"]))
+        except midia.ErroMidia:
+            return None
+        k = faixas.janela(fmt.largura, h, info.largura_exib, info.altura_exib)
+        if k >= 1:
+            return None
+        pv = vertical.plano_da_cena(enq, c) if c is not None else None
+        centro = vertical.posicao(pv, q["inicio_fonte"] + q["dur_fonte"] / 2) if pv and pv.get("modo") != "nativo" else 0.5
+        return round(faixas.deslocamento(centro, k) * 100, 1)
+
     visual, onde = [], None
     for p in doc["planos"]:
         v, c = ver(p, not p.get("faixas"))
@@ -807,7 +821,12 @@ def _plano_para_tela(pasta: Path, doc: dict | None) -> dict:
         mudou, onde = onde is not None and lugar not in (None, onde), onde if lugar is None else lugar
         v |= {"voo": legenda.dados_do_voo(pasta, p), "mudou_lugar": mudou}
         if p.get("faixas"):   # 3 takes juntos: o de cada faixa, de cima para baixo
-            v["faixas"] = [ver(q, False)[0] for q in faixas.partes(p)]
+            v["faixas"] = []
+            for q, h in zip(faixas.partes(p), faixas.alturas(montagem.FORMATOS[doc["formato"]].altura)):
+                vq, cq = ver(q, False)
+                if q.get("orientacao") == "vertical":
+                    vq["y"] = tira(q, cq, h)
+                v["faixas"].append(vq)
         visual.append(v)
     previa = projeto.arq_previa(pasta, doc["formato"], doc.get("recorte"))
     return {"plano": doc, "visual": visual, "resumo": montagem.resumo_plano(doc).strip(),
@@ -880,7 +899,7 @@ def api_plano_editar():
     """Edições do storyboard: mover, trocar, sugerir (troca pela cena sugerida), nunca (marca a cena do
     plano ⛔ na triagem e troca os planos que a usavam), batidas, trecho (desliza dentro da cena), tirar, dividir,
     inserir, travar, legenda (texto na tela), cor (a da cena, que vale em todos os vídeos do voo), regerar (só os não travados),
-    juntar (3 takes horizontais na mesma cena), separar e faixas (a ordem deles). Numa cena com 3 takes, `faixa` (0 a 2,
+    juntar (3 takes na mesma cena), separar e faixas (a ordem deles). Numa cena com 3 takes, `faixa` (0 a 2,
     de cima para baixo) diz em qual a edição mexe. Cada uma vira um passo do desfazer."""
     from dronetools import cor_cena, historico, montagem
 
@@ -1508,18 +1527,30 @@ def api_enquadramento():
             "pontos": p.get("pontos") if p else None,
         })
     n_vert = sum(1 for c in tri["cenas"] if c["selecionada"] and c["orientacao"] == "vertical")
-    return jsonify({"cenas": itens, "verticais": n_vert, "tem_plano": bool(planos)})
+    # a tira de uma cena vertical numa faixa de 3 takes também fica lá, mas não é o cálculo desta aba
+    return jsonify({"cenas": itens, "verticais": n_vert,
+                    "tem_plano": any(p.get("orientacao") != "vertical" for p in planos.values())})
 
 
 _trava_enq = threading.Lock()
 
 
-def _cena_horizontal(pasta: Path, id_: str | None) -> tuple[dict, list[dict]]:
+def _cena_de_recorte(pasta: Path, id_: str | None) -> tuple[dict, list[dict]]:
+    """A cena cujo recorte se escolhe: horizontal (o 9:16 que anda nela) ou vertical (a tira da altura que aparece numa
+    faixa de 3 takes juntos)."""
     tri = projeto.ler_triagem(pasta) or abort(404, "rode a triagem antes")
     cena = next((c for c in tri["cenas"] if c["id"] == id_), None) or abort(404, "cena não encontrada")
-    if cena["orientacao"] != "horizontal":
-        abort(422, "a cena já é vertical: não há recorte para escolher")
     return cena, tri["cenas"]
+
+
+def _tamanho_do_recorte(info: midia.InfoVideo) -> float:
+    """Quanto do quadro o recorte ocupa, no eixo em que anda: a largura do 9:16 num take horizontal; num vertical, a
+    altura da tira de uma faixa do 9:16 (no 4:5 ela é mais baixa, e o render segura o centro dentro do quadro)."""
+    from dronetools import vertical
+
+    if info.vertical:
+        return faixas.janela(1080, faixas.alturas(1920)[faixas.MEIO], info.largura_exib, info.altura_exib)
+    return info.altura_exib * vertical.ASPECTO / info.largura_exib
 
 
 def _gravar_recorte(pasta: Path, cena: dict, cenas: list[dict], plano: dict | None) -> None:
@@ -1548,6 +1579,7 @@ def _recorte_da_cena(pasta: Path, cena: dict) -> dict:
     px = proxy.pronto(pasta, cena["arquivo"])
     pts = p.get("pontos") or [[cena["inicio"], round(vertical.posicao(p, cena["inicio"]), 4)]]
     return {"id": cena["id"], "arquivo": cena["arquivo"], "inicio": cena["inicio"], "fim": cena["fim"],
+            "eixo": "y" if info.vertical else "x",
             "largura": info.largura_exib, "altura": info.altura_exib, "modo": p["modo"], "manual": bool(p.get("manual")),
             "pontos": pts, "marcas": p.get("marcas"), "assunto": p.get("assunto"),
             "proxy": {"rel": _rel(pasta, px), "v": int(px.stat().st_mtime)} if px else None}
@@ -1557,20 +1589,20 @@ def _recorte_da_cena(pasta: Path, cena: dict) -> dict:
 def api_enquadramento_ver():
     pasta = _pasta(request.args.get("pasta"))
     try:
-        return jsonify(_recorte_da_cena(pasta, _cena_horizontal(pasta, request.args.get("id"))[0]))
+        return jsonify(_recorte_da_cena(pasta, _cena_de_recorte(pasta, request.args.get("id"))[0]))
     except midia.ErroMidia as e:
         abort(422, str(e))
 
 
 @app.post("/api/enquadramento/cena")
 def api_enquadramento_cena():
-    """O recorte de uma cena horizontal: `x` (parado), `marcas` [[s do take, centro 0-1]…] (vai de uma à outra) ou
-    `automatico`."""
-    from dronetools import assunto, vertical
+    """O recorte de uma cena: `x` (parado), `marcas` [[s do take, centro 0-1]…] (vai de uma à outra) ou `automatico`.
+    Numa cena vertical, o centro é o da tira na altura (3 takes juntos)."""
+    from dronetools import assunto
 
     d = request.get_json()
     pasta = _pasta(d.get("pasta"))
-    cena, cenas = _cena_horizontal(pasta, d.get("id"))
+    cena, cenas = _cena_de_recorte(pasta, d.get("id"))
     try:
         if d.get("automatico"):
             _gravar_recorte(pasta, cena, cenas, None)
@@ -1580,7 +1612,7 @@ def api_enquadramento_cena():
             marcas = sorted([round(min(b, max(a, float(t))), 3), round(min(1.0, max(0.0, float(x))), 4)]
                             for t, x in d["marcas"])
             info = midia.probe(midia.caminho_take(pasta, cena["arquivo"]))
-            pts = assunto.das_marcas(marcas, info.altura_exib * vertical.ASPECTO / info.largura_exib)
+            pts = assunto.das_marcas(marcas, _tamanho_do_recorte(info))
             _gravar_recorte(pasta, cena, cenas, {"modo": "pontos", "marcas": marcas, **(
                 {"pontos": pts} if len(pts) > 1 else {"x": pts[0][1]})})
             gabarito.registrar(pasta, "recorte_manual", cena, marcas=marcas)
@@ -1598,12 +1630,12 @@ def api_enquadramento_cena():
 @app.post("/api/enquadramento/seguir")
 def api_enquadramento_seguir():
     """Segue o assunto que está em (x, y) no instante `t` do take pela cena inteira; o recorte passa a andar com
-    ele. Leva alguns segundos."""
-    from dronetools import assunto, vertical
+    ele (numa cena vertical, a tira da faixa sobe e desce com ele). Leva alguns segundos."""
+    from dronetools import assunto
 
     d = request.get_json()
     pasta = _pasta(d.get("pasta"))
-    cena, cenas = _cena_horizontal(pasta, d.get("id"))
+    cena, cenas = _cena_de_recorte(pasta, d.get("id"))
     try:
         t, x, y = (float(d[k]) for k in "txy")
         if not (0 <= x <= 1 and 0 <= y <= 1):
@@ -1613,7 +1645,7 @@ def api_enquadramento_seguir():
     try:
         ts, pos, nota = assunto.medir(pasta, cena["arquivo"], float(cena["inicio"]), float(cena["fim"]), t, x, y)
         info = midia.probe(midia.caminho_take(pasta, cena["arquivo"]))
-        pts = assunto.caminho(ts, pos[:, 0], info.altura_exib * vertical.ASPECTO / info.largura_exib)
+        pts = assunto.caminho(ts, pos[:, 1 if info.vertical else 0], _tamanho_do_recorte(info))
         trilha = [[round(float(a), 2), round(float(p[0]), 4), round(float(p[1]), 4)] for a, p in zip(ts, pos) if p[0] == p[0]]
         _gravar_recorte(pasta, cena, cenas, {"modo": "assunto", "assunto": {"t": round(t, 3), "x": round(x, 4), "y": round(y, 4)},
                                              "pontos": pts})

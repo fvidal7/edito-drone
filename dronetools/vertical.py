@@ -185,7 +185,8 @@ def salvar_planos(arq: Path, planos: dict) -> None:
         "versao": 1,
         "instrucoes": ("x = centro do recorte 9:16 (0 = borda esquerda, 1 = direita). Para mudar à mão: "
                        "edite 'x' (ou 'pontos': [[t, x], ...] com t em segundos do arquivo original) e "
-                       "ponha 'manual': true para não ser recalculado."),
+                       "ponha 'manual': true para não ser recalculado. Numa cena vertical (só recortada numa "
+                       "faixa de 3 takes juntos), x é o centro da tira na altura: 0 = em cima, 1 = embaixo."),
         "cenas": planos,
     }
     projeto.gravar_json(arq, doc)  # num temporário e troca: uma queda no meio não estraga os planos manuais
@@ -201,8 +202,9 @@ def posicao(plano: dict, t: float) -> float:
 
 # --------------------------------------------------------------------------- render
 
-def _expr_x(plano: dict, t0: float, largura: int, w_rec: int) -> str:
-    """Expressão do ffmpeg (variável t = tempo desde o início do trecho) para o x do crop."""
+def expr_recorte(plano: dict, t0: float, largura: int, w_rec: int) -> str:
+    """Expressão do ffmpeg (variável t = tempo desde o início do trecho) para o x do crop (numa faixa de 3 takes
+    juntos, o y da tira de um take vertical: aí `largura` e `w_rec` são alturas)."""
     lim = f"{largura - w_rec}"
     pts = plano.get("pontos") or []
     if len(pts) < 2:
@@ -243,7 +245,7 @@ def filtro_vertical(info: midia.InfoVideo, plano: dict, t0: float, metodo: str,
             pre, vf = midia.entrada_completa(info, metodo)
             W, H = info.largura_exib, info.altura_exib
         w_rec = largura_recorte(W, H, sw, sh)
-        vf += (f",crop=w={w_rec}:h={H}:x='{_expr_x(plano, t0, W, w_rec)}':y=0,"
+        vf += (f",crop=w={w_rec}:h={H}:x='{expr_recorte(plano, t0, W, w_rec)}':y=0,"
                f"scale={sw}:{sh}:flags=lanczos,setsar=1")
     vf += f",{cadeia_cor}" if cadeia_cor else f",format={pix_fmt}"
     return pre, vf
@@ -305,7 +307,8 @@ def folha_enquadramento(planos: dict, cenas: list[dict], dir_cache: Path, destin
 
     from .contato import BRANCO, CINZA, FUNDO, _fonte, _nome_curto
 
-    horiz = [c for c in cenas if planos[c["id"]]["modo"] != "nativo"]
+    # a cena vertical com a tira da faixa escolhida (3 takes juntos) também tem plano, mas não é recortada aqui
+    horiz = [c for c in cenas if planos[c["id"]]["modo"] != "nativo" and c["orientacao"] != "vertical"]
     n_vert = len(cenas) - len(horiz)
     FW, FH, RW = 240, 135, 76            # quadro 16:9, resultado 9:16
     TW = 3 * FW + RW + 4 * 6             # largura de um bloco

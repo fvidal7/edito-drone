@@ -237,6 +237,17 @@ def _recorte(fmt: montagem.Formato, info: midia.InfoVideo, pv: dict | None, p: m
     return {"tipo": "cobrir"}
 
 
+def _recorte_junto(info: midia.InfoVideo, pv: dict | None, p: montagem.Plano) -> dict:
+    """Numa faixa de 3 takes juntos, "cobrir"; de um take vertical com a tira escolhida, com o centro dela na altura em
+    `pontos` [[s do arquivo, y]] (montagem._entrada_da_faixa)."""
+    if not pv or not info.vertical:
+        return {"tipo": "cobrir"}
+    pts = pv.get("pontos") or []
+    if len(pts) < 2:
+        pts = [[p.inicio_fonte, vertical.posicao(pv, p.inicio_fonte)]]
+    return {"tipo": "cobrir", "pontos": [[round(t, 3), round(x, 4)] for t, x in pts]}
+
+
 def montar(pasta: Path, doc: dict, trat: cor.Tratamento | None, titulo_txt: str | None = None,
            subtitulo: str | None = None, modelo_titulo: str = "minimo", com_marca: bool = True,
            com_vinheta: bool = True, fade_final: float = 0.6, final_tracado: bool = False) -> dict:
@@ -262,7 +273,7 @@ def montar(pasta: Path, doc: dict, trat: cor.Tratamento | None, titulo_txt: str 
             "fator": p.fator, "rampa": p.rampa, "zoom": p.zoom, "giro": p.giro, "papel": p.papel, "travado": p.travado,
             "orientacao": p.orientacao, "largura": info.largura_exib, "altura": info.altura_exib,
             "dur_arquivo": round(info.duracao, 3),
-            "recorte": {"tipo": "cobrir"} if junto else _recorte(fmt, info, pv, p),
+            "recorte": _recorte_junto(info, pv, p) if junto else _recorte(fmt, info, pv, p),
             "cor": TABELAS.chave(trat_p, p.gama, p.wb), "vinheta": round(cor.vinheta_de(trat_p), 4),
             "proxy": {"rel": _rel(pasta, px), "v": int(px.stat().st_mtime)} if px else None,
         }
@@ -272,8 +283,9 @@ def montar(pasta: Path, doc: dict, trat: cor.Tratamento | None, titulo_txt: str 
             continue
         # 3 takes juntos: a peça é a do meio, com as três em "faixas", de cima para baixo, e onde cada uma fica (px)
         hs = faixas.alturas(fmt.altura)
-        cada = [{**peca(q, t, None, True), "faixa": k, "y": sum(hs[:k]), "h": hs[k]}
-                for k, (q, t) in enumerate(zip(montagem.partes(p), trat_p))]
+        cada = [{**peca(q, t, pq, True), "faixa": k, "y": sum(hs[:k]), "h": hs[k]}
+                for k, (q, pq, t) in enumerate(zip(montagem.partes(p), (pv or {}).get("faixas") or [None] * faixas.QUANTAS,
+                                                   trat_p))]
         pecas.append({**{k: v for k, v in cada[faixas.MEIO].items() if k not in ("faixa", "y", "h")}, "faixas": cada})
     dur = float(doc["duracao"])
     W, H = fmt.largura, fmt.altura

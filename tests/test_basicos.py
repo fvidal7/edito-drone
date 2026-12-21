@@ -319,8 +319,8 @@ class Vertical(unittest.TestCase):
         self.assertEqual((migrados["c044"]["inicio"], migrados["c044"]["manual"]), (1.2, True))
         self.assertIsNone(vertical.plano_da_cena(planos, _cena("c046", inicio=11.0, fim=30.0)))
 
-    def test_expr_x_fixo(self):
-        self.assertEqual(vertical._expr_x({"x": 0.5}, 0.0, 3840, 1216), str(round(0.5 * 3840 - 608)))
+    def test_expr_recorte_fixo(self):
+        self.assertEqual(vertical.expr_recorte({"x": 0.5}, 0.0, 3840, 1216), str(round(0.5 * 3840 - 608)))
 
 
 class Cor(unittest.TestCase):

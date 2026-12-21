@@ -295,7 +295,8 @@ def _args_montagem(p: argparse.ArgumentParser, duracao: float, plano_min: float,
     p.add_argument("--repetir", action="store_true",
                    help="faltando cenas, repete para chegar à duração pedida (padrão: o vídeo sai mais curto)")
     p.add_argument("--trios", type=int, default=0, metavar="N",
-                   help="em quantas cenas de um vídeo vertical entram 3 takes horizontais juntos, um em cada terço da tela")
+                   help="em quantas cenas de um vídeo vertical entram 3 takes juntos, um em cada terço da tela "
+                        "(os horizontais antes; de um vertical aparece a tira do meio)")
     p.add_argument("--versao", default="1",
                    help="1 = montagem padrão; 2, 3… = alternativas com outras cenas; 'nova' = próxima livre")
     p.add_argument("--titulo", help="texto na tela no começo (ex.: \"Saquarema · RJ\")")
@@ -478,7 +479,7 @@ def main(argv: list[str] | None = None) -> int:
     pl.add_argument("--plano", type=float)
     pl.add_argument("--ordem", choices=("musica", "lugar", "voo"), default="musica")
     pl.add_argument("--repetir", action="store_true")
-    pl.add_argument("--trios", type=int, default=0, metavar="N", help="cenas com 3 takes horizontais juntos (9:16 e 4:5)")
+    pl.add_argument("--trios", type=int, default=0, metavar="N", help="cenas com 3 takes juntos (9:16 e 4:5)")
     pl.add_argument("--versao", default="1")
     pl.add_argument("--speed-ramp", action="store_true")
     pl.add_argument("--rampa", type=float, default=2.0)

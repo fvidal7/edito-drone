@@ -23,7 +23,7 @@ cenas, a edição à mão e, por último, o movimento e o enquadramento.
 | 6. Hiperlapse (pedida depois) | As pastas de fotos do hiperlapse viram takes estáveis, prontos para a montagem | 1–2 |
 | 7. Looks (pedida depois) | Galeria com quadros do seu voo, looks suaves e exagerados, e um criador para fazer os seus | 1–2 |
 | 8. Cor por cena (pedida depois) | Acertar luz, cor e look de uma cena só, vendo o resultado ao lado | 1 |
-| 10. Três takes na mesma cena (pedida depois) | No vídeo vertical, três takes horizontais tocando juntos, um em cada terço da tela | 1 |
+| 10. Três takes na mesma cena (pedida depois) | No vídeo vertical, três takes tocando juntos, um em cada terço da tela; os horizontais antes, e de um vertical aparece uma tira da altura | 1 + 1 |
 
 São 8 a 12 sessões no total. Uma sessão é uma conversa de trabalho como as que fizeram as Fases A a E, mais o seu
 teste num vídeo de verdade. É estimativa: as Etapas 2 e 4 têm mais tela do que qualquer fase anterior.
@@ -552,6 +552,23 @@ ele evita o gancho e o final, prefere o drop e os planos longos, não repete cen
 
 - "Outra versão" ignorava o zoom lento desligado; corrigido junto.
 - Testes em `tests/test_faixas.py`.
+
+**10.4 Takes verticais também** (pedida em 21/12/2026, depois de ver a amostra). Quase todo o material é vertical 4K, e
+um terço da altura dele enche a faixa de 1080x640 sem perder nitidez. De um take vertical aparece a tira do meio, ou a
+que você escolher no **Enquadrar…** da faixa (arrastando ou seguindo um assunto, como nas cenas horizontais); a escolha
+vale para a cena em todos os vídeos e fica em `enquadramento.json`. Ao juntar, a cena do plano fica no meio mesmo sendo
+vertical; as outras são os horizontais livres e, só se faltarem, os verticais (custo de 3 pontos de nota). Sai, ou fica
+por último, o vertical em que a imagem sobe ou desce mais de 3 %/s (`fluxo_y` da triagem): numa tira de um terço da
+altura, ela passaria voando. A lista de troca o marca como "corre na faixa".
+
+**Feito (21/12/2026), conferido numa cópia do voo `Saquarema`.**
+
+| Medida | Resultado |
+|---|---|
+| Sem pedir cenas triplas: planejamento, 48 casos (4 formatos, 2 durações, 3 versões, 2 ordens) | idêntico ao de antes |
+| 5 storyboards com 2 a 4 cenas triplas | 8 de 54 takes verticais, só onde faltou horizontal livre; nenhuma cena repetida |
+| Plano de 3,1 s com dois verticais (um com a tira escolhida à mão), em 1080x1920 | 9 s para gerar; o ffmpeg usou no máximo 0,72 GB |
+| Prévia ao vivo contra o vídeo gerado, por faixa | nenhum deslocamento da tira; 3 níveis de diferença com os dois desfocados |
 
 ## Depois: Fases G e H
 

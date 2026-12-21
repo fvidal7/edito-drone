@@ -960,7 +960,7 @@ def montar_plano(pasta: Path, formato: str, musica: Path, duracao: float, inicio
     "lugar" (casa com a música, juntando os planos de cada lugar). Faltando cenas para a duração pedida, o vídeo
     sai mais curto, na maior duração em que nenhuma cena volta; com `repetir`, mantém a duração. `zoom_lento`: as
     cenas quase paradas ganham uma aproximação leve ao longo do plano. `trios`: em quantas cenas do vídeo vertical entram 3
-    takes horizontais juntos, um em cada terço da tela (faixas.py), se houver takes para isso."""
+    takes juntos, um em cada terço da tela (faixas.py; os horizontais antes), se houver takes para isso."""
     fmt = FORMATOS[formato]
     trios = min(max(0, int(trios)), faixas.MAX_POR_VIDEO) if faixas.aceita(fmt) else 0
     p_min = plano_min if plano_min is not None else fmt.plano_min
@@ -1538,11 +1538,8 @@ def trocar(ctx: Contexto, doc: dict, n: int, id_cena: str, faixa: int | None = N
         raise midia.ErroMidia(f"a cena {id_cena} não está no recorte (inclua na aba Triagem)")
     if ctx.fmt.so_horizontais and c["orientacao"] != "horizontal":
         raise midia.ErroMidia(f"o {ctx.fmt.nome} só usa cenas horizontais")
-    if dono.get("faixas"):
-        if c["orientacao"] != "horizontal":
-            raise midia.ErroMidia(f"a cena {id_cena} é vertical: numa cena com 3 takes juntos só entram os horizontais")
-        if any(q["cena"] == id_cena for q in faixas.partes(dono) if q is not p):
-            raise midia.ErroMidia(f"a cena {id_cena} já está neste plano, em outra faixa")
+    if dono.get("faixas") and any(q["cena"] == id_cena for q in faixas.partes(dono) if q is not p):
+        raise midia.ErroMidia(f"a cena {id_cena} já está neste plano, em outra faixa")
     if _material(c) < p["dur_saida"] - 0.05:
         raise midia.ErroMidia(f"a cena {id_cena} tem {_material(c):.1f} s; o plano pede {p['dur_saida']:.1f} s")
     saiu = p["cena"]
@@ -1569,14 +1566,13 @@ MAX_EVITAR = 12  # cenas que já passaram por um plano e a sugestão não repete
 
 def _candidatas(ctx: Contexto, p: dict, dono: dict | None = None) -> list[dict]:
     """Cenas que cabem no plano `p`: não ⛔, do formato (e do recorte), com material para a duração dele,
-    não a atual. `dono`: o plano, quando `p` é uma das faixas dele; numa cena com 3 takes, só os horizontais que ainda não
-    estão nela."""
+    não a atual. `dono`: o plano, quando `p` é uma das faixas dele; numa cena com 3 takes, só as que ainda não estão
+    nela."""
     dono = dono or p
-    deitadas = ctx.fmt.so_horizontais or bool(dono.get("faixas"))
     ja = {q["cena"] for q in faixas.partes(dono)}
     return [c for c in ctx.triagem["cenas"] if not c.get("nunca") and c["id"] not in ja
             and (ctx.ids is None or c["id"] in ctx.ids)
-            and (not deitadas or c["orientacao"] == "horizontal")
+            and (not ctx.fmt.so_horizontais or c["orientacao"] == "horizontal")
             and _material(c) >= p["dur_saida"] - 0.05]
 
 
@@ -1717,14 +1713,18 @@ CUSTO_VISTA_JUNTO = 0.60     # duas faixas (ou a faixa e outro plano) com a mesm
 CUSTO_PARECE_JUNTO = 0.25   # a cena se parece com outra do vídeo, mesmo com um pedaço diferente: só se faltar opção
 CUSTO_ARQUIVO_JUNTO = 0.20   # dois pedaços do mesmo take, lado a lado
 CUSTO_MANOBRA_JUNTO = 0.05   # movimentos diferentes prendem mais o olho
+CUSTO_VERTICAL_JUNTO = 0.45  # take vertical, de que só aparece uma tira: um horizontal 3 pontos pior ainda entra antes
+CUSTO_CORRE_JUNTO = 0.60     # ...e a imagem dele sobe ou desce depressa (faixas.corre_na_altura): só se faltar opção
 PESO_NOTA_JUNTO = 0.15       # por ponto da nota
 
 
 def _custo_junto(c: dict, irmas: list[dict], repete: bool, desconto: float = 0.0) -> float:
     """Quanto a cena `c` combina mal com as `irmas` que dividem a tela com ela (menor = melhor): vista diferente, do mesmo
-    lugar e com nota alta. `desconto`: pontos a tirar da nota."""
+    lugar, com nota alta e, de preferência, horizontal. `desconto`: pontos a tirar da nota."""
     k = -PESO_NOTA_JUNTO * (float(c["nota"]) - desconto) - (0.30 if c.get("estrela") else 0)
     k += CUSTO_VISTA_JUNTO if repete else 0
+    if c["orientacao"] == "vertical":
+        k += CUSTO_VERTICAL_JUNTO + (CUSTO_CORRE_JUNTO if faixas.corre_na_altura(c) else 0)
     for i in irmas:
         k += CUSTO_ARQUIVO_JUNTO if i["arquivo"] == c["arquivo"] else 0
         k += CUSTO_MANOBRA_JUNTO if manobra_base(i) == manobra_base(c) else 0
@@ -1739,10 +1739,11 @@ def _descontos(usos: dict[str, int], penal: dict[str, float]) -> dict[str, float
 
 def _escolher_juntas(ctx: Contexto, doc: dict, p: dict, fixas: list[dict], quantas: int,
                      rng: np.random.Generator | None, desconto: dict[str, float], da_casa: bool) -> list[dict]:
-    """As cenas horizontais que faltam para o plano `p` ter 3 takes, contando com as `fixas`: de preferência
-    selecionadas e que ainda não estão no vídeo (com `da_casa`, só essas)."""
+    """As cenas que faltam para o plano `p` ter 3 takes, contando com as `fixas`: de preferência selecionadas e que
+    ainda não estão no vídeo (com `da_casa`, só essas); entre elas, as horizontais antes (`_custo_junto`)."""
     usadas = {q["cena"] for q in faixas.todas(doc["planos"]) if q is not p}
-    serve = [c for c in ctx.triagem["cenas"] if c["orientacao"] == "horizontal" and not c.get("nunca")
+    serve = [c for c in ctx.triagem["cenas"] if not c.get("nunca")
+             and (not ctx.fmt.so_horizontais or c["orientacao"] == "horizontal")
              and (ctx.ids is None or c["id"] in ctx.ids) and _material(c) >= float(p["dur_saida"]) - 0.05
              and c["id"] not in {f["id"] for f in fixas}]
     grupos = [lambda c: ctx.escolhida(c) and c["id"] not in usadas]
@@ -1767,7 +1768,7 @@ def _escolher_juntas(ctx: Contexto, doc: dict, p: dict, fixas: list[dict], quant
         novas.append(min(grupo, key=custo))
     if len(novas) < quantas:
         tem = len(serve) + len(fixas)
-        raise midia.ErroMidia(f"para juntar 3 takes faltam cenas horizontais com {float(p['dur_saida']):.1f} s ou mais "
+        raise midia.ErroMidia(f"para juntar 3 takes faltam cenas com {float(p['dur_saida']):.1f} s ou mais "
                               f"({'nenhuma serve' if not tem else 'só uma serve' if tem == 1 else f'só {tem} servem'}): "
                               "encurte o plano ou ponha mais na triagem")
     return novas
@@ -1775,16 +1776,17 @@ def _escolher_juntas(ctx: Contexto, doc: dict, p: dict, fixas: list[dict], quant
 
 def juntar_takes(ctx: Contexto, doc: dict, n: int, rng: np.random.Generator | None = None,
            desconto: dict[str, float] | None = None, da_casa: bool = False) -> dict:
-    """O plano `n` vira uma cena com 3 takes horizontais, um em cada terço da tela, na mesma duração. A cena dele, se é
-    horizontal, fica no meio com o mesmo trecho; as outras são escolhidas (nota alta, vistas diferentes). A melhor das que
-    entram vai em cima, porque o texto do Instagram cobre a parte de baixo."""
+    """O plano `n` vira uma cena com 3 takes, um em cada terço da tela, na mesma duração. A cena dele fica no meio com o
+    mesmo trecho, a não ser que seja vertical com a imagem subindo ou descendo depressa (`faixas.cabe`); as outras são
+    escolhidas (horizontais antes, nota alta, vistas diferentes). A melhor das que entram vai em cima, porque o texto do
+    Instagram cobre a parte de baixo."""
     p = _plano_n(doc, n)
     if not faixas.aceita(ctx.fmt):
         raise midia.ErroMidia("3 takes juntos: só nos vídeos verticais (9:16 e 4:5)")
     if p.get("faixas"):
         raise midia.ErroMidia(f"o plano {n} já tem 3 takes juntos")
     c = _cena_atual(ctx, p)
-    fica = c if c is not None and c["orientacao"] == "horizontal" and not c.get("nunca") else None
+    fica = c if c is not None and faixas.cabe(c) and not c.get("nunca") else None
     novas = _escolher_juntas(ctx, doc, p, [fica] if fica else [], faixas.QUANTAS - bool(fica), rng, desconto or {}, da_casa)
     novas.sort(key=lambda c: -float(c["nota"]))
     meio = fica or novas.pop(0)
@@ -1824,13 +1826,13 @@ def por_trios(ctx: Contexto, doc: dict, quantos: int, rng: np.random.Generator |
               desconto: dict[str, float] | None = None) -> int:
     """Põe 3 takes juntos em até `quantos` planos do storyboard e devolve em quantos deu. Prefere o drop da música, os
     planos mais longos, os que já têm cena horizontal e longe uns dos outros; o gancho e o final ficam como estão. Um
-    plano com ★ ou legenda numa cena vertical não perde a cena."""
+    plano com ★ ou legenda numa cena que não cabe numa faixa não perde a cena."""
     planos, tentados = doc["planos"], set()
     maior = max(float(p["dur_saida"]) for p in planos)
 
     def pode(p: dict) -> bool:
         c = _cena_atual(ctx, p)
-        sai = p["orientacao"] != "horizontal"
+        sai = c is None or not faixas.cabe(c)
         return (p["n"] not in tentados and not p.get("faixas") and not p.get("travado") and p["dur_saida"] >= MIN_JUNTOS
                 and not (len(planos) >= 3 and p.get("papel") in ("gancho", "final"))
                 and not (sai and (p.get("legenda") or (c or {}).get("estrela"))))
@@ -1855,17 +1857,19 @@ def sugestoes(ctx: Contexto, doc: dict, n: int, limite: int = 24, faixa: int | N
     """Cenas para trocar no plano `n`: a sugerida primeiro; depois as selecionadas que ainda não estão no
     vídeo e têm material para a duração dele, pela nota (as com ★ primeiro e, por último, as que repetem a vista de
     outro plano); depois as já usadas e as descartadas (não ⛔)."""
-    p = parte_n(doc, n, faixa)
+    p, dono = parte_n(doc, n, faixa), _plano_n(doc, n)
     usadas = {q["cena"] for q in faixas.todas(doc["planos"])}
-    cand = _candidatas(ctx, p, _plano_n(doc, n))
+    cand = _candidatas(ctx, p, dono)
     sug, motivo = sugerida(ctx, doc, n, cand, faixa)
     repetem = _planos_com_a_vista(ctx, doc, p, cand)
+    corre = {c["id"] for c in cand if dono.get("faixas") and not faixas.cabe(c)}   # numa faixa, a imagem passaria voando
     cand.sort(key=lambda c: (c is not sug, not ctx.escolhida(c), c["id"] in usadas, not c.get("estrela"),
-                             c["id"] in repetem, -c["nota"]))
+                             c["id"] in repetem, c["id"] in corre, -c["nota"]))
     return [{k: c.get(k) for k in ("id", "arquivo", "inicio", "fim", "duracao", "nota", "manobra", "miniatura",
                                    "estrela", "orientacao")}
             | {"selecionada": ctx.escolhida(c), "usada": c["id"] in usadas, "saiu": c["id"] in p.get("evitar", []),
-               "vista": repetem.get(c["id"]), "sugerida": c is sug, "motivo": motivo if c is sug else ""}
+               "vista": repetem.get(c["id"]), "sugerida": c is sug, "motivo": motivo if c is sug else "",
+               "corre": c["id"] in corre}
             for c in cand[:limite]]
 
 
@@ -2044,13 +2048,19 @@ def _entrada_do_plano(info: midia.InfoVideo, p: Plano, fmt: Formato, pv: dict | 
     return pre, vf, movimento.filtro_zoom(p.zoom, p.quadros, *saida, p.giro) if mexe else ""
 
 
-def _entrada_da_faixa(info: midia.InfoVideo, p: Plano, w: int, h: int, metodo: str) -> tuple[list[str], str, str]:
+def _entrada_da_faixa(info: midia.InfoVideo, p: Plano, w: int, h: int, metodo: str,
+                      pv: dict | None = None) -> tuple[list[str], str, str]:
     """Como `_entrada_do_plano`, para um dos takes de uma cena com 3: já lido no tamanho da faixa (três 4K abertos ao
-    mesmo tempo não cabem na memória), cobrindo a faixa toda e centrado."""
+    mesmo tempo não cabem na memória), cobrindo a faixa toda. Centrado; de um take vertical, a tira da altura que o
+    enquadramento `pv` da cena diz (sem ele, a do meio)."""
     lw, lh = movimento.tamanho(info, w, h) if p.giro else (w, h)
     W, H = info.largura_exib, info.altura_exib
     pre, vf, _ = midia.entrada_reduzida(info, math.ceil(max(W, H) * max(lw / W, lh / H)), metodo)
-    vf += (f",scale={lw}:{lh}:force_original_aspect_ratio=increase:flags=lanczos,crop={lw}:{lh},setsar=1,format=yuv420p")
+    onde = ""
+    if pv and H * lw > W * lh:   # sobra altura: a tira escolhida (o ffmpeg ainda segura o y dentro do quadro)
+        onde = f":(iw-ow)/2:'{vertical.expr_recorte(pv, p.inicio_fonte, round(H * lw / W), lh)}'"
+    vf += (f",scale={lw}:{lh}:force_original_aspect_ratio=increase:flags=lanczos,crop={lw}:{lh}{onde},setsar=1,"
+           "format=yuv420p")
     return pre, vf, movimento.filtro_zoom(None, p.quadros, w, h, p.giro) if p.giro else ""
 
 
@@ -2087,9 +2097,10 @@ def renderizar_plano(pasta: Path, p: Plano, fmt: Formato, plano_vert: dict | Non
     inter = "yuv420p10le" if pix in ("p010le", "yuv420p10le") else "yuv420p"
     if p.faixas:
         takes, cadeias = [], []
+        pvs = (plano_vert or {}).get("faixas") or [None] * faixas.QUANTAS
         for k, (q, t, h) in enumerate(zip(partes(p), trat or [None] * faixas.QUANTAS, faixas.alturas(fmt.altura))):
             info = midia.probe(midia.caminho_take(pasta, q.arquivo))
-            entrada = _entrada_da_faixa(info, q, fmt.largura, h, midia.decodificador_para(info))
+            entrada = _entrada_da_faixa(info, q, fmt.largura, h, midia.decodificador_para(info), pvs[k])
             a, v = _filtros_do_take(info, q, entrada, t, inter, fps)
             takes += a
             cadeias.append(f"[{k}:v]{v}[faixa{k}]")
@@ -2440,8 +2451,9 @@ def assinatura(pasta: Path, p: Plano, fmt: Formato, pv: dict | None, trat: cor.T
                fps: tuple[int, int] = (FPS_NUM, FPS_DEN)) -> str:
     """Tudo o que muda os quadros de um plano renderizado. Mesma assinatura = mesmo arquivo."""
     if p.faixas:
-        cada = [assinatura(pasta, q, replace(fmt, altura=h), None, t, enc_args, None, lado_maior, fps)
-                for q, t, h in zip(partes(p), trat or [None] * faixas.QUANTAS, faixas.alturas(fmt.altura))]
+        cada = [assinatura(pasta, q, replace(fmt, altura=h), pq, t, enc_args, None, lado_maior, fps)
+                for q, pq, t, h in zip(partes(p), (pv or {}).get("faixas") or [None] * faixas.QUANTAS,
+                                       trat or [None] * faixas.QUANTAS, faixas.alturas(fmt.altura))]
         return hashlib.sha1(json.dumps({"faixas": [faixas.VERSAO, *cada], "extras": extras}, sort_keys=True,
                                        ensure_ascii=False).encode("utf-8")).hexdigest()[:24]
     st = midia.caminho_take(pasta, p.arquivo).stat()
@@ -2545,8 +2557,15 @@ def cores_dos_planos(pasta: Path, planos: list[Plano], trat: cor.Tratamento | No
     return [[next(ts) for _ in partes(p)] if p.faixas else next(ts) for p in planos]
 
 
+def _cena_ou_trecho(tri: list[dict], p: Plano) -> dict:
+    """A cena da triagem de onde vem o take, ou o trecho dele no mesmo formato (para achar o enquadramento guardado)."""
+    return cena_do_plano(tri, asdict(p)) or {"id": p.cena, "arquivo": p.arquivo, "orientacao": p.orientacao,
+                                            "inicio": p.inicio_fonte, "fim": p.inicio_fonte + p.dur_fonte}
+
+
 def _enquadramentos(pasta: Path, fmt: Formato, planos: list[Plano], modo: str) -> list[dict | None]:
-    """Recorte 9:16 de cada plano, lido na hora do render (um ajuste no passo 3 vale para o rascunho)."""
+    """Recorte 9:16 de cada plano, lido na hora do render (um ajuste no passo 3 vale para o rascunho). Numa cena com 3
+    takes, {"faixas": [um por take]}: só os verticais têm o que enquadrar (a tira da altura que aparece)."""
     if not fmt.recortado:
         return [None] * len(planos)
     existentes = vertical.carregar_planos(projeto.arq_enquadramento(pasta))
@@ -2554,11 +2573,15 @@ def _enquadramentos(pasta: Path, fmt: Formato, planos: list[Plano], modo: str) -
     dir_cache = pasta / midia.PASTA_SAIDA / "triagem" / "cache"
     out, calculados = [], {}
     for p in planos:
-        if p.faixas:       # o take entra quase inteiro na faixa: não há o que enquadrar
-            out.append(None)
+        if p.faixas:       # o horizontal entra quase inteiro na faixa; o vertical, na tira escolhida ou na do meio
+            pvs = [None] * faixas.QUANTAS
+            for k, q in enumerate(partes(p)):
+                if q.orientacao == "vertical":
+                    pv = vertical.plano_da_cena(existentes, _cena_ou_trecho(tri, q))
+                    pvs[k] = pv if pv and pv.get("modo") != "nativo" else None
+            out.append({"faixas": pvs} if any(pvs) else None)
             continue
-        c = cena_do_plano(tri, asdict(p)) or {"id": p.cena, "arquivo": p.arquivo, "orientacao": p.orientacao,
-                                               "inicio": p.inicio_fonte, "fim": p.inicio_fonte + p.dur_fonte}
+        c = _cena_ou_trecho(tri, p)
         pv = vertical.plano_da_cena(existentes, c)
         if pv is None:
             if c["id"] not in calculados:

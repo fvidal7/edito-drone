@@ -57,8 +57,9 @@ function vazio(el, txt) { el.innerHTML = `<div class="vazio">${txt}</div>`; }
 const infoFmt = f => E.inicio?.formatos?.[f] || { largura: 1080, altura: 1920, recortado: f === "reels" };
 const recortado = f => !!infoFmt(f).recortado;
 const aceitaTrios = f => infoFmt(f).altura > infoFmt(f).largura;    // 3 takes juntos: só em vídeo em pé (dronetools/faixas.py)
-// as imagens de uma cena com 3 takes, uma em cada faixa, de cima para baixo
-const tresImagens = urls => `<div class="tres">${urls.map(u => `<i${u ? ` style="background-image:url('${u}')"` : ""}></i>`).join("")}</div>`;
+// as imagens de uma cena com 3 takes, uma em cada faixa, de cima para baixo; `ys`: num take vertical, onde fica a tira
+// que aparece (% da altura, 0 = em cima)
+const tresImagens = (urls, ys = []) => `<div class="tres">${urls.map((u, i) => `<i${u ? ` style="background-image:url('${u}')${ys[i] != null ? `;background-position:50% ${ys[i]}%` : ""}"` : ""}></i>`).join("")}</div>`;
 const fmtDoNome = nome => (nome.match(/_(reels|feed45|quadrado|youtube1080|youtube)(?:_v\d+)?\.mp4$/) || [])[1];
 
 // miniatura em cache (1 por segundo) mais perto do instante t de um arquivo
@@ -1137,7 +1138,7 @@ function renderStoryboard() {
     + (rampas ? ` · speed ramp em ${rampas} plano${rampas > 1 ? "s" : ""}`
       : (p.opcoes?.rampa ?? 1) > 1 ? ` · <span title="a rampa só entra nas cenas mais calmas do voo, com material de sobra">speed ramp: nenhuma cena serviu</span>` : "")
     + (zooms ? ` · <span title="aproximação leve nos planos quase parados; mude no painel de cada plano">zoom lento em ${zooms}</span>` : "")
-    + (trios ? ` · <span title="a tela dividida em três, cada faixa com um take horizontal">3 takes juntos em ${trios}</span>` : "")
+    + (trios ? ` · <span title="a tela dividida em três, cada faixa com um take">3 takes juntos em ${trios}</span>` : "")
     + (cores ? ` · <span title="cenas com ajuste de cor, look ou força próprios; mude no painel de cada plano">cor própria em ${cores}</span>` : "")
     + (trav ? ` · ${trav} travado${trav > 1 ? "s" : ""}` : "") + (p.editado ? " · editado à mão" : "")
     + (p.final ? ` · <span class="ok">gerado</span>` : "")
@@ -1158,7 +1159,7 @@ function renderStoryboard() {
     let pos = "50%", tam = "cover";
     if (vert && pl.orientacao === "horizontal") { tam = "auto 100%"; pos = `${v.x == null ? 50 : Math.min(100, Math.max(0, (v.x - frac / 2) / (1 - frac) * 100))}% 50%`; }
     el.innerHTML = `
-      <div class="sb-img" ${trio ? `>${tresImagens(vs.map(x => x.img ? arq(x.img) : ""))}`
+      <div class="sb-img" ${trio ? `>${tresImagens(vs.map(x => x.img ? arq(x.img) : ""), vs.map(x => x.y))}`
         : `style="background-image:url('${v.img ? arq(v.img) : ""}');background-size:${tam};background-position:${pos}">`}
         <span class="tag">${String(pl.n).padStart(2, "0")}</span>
         ${(pl.papel || (k === 0 ? "gancho" : "")) ? `<span class="papel ${pl.papel || "gancho"}" title="${PAPEIS[pl.papel || "gancho"] || ""}">${pl.papel || "gancho"}</span>` : ""}

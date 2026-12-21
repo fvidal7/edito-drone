@@ -1,10 +1,15 @@
-"""Três takes horizontais na mesma cena de um vídeo vertical: tocam juntos, cada um num terço da tela.
+"""Três takes na mesma cena de um vídeo vertical: tocam juntos, cada um num terço da tela.
 
 O plano continua sendo um só na linha do tempo: uma duração, uma legenda, uma trava. A cena dele é a do meio (a parte
 da tela que os botões e o texto do Instagram não cobrem) e `faixas` guarda as outras duas, [a de cima, a de baixo], cada
 uma com a sua cena, trecho, nível e cor. Aqui ficam as contas simples; escolher, trocar e renderizar é em montagem.py.
 
-Um take 16:9 entra quase inteiro num terço de 9:16 (1080x640): perde só uns 5% da largura.
+Um take 16:9 entra quase inteiro num terço de 9:16 (1080x640): perde só uns 5% da largura. De um take vertical aparece
+uma tira da altura, na largura toda: um terço do quadro, sem perder nitidez no 4K. A tira é a do meio, até alguém escolher
+outra no "Enquadrar…" da faixa; isso vale para a cena, em todos os vídeos, e fica em _edicao/vertical/enquadramento.json,
+com o mesmo formato do recorte das cenas horizontais ("x" ou "pontos" ali é o centro da tira na altura). Os horizontais
+entram antes, e um vertical em que a imagem sobe ou desce depressa só se não houver outro jeito: ela atravessaria a
+faixa num instante.
 """
 from __future__ import annotations
 
@@ -15,6 +20,8 @@ MEIO = 1                                   # a posição da cena do próprio pla
 POSICOES = ("em cima", "no meio", "embaixo")
 VERSAO = 1                                 # mude quando a montagem das faixas mudar: invalida as guardadas no cache
 MAX_POR_VIDEO = 4                          # quantas o "Montar storyboard" põe, no máximo
+LIMITE_FLUXO_Y = 3.0                       # %/s: a imagem de um take vertical que sobe ou desce mais que isso corre na faixa
+SOBEM = ("subida", "descida", "revelação", "inclina", "vertical")   # sem a medida da imagem: as que costumam correr
 # o que é de cada take, e não do plano: trocar duas faixas de lugar troca só isto
 CAMPOS = ("cena", "arquivo", "orientacao", "nota", "inicio_fonte", "dur_fonte", "velocidade", "rampa", "gama", "fator",
           "wb", "giro", "trecho_manual", "evitar")
@@ -23,6 +30,31 @@ CAMPOS = ("cena", "arquivo", "orientacao", "nota", "inicio_fonte", "dur_fonte", 
 def aceita(fmt) -> bool:
     """Só em vídeo vertical (9:16 e 4:5): num quadrado, cada terço seria uma tira fina demais."""
     return fmt.altura > fmt.largura
+
+
+def corre_na_altura(c: dict) -> bool:
+    """A imagem da cena sobe ou desce depressa (câmera inclinando, voo perto de algo)? Pela medida da triagem
+    (`fluxo_y`, %/s do quadro); nas triagens antigas, pelo tipo de plano."""
+    fy = (c.get("metricas") or {}).get("fluxo_y")
+    if fy is None:
+        return (c.get("manobra") or "").replace(" rápido", "").strip() in SOBEM
+    return abs(float(fy)) >= LIMITE_FLUXO_Y
+
+
+def cabe(c: dict) -> bool:
+    """A cena fica bem numa faixa: a horizontal entra quase inteira; da vertical, que aparece só numa tira da altura, a
+    imagem não pode correr para cima ou para baixo."""
+    return c.get("orientacao") != "vertical" or not corre_na_altura(c)
+
+
+def janela(w: int, h: int, W: int, H: int) -> float:
+    """Que fração da altura de um take W x H aparece numa faixa w x h (1 = inteira, como num horizontal no 9:16)."""
+    return min(1.0, h * W / (w * H))
+
+
+def deslocamento(centro: float, k: float) -> float:
+    """Onde fica a tira de altura `k` (fração do take) com o centro em `centro`: 0 = encostada em cima, 1 = embaixo."""
+    return 0.5 if k >= 1 else min(1.0, max(0.0, (centro - k / 2) / (1 - k)))
 
 
 def partes(p: dict) -> list[dict]:

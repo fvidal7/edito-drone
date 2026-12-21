@@ -1,15 +1,24 @@
 // Edito Drone — ajustar o enquadramento de uma cena horizontal (Etapa 5): o take inteiro toca com o recorte por cima.
 // "Seguir um assunto": clique nele e o recorte acompanha (dronetools/assunto.py). "Marcar à mão": arraste o recorte
 // onde quiser; um ponto = parado, dois ou mais = vai de um ao outro. Vale para a cena, em todos os vídeos 9:16, 4:5 e 1:1.
-// Usa de app.js: $, $$, E, api, arq, enc, esc, aviso, fmtS, curto, guardado, guardar, infoFmt, recortado,
+// Numa cena vertical (eixo "y"), o mesmo escolhe a tira da altura que aparece numa faixa de 3 takes juntos.
+// Usa de app.js: $, $$, E, api, arq, enc, esc, aviso, fmtS, curto, guardado, guardar, infoFmt, recortado, aceitaTrios,
 // carregarStoryboard, carregarVertical; de previa.js: PV, pvTocar.
 
 const EQ = { d: null, trilha: null, modo: guardado("enq-modo", "assunto"), mudou: false, raf: 0, pedido: 0, ocupado: false, arrasto: null };
 const JUNTO_MARCA = 0.3;   // s: arrastar a menos disso de um ponto muda esse ponto
 const eqVideo = $("#eq-video");
 
-// largura do recorte em fração do quadro, no formato aberto (YouTube não recorta: mostra o 9:16)
+// o recorte anda na largura (cena horizontal) ou na altura (cena vertical numa faixa de 3 takes)
+const eqY = () => EQ.d?.eixo === "y";
+const eqI = () => eqY() ? 1 : 0;
+// tamanho do recorte em fração do quadro, no eixo em que ele anda, no formato aberto (YouTube não recorta: mostra o
+// 9:16); a faixa é um terço da altura do vídeo, na largura toda
 function eqLargura() {
+  if (eqY()) {
+    const f = aceitaTrios(E.formato) ? infoFmt(E.formato) : { largura: 9, altura: 16 };
+    return Math.min(1, f.altura / 3 / f.largura * EQ.d.largura / EQ.d.altura);
+  }
   const f = recortado(E.formato) ? infoFmt(E.formato) : { largura: 9, altura: 16 };
   return Math.min(1, f.largura / f.altura * EQ.d.altura / EQ.d.largura);
 }
@@ -27,6 +36,7 @@ async function eqAbrir(id, t = null) {
   EQ.d = null; EQ.trilha = null; EQ.mudou = false; EQ.t0 = t;
   eqVideo.removeAttribute("src"); eqVideo.load();
   $("#eq-titulo").textContent = `Enquadramento · ${id}`; $("#eq-cena").textContent = "";
+  $("#enquadrar").classList.remove("eixo-y");
   eqEstado("abrindo…");
   $("#enquadrar").showModal();
   try {
@@ -38,7 +48,9 @@ async function eqAbrir(id, t = null) {
     }
     if (pedido !== EQ.pedido) return;
     EQ.d = d;
-    $("#eq-cena").textContent = `${curto(d.arquivo)} · ${fmtS(d.fim - d.inicio)}`;
+    if (eqY()) $("#eq-titulo").textContent = `Tira da faixa · ${id}`;
+    $("#eq-cena").textContent = `${curto(d.arquivo)} · ${fmtS(d.fim - d.inicio)}${eqY() ? " · a parte do take vertical que aparece na faixa" : ""}`;
+    $("#enquadrar").classList.toggle("eixo-y", eqY());
     $("#eq-palco").style.aspectRatio = `${d.largura} / ${d.altura}`;
     eqVideo.src = arq(d.proxy.rel, d.proxy.v);
     eqEstado(); eqTela();
@@ -63,7 +75,7 @@ function eqTela() {
     ? "Pare num momento em que o assunto aparece bem e clique nele: o recorte passa a andar junto, na cena inteira."
     : "Pare onde quiser e arraste o recorte: marca um ponto ali. Com um ponto ele fica parado; com dois ou mais, vai de um ao outro.";
   const n = d.marcas?.length || 0;
-  $("#eq-resumo").textContent = !d.manual ? "agora: automático" + (d.pontos.length > 1 ? " (anda sozinho)" : "")
+  $("#eq-resumo").textContent = !d.manual ? (eqY() ? "agora: a tira do meio (automático)" : "agora: automático" + (d.pontos.length > 1 ? " (anda sozinho)" : ""))
     : d.modo === "assunto" ? "agora: segue o assunto" : n > 1 ? `agora: ${n} pontos marcados` : "agora: parado onde você pôs";
   $("#eq-auto").disabled = !d.manual;
   const pos = t => `${(t - d.inicio) / (d.fim - d.inicio) * 100}%`;
@@ -78,9 +90,12 @@ function eqQuadro() {
   let t = eqVideo.currentTime;
   if (!eqVideo.paused && t >= d.fim - 0.03) { eqVideo.currentTime = d.inicio; t = d.inicio; }
   const w = eqLargura(), x = EQ.arrasto ?? eqEm(d.pontos, t)[0], a = Math.max(0, Math.min(1 - w, x - w / 2));
-  $("#eq-esq").style.width = `${a * 100}%`;
-  Object.assign($("#eq-janela").style, { left: `${a * 100}%`, width: `${w * 100}%` });
-  $("#eq-dir").style.width = `${Math.max(0, 1 - w - a) * 100}%`;
+  // o escuro antes do recorte, o recorte e o escuro depois: lado a lado ou um embaixo do outro
+  const pct = v => `${v * 100}%`, faixa = (ini, tam) => eqY() ? { left: "0", width: "100%", top: pct(ini), height: pct(tam) }
+    : { top: "0", height: "100%", left: pct(ini), width: pct(tam) };
+  Object.assign($("#eq-esq").style, faixa(0, a));
+  Object.assign($("#eq-janela").style, faixa(a, w));
+  Object.assign($("#eq-dir").style, faixa(a + w, Math.max(0, 1 - w - a)));
   const tr = EQ.trilha, al = $("#eq-alvo");
   al.hidden = !tr || t < tr[0][0] - 0.1 || t > tr.at(-1)[0] + 0.1;
   if (!al.hidden) { const [ax, ay] = eqEm(tr, t); Object.assign(al.style, { left: `${ax * 100}%`, top: `${ay * 100}%` }); }
@@ -128,16 +143,16 @@ const eqMarcar = marcas => eqGuardar("/api/enquadramento/cena", marcas.length ? 
       if (r?.perdido != null) aviso(`O assunto some ou muda muito aos ${fmtS(r.perdido - r.inicio)}: confira dali em diante.`, "info", 7000);
       return;
     }
-    const w = eqLargura(), c = Math.max(w / 2, Math.min(1 - w / 2, eqEm(EQ.d.pontos, eqVideo.currentTime)[0]));
-    pega = Math.abs(x - c) <= w / 2 ? x - c : 0;
-    EQ.arrasto = x - pega;
+    const w = eqLargura(), c = Math.max(w / 2, Math.min(1 - w / 2, eqEm(EQ.d.pontos, eqVideo.currentTime)[0])), v = [x, y][eqI()];
+    pega = Math.abs(v - c) <= w / 2 ? v - c : 0;
+    EQ.arrasto = v - pega;
     palco.setPointerCapture(ev.pointerId);
     eqQuadro();
   };
-  palco.onpointermove = ev => { if (EQ.arrasto != null && !EQ.ocupado) { EQ.arrasto = em(ev)[0] - pega; eqQuadro(); } };
+  palco.onpointermove = ev => { if (EQ.arrasto != null && !EQ.ocupado) { EQ.arrasto = em(ev)[eqI()] - pega; eqQuadro(); } };
   palco.onpointerup = ev => {
     if (EQ.arrasto == null || EQ.ocupado) return;
-    const w = eqLargura(), x = Math.max(w / 2, Math.min(1 - w / 2, em(ev)[0] - pega));
+    const w = eqLargura(), x = Math.max(w / 2, Math.min(1 - w / 2, em(ev)[eqI()] - pega));
     const ms = (EQ.d.marcas || []).map(m => [...m]), i = eqMarcaAqui();
     if (i >= 0) ms[i][1] = x; else ms.push([eqVideo.currentTime, x]);
     EQ.arrasto = x;

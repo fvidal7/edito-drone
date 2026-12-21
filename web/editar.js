@@ -30,7 +30,10 @@ function edPainel(pl) {
   bt("menos").disabled = bt("dividir").disabled = bt("inserir").disabled = pl.batidas < 2;
   bt("tirar").disabled = E.sb.plano.planos.length < 2;
   bt("juntar").hidden = trio || !aceitaTrios(E.formato);
-  bt("enquadrar").hidden = trio || v.sumiu || pl.orientacao !== "horizontal" || !recortado(E.formato);
+  // num vertical de uma faixa, o Enquadrar escolhe a tira da altura que aparece
+  bt("enquadrar").hidden = v.sumiu || !recortado(E.formato) || (trio ? q.orientacao !== "vertical" : pl.orientacao !== "horizontal");
+  bt("enquadrar").title = trio ? "que parte da altura deste take vertical aparece na faixa (vale para a cena, em todos os vídeos)"
+    : "escolher à mão a parte da imagem que aparece no vídeo em pé (vale para a cena, em todos os vídeos)";
   $("#l-pn-zoom").hidden = trio;
   edFaixas(pl);
   edZoom(pl); edNivel(q);
@@ -46,7 +49,7 @@ function edFaixas(pl) {
   const tres = $("#pn-tres"), q = takeDe(pl), v = vistoDe(q);
   tres.innerHTML = [0, 1, 2].map(i => {
     const x = takeDe(pl, i), vx = vistoDe(x);
-    return `<button data-k="${i}" class="${i === k ? "ativo" : ""}" title="o take ${FAIXAS[i]}" style="${vx.img ? `background-image:url('${arq(vx.img)}')` : ""}"><span>${x.cena}</span>${vx.nunca ? "<em>⛔</em>" : ""}</button>`;
+    return `<button data-k="${i}" class="${i === k ? "ativo" : ""}" title="o take ${FAIXAS[i]}" style="${vx.img ? `background-image:url('${arq(vx.img)}')` : ""}${vx.y != null ? `;background-position:50% ${vx.y}%` : ""}"><span>${x.cena}</span>${vx.nunca ? "<em>⛔</em>" : ""}</button>`;
   }).join("");
   $$("button", tres).forEach(b => b.onclick = () => edFaixa(+b.dataset.k));
   $("#pn-faixa-nome").textContent = `o ${FAIXAS[k]}, ${q.cena}${v.manobra ? ` · ${v.manobra}` : ""}${v.sumiu ? " · cena saiu da triagem" : ""}${v.nunca ? " · marcada ⛔" : ""}`;
@@ -146,9 +149,15 @@ async function edFazer(acao, pl) {
       `Entrou a ${r.inserido.cena} no plano ${nn(r.inserido.n)}${r.inserido.motivo ? ` (${r.inserido.motivo})` : ""}. Se quiser outra, escolha na lista.`,
       { sel: n + 1 });
     case "nunca": return proibirDoPlano(takeDe(pl));
-    case "juntar": return editarPlano({ acao: "juntar", n }, r =>
-      `Plano ${nn(n)}: ${nomesTrio(r.plano.planos[n - 1])} juntos.${pl.orientacao !== "horizontal" ? ` A ${pl.cena} é vertical e saiu.` : ""} Para mudar um deles, clique nele no painel; Ctrl+Z desfaz.`);
-    case "enquadrar": return eqAbrir(E.sb.visual?.[n - 1]?.cena || pl.cena, pl.inicio_fonte + pl.dur_fonte / 2);
+    case "juntar": return editarPlano({ acao: "juntar", n }, r => {
+      const novo = r.plano.planos[n - 1], ficou = [novo.cena, ...novo.faixas.map(f => f.cena)].includes(pl.cena);
+      const vert = [novo, ...novo.faixas].some(f => f.orientacao === "vertical");
+      return `Plano ${nn(n)}: ${nomesTrio(novo)} juntos.`
+        + (ficou ? "" : ` A ${pl.cena} saiu${pl.orientacao === "vertical" ? ": a imagem dela sobe ou desce depressa demais para uma faixa" : ""}.`)
+        + (vert ? " Do take vertical aparece a tira do meio; para escolher outra, clique nele e em Enquadrar…" : "")
+        + " Para mudar um deles, clique nele no painel; Ctrl+Z desfaz.";
+    });
+    case "enquadrar": { const q = takeDe(pl); return eqAbrir(vistoDe(q).cena || q.cena, q.inicio_fonte + q.dur_fonte / 2); }
   }
 }
 // onde a prévia está parada, se for dentro do plano (o servidor acerta na batida)

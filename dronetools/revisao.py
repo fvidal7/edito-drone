@@ -153,7 +153,8 @@ def antes(pasta: Path, doc: dict, titulo_txt: str | None = None, subtitulo: str 
     if tem < pediu and not doc.get("editado"):
         _diz(out, None, f"cenas com 3 takes juntos: pediu {pediu}, "
              + (f"só deu para {tem}" if tem else "não deu para nenhuma")
-             + ". Cada uma pede 3 cenas horizontais selecionadas, com a duração do plano e fora do resto do vídeo; o gancho "
+             + ". Cada uma pede 3 cenas selecionadas (de preferência horizontais), com a duração do plano e fora do resto "
+             "do vídeo; o gancho "
              "e o final ficam como estão", None, "trios")
 
     # duração

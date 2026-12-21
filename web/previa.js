@@ -388,27 +388,39 @@ function pvQuadro() {
 // pedaço do take que vai para a tela (0-1), `tau` s depois do começo do plano: o recorte 9:16 que anda com a cena ou
 // "cobrir" centrado, com o zoom lento por cima (dronetools/movimento.py faz a mesma conta no render). Com o horizonte
 // nivelado, quem desenha gira a janela, e aqui ela encolhe para não passar da borda
+// valor dos pontos [[s do arquivo, v]] no instante s, reta entre eles
+function pvEm(pts, s) {
+  let x = pts[0][1];
+  for (let i = 1; i < pts.length; i++) {
+    if (s <= pts[i][0]) {
+      const [t0, x0] = pts[i - 1], [t1, x1] = pts[i];
+      return t1 > t0 ? x0 + (x1 - x0) * Math.max(0, Math.min(1, (s - t0) / (t1 - t0))) : x1;
+    }
+    x = pts[i][1];
+  }
+  return x;
+}
+// num take vertical de uma faixa, onde fica a tira que aparece (% da altura, 0 = em cima), para a miniatura
+function pvAltura(q) {
+  if (!q.recorte?.pontos || !PV.d) return null;
+  const k = Math.min(1, q.largura / q.altura * (q.h || PV.d.saida[1]) / PV.d.saida[0]);
+  if (k >= 1) return null;
+  const c = Math.max(k / 2, Math.min(1 - k / 2, pvEm(q.recorte.pontos, q.inicio + q.dur_fonte / 2)));
+  return +((c - k / 2) / (1 - k) * 100).toFixed(1);
+}
 function pvFonte(p, s, vw, vh, tau = 0) {
   const z0 = p.zoom ? p.zoom[0] + (p.zoom[1] - p.zoom[0]) * Math.max(0, Math.min(1, tau / Math.max(0.001, p.duracao))) : 1, g = Math.abs(p.giro || 0) * Math.PI / 180;
   const W = PV.d.saida[0], H = p.h || PV.d.saida[1];   // com 3 takes juntos, o tamanho da faixa
   const A = W / H, z = z0 * (Math.cos(g) + Math.max(A, 1 / A) * Math.sin(g));
   if (p.recorte.tipo === "faixa") {
-    const pts = p.recorte.pontos, w = p.recorte.w;
-    let x = pts[0][1];
-    for (let i = 1; i < pts.length; i++) {
-      if (s <= pts[i][0]) {
-        const [t0, x0] = pts[i - 1], [t1, x1] = pts[i];
-        x = t1 > t0 ? x0 + (x1 - x0) * Math.max(0, Math.min(1, (s - t0) / (t1 - t0))) : x1;
-        break;
-      }
-      x = pts[i][1];
-    }
-    const c = Math.max(w / 2, Math.min(1 - w / 2, x));
+    const w = p.recorte.w, c = Math.max(w / 2, Math.min(1 - w / 2, pvEm(p.recorte.pontos, s)));
     return [c - w / z / 2, (1 - 1 / z) / 2, w / z, 1 / z];
   }
-  const a = vw / vh;
-  const w = Math.min(1, A / a) / z, h = Math.min(1, a / A) / z;
-  return [(1 - w) / 2, (1 - h) / 2, w, h];
+  // cobrir: centrado; de um take vertical numa faixa, a tira com o centro em `pontos` (o zoom fica em volta dele)
+  const a = vw / vh, hb = Math.min(1, a / A);
+  const w = Math.min(1, A / a) / z, h = hb / z;
+  const c = p.recorte.pontos && hb < 1 ? Math.max(hb / 2, Math.min(1 - hb / 2, pvEm(p.recorte.pontos, s))) : 0.5;
+  return [(1 - w) / 2, c - h / 2, w, h];
 }
 
 function pvFade(t) {
@@ -686,7 +698,7 @@ function renderFita() {
     const imgs = pvPartes(p).map(q => miniatura(q.arquivo, q.inicio + q.dur_fonte / 2)), img = p.faixas ? null : imgs[0];
     return `<div class="ft${p.travado ? " travado" : ""}${ruins.has(p.n) ? " ruim" : ""}${p.papel ? " " + p.papel : ""}" data-n="${p.n}"
       style="flex-grow:${p.duracao.toFixed(3)};${img ? `background-image:url('${img}')` : ""}"
-      title="plano ${String(p.n).padStart(2, "0")} · ${pvPartes(p).map(q => q.cena).join(" + ")} · ${fmtS(p.duracao)}${p.travado ? " · travado" : ""}${ruins.has(p.n) ? " · tem aviso" : ""}">${p.faixas ? tresImagens(imgs) : ""}<span>${p.n}</span></div>`;
+      title="plano ${String(p.n).padStart(2, "0")} · ${pvPartes(p).map(q => q.cena).join(" + ")} · ${fmtS(p.duracao)}${p.travado ? " · travado" : ""}${ruins.has(p.n) ? " · tem aviso" : ""}">${p.faixas ? tresImagens(imgs, p.faixas.map(pvAltura)) : ""}<span>${p.n}</span></div>`;
   }).join("") + '<div class="cursor"></div>';
   f.onclick = ev => {
     const r = f.getBoundingClientRect();
@@ -743,7 +755,7 @@ async function pvSelecionar(n) {
         ${c.sugerida ? '<span class="sug">sugerida</span>' : ""}
         <span class="ic proibe" role="button" title="não usar esta cena: marca ⛔ na triagem (fica fora de todas as gerações)">⛔</span></div>
       <div><b>${c.id}</b> <span class="mudo">${curto(c.arquivo)} · ${c.duracao.toFixed(1)}s</span></div>
-      <div class="mudo">${esc(c.manobra || "")}${c.usada ? " · já no vídeo" : ""}${c.selecionada ? "" : (E.sb?.plano?.recorte ? " · fora do recorte" : " · fora da seleção")}${c.saiu ? " · já passou por este plano" : ""}${c.vista ? ` · <span class="alerta" title="mostra quase o mesmo que o plano ${String(c.vista).padStart(2, "0")}">vista do plano ${String(c.vista).padStart(2, "0")}</span>` : ""}</div>
+      <div class="mudo">${esc(c.manobra || "")}${c.corre ? ` · <span class="alerta" title="só uma tira da altura dele aparece na faixa, e a imagem sobe ou desce depressa">corre na faixa</span>` : ""}${c.usada ? " · já no vídeo" : ""}${c.selecionada ? "" : (E.sb?.plano?.recorte ? " · fora do recorte" : " · fora da seleção")}${c.saiu ? " · já passou por este plano" : ""}${c.vista ? ` · <span class="alerta" title="mostra quase o mesmo que o plano ${String(c.vista).padStart(2, "0")}">vista do plano ${String(c.vista).padStart(2, "0")}</span>` : ""}</div>
       ${c.sugerida ? `<div class="motivo">${esc(c.motivo)}</div>` : ""}`;
     b.onclick = async () => {
       if (PV.tocando) pvTocar(false);
