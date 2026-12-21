@@ -160,6 +160,17 @@ do título. A vinheta é um arquivo só nas Configurações; para ter uma feita 
 mesma pasta, com o mesmo nome e o final do formato: `fim_9x16.mp4`, `fim_4x5.mp4`, `fim_1x1.mp4`, `fim_16x9.mp4`.
 O programa escolhe sozinho; sem a do formato, usa a configurada, inteira no quadro sobre fundo preto.
 
+**Traçado do voo (✈).** O caminho que o drone fez no ar, desenhado pelo GPS dos takes: um cartão por voo do dia (takes
+com mais de 30 min ou 2 km entre eles são voos diferentes). **Salvar pôster** faz uma imagem 4:5 na hora; **Criar
+filme** faz 7 s em 9:16, sem som, em que o avião desenha o voo e termina no símbolo da marca. Escreva o nome do lugar
+ou deixe em branco. A altura é exagerada para aparecer, e o pontilhado liga uma gravação à outra: ali o caminho é
+estimado. Os arquivos vão para a pasta de vídeos prontos. Takes sem GPS (ou do drone parado) ficam de fora.
+
+**Capa com a linha azul.** Nos vídeos do Instagram (Reels, 4:5 e 1:1) a capa pode levar a linha da marca, que dá uma
+volta em torno do assunto e emenda de uma capa na outra na grade do perfil. A caixinha em Gerar vídeo › Mais opções diz
+se o próximo vídeo sai com ela. Em **Vídeos prontos**, abra **capa**: ali dá para ligar, desligar, trocar o nome escrito
+e **clicar onde a volta deve ficar**, sem gerar o vídeo de novo; desligar devolve a capa com o título.
+
 **Vídeos prontos.** Cada vídeo mostra formato, música, versão, duração, planos e onde o trecho começa e
 termina. Marque dois para **Comparar lado a lado** (tocam juntos; o som vem do lado escolhido) ou para o
 **Teste cego** (a ordem é sorteada e os nomes só aparecem depois do seu voto, que fica no gabarito). **★ postado**
@@ -203,6 +214,10 @@ $mus = "C:\...\musica.mp3"
 .venv\Scripts\python drone.py melhores
 # feed do Instagram (4:5 ou 1:1), título cinematográfico, sem a vinheta
 .venv\Scripts\python drone.py reels   $voo --destino feed45 --musica $mus --look natural --titulo "Saquarema" --modelo-titulo cinema --sem-vinheta
+# capa sem a linha azul: --sem-capa-linha (reels, 4:5 e 1:1)
+# traçado do voo pelo GPS: sem --voo, lista os voos; pôster 4:5 e, com --filme, o filme de 7 s
+.venv\Scripts\python drone.py tracado $voo
+.venv\Scripts\python drone.py tracado $voo --voo 20260830_1659 --nome "Saquarema" --filme
 # configurações (marca d'água, vinheta…) e local pelo GPS
 .venv\Scripts\python drone.py config marca.arquivo "C:\Users\felipevidal\Documents\Drone\WATERMARK INSTA.mp4"
 .venv\Scripts\python drone.py config vinheta.encerramento "C:\Users\felipevidal\Documents\Drone\WATERMARK INSTA.mp4"
@@ -328,7 +343,7 @@ antigas do programa.
 | `triagem\` | `contact_sheet.jpg`, miniaturas, medições (`cache\`) e versões leves (960 px no lado maior) dos takes para o player e a prévia ao vivo (`proxy\`) |
 | `previa\` | imagem do título para a prévia ao vivo |
 | `cache_planos\` | planos já renderizados, reaproveitados quando nada mudou (até ~3 GB; os mais antigos saem primeiro) |
-| `reels\<musica>\`, `youtube\<musica>\` | folha do storyboard de cada versão; `clipes\` com os planos soltos para o CapCut, só se ligados nas Configurações |
+| `reels\<musica>\`, `youtube\<musica>\` | folha do storyboard de cada versão e o quadro da capa (`capa_base.jpg` e `capa_normal.jpg`, para ligar e desligar a linha azul); `clipes\` com os planos soltos para o CapCut, só se ligados nas Configurações |
 | `planos\` | prévia rápida de cada formato (`reels_previa.mp4`) |
 | `recortes\<recorte>\` | o mesmo, para cada recorte |
 | `cor\`, `vertical\` | quadros da galeria de looks (`cor\quadros\`), clipe antes/depois e folha do recorte 9:16 |
@@ -432,5 +447,7 @@ triados (leva segundos, pelo cache, e mantém as suas escolhas) para ativá-la.
 - **Capa inteligente:** o melhor quadro do vídeo (nota, ponto de interesse, foco e cor/contraste da cena; nunca o
   último plano, que escurece), tirado do plano limpo, com o título e a marca desenhados por cima. Em Vídeos
   prontos a capa do Reels aparece com o recorte 3:4 que a grade do perfil mostra.
+- **Linha azul na capa:** entra e sai na mesma altura do recorte 3:4, qualquer que seja o formato, para emendar na
+  capa do lado. O programa sugere a volta no sol ou no que mais destoa na foto; o lugar escolhido fica no `montagem.json`.
 - **Local automático:** "📍 local" (ou `drone.py local`) põe "Cidade · UF" pelo município mais perto do GPS do voo,
   sem internet, a partir de `dronetools\dados\municipios.csv` (lista do IBGE). Perto de divisa pode dar o vizinho.

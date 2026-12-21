@@ -1994,34 +1994,142 @@ def plano_da_capa(planos: list[Plano], cenas: list[dict] | None, evitar_ate: flo
     return int(np.argmax(pont))
 
 
-def capa_inteligente(planos: list[Plano], cenas: list[dict] | None, fmt: Formato, video: Path,
-                     limpos: dict[int, Path], tit: Titulo, mc: marca.Marca | None, antes: float,
-                     destino: Path, legendas: list[legenda.Trecho] | None = None) -> dict:
-    """Capa (EN2): o melhor quadro do vídeo — tirado do plano limpo, sem título nem marca, quando existe —
-    com o título no modelo escolhido e a marca d'água, desenhados por cima."""
+CAPA_BASE, CAPA_NORMAL = "capa_base.jpg", "capa_normal.jpg"   # na pasta da versão em _saida, com o storyboard.jpg
+
+
+def _quadro_da_capa(planos: list[Plano], cenas: list[dict] | None, fmt: Formato, video: Path, limpos: dict[int, Path],
+                    tit: Titulo, antes: float, legendas: list[legenda.Trecho] | None, k: int | None = None,
+                    direto=None):
+    """(quadro, informações, já tem o título escrito?) do plano que vira capa — `k`, ou o melhor. `direto(k)` tira o
+    quadro do take quando não há o plano limpo."""
     largura = fmt.largura if fmt.largura <= 1080 else 1280
     jn = titulo.janela(tit.modelo)
     legendas = [tr for tr in legendas or [] if tr.n is not None]     # a abertura é o título
-    k = plano_da_capa(planos, cenas, jn.fim if tit.texto else 0.0, legendas)
+    if k is None:
+        k = plano_da_capa(planos, cenas, jn.fim if tit.texto else 0.0, legendas)
     p = planos[k]
     img, limpo, ja_escrito = None, False, False
     if k in limpos and limpos[k].exists():
         img = _quadro_png(limpos[k], p.dur_saida / 2, largura)
-        limpo = img is not None
+    elif direto:
+        img = direto(k)
+    limpo = img is not None
     if img is None:  # sem o plano limpo: o quadro do vídeo final (já com a marca d'água)
         t = _livre_de_legenda(p, legendas) or p.inicio_saida + p.dur_saida / 2
         if tit.texto and t < jn.fim:  # o vídeo tem o título aqui: pega depois dele, se o plano deixar
             t = min(p.inicio_saida + p.dur_saida - 0.05, jn.fim + 0.05)
         ja_escrito = bool(tit.texto) and t < jn.fim
         img = _quadro_png(video, antes + t, largura)
+    return img, {"plano": p.n, "cena": p.cena, "limpo": limpo}, ja_escrito
+
+
+def _quadro_do_take(pasta: Path, p: Plano, fmt: Formato, trat: cor.Tratamento | None, modo: str, dir_tmp: Path):
+    """O quadro do meio do plano, com o recorte e a cor dele, sem título, legenda nem marca d'água. None se não der."""
+    um = replace(p, inicio_fonte=p.inicio_fonte + p.dur_fonte / 2, dur_fonte=0.2, quadros=1, rampa=1.0, fator=1.0, zoom=None)
+    enc = ("libx264", ["-c:v", "libx264", "-preset", "veryfast", "-crf", "6", *midia._cauda("libx264")], "yuv420p")
+    arq = dir_tmp / f"capa{SUFIXO_TMP}.mp4"
+    try:
+        renderizar_plano(pasta, um, fmt, _enquadramentos(pasta, fmt, [p], modo)[0], cores_dos_planos(pasta, [p], trat)[0],
+                         arq, [], enc)
+        return _quadro_png(arq, 0, fmt.largura if fmt.largura <= 1080 else 1280)
+    except (OSError, midia.ErroMidia):
+        return None
+    finally:
+        arq.unlink(missing_ok=True)
+
+
+def capa_inteligente(planos: list[Plano], cenas: list[dict] | None, fmt: Formato, video: Path,
+                     limpos: dict[int, Path], tit: Titulo, mc: marca.Marca | None, antes: float,
+                     destino: Path, legendas: list[legenda.Trecho] | None = None, obra: Path | None = None,
+                     direto=None) -> dict:
+    """Capa (EN2): o melhor quadro do vídeo — tirado do plano limpo ou direto do take, sem título nem marca —
+    com o título no modelo escolhido e a marca d'água, desenhados por cima. Em `obra` ficam o quadro sem nada e esta
+    capa, para `trocar_capa` pôr e tirar a linha azul sem gerar o vídeo de novo."""
+    img, info, ja_escrito = _quadro_da_capa(planos, cenas, fmt, video, limpos, tit, antes, legendas, direto=direto)
     if img is None:
         return {}
+    if obra is not None:
+        img.save(obra / CAPA_BASE, quality=95)
     if tit.texto and not ja_escrito:
         img = titulo.desenhar(img, tit.modelo, tit.texto, tit.subtitulo)
-    if mc and limpo:
+    if mc and info["limpo"]:
         img = marca.aplicar_pil(img, mc)
     img.save(destino, quality=92)
-    return {"plano": p.n, "cena": p.cena, "limpo": limpo}
+    if obra is not None:
+        shutil.copyfile(destino, obra / CAPA_NORMAL)
+    return info
+
+
+def aceita_linha(formato: str | None) -> bool:
+    """A linha azul é para a grade do perfil: só nos formatos de Reels e feed."""
+    return bool(formato in FORMATOS and FORMATOS[formato].recortado)
+
+
+def trocar_capa(pasta: Path, dir_versao: Path, video: Path, destino: Path, com_linha: bool,
+                clique: tuple[float, float] | None = None, nome: str | None = None) -> dict:
+    """Refaz a capa de um vídeo pronto com a linha azul (artes.capa) ou sem ela, e guarda a escolha no montagem.json.
+    `clique`: ponto da capa que está na tela, de 0 a 1, onde a volta deve ficar. `nome`: o que vai embaixo da linha
+    ("" = nada); None mantém o escolhido antes ou, sem escolha, o lugar do título. Devolve j["capa"]."""
+    from PIL import Image
+
+    from . import artes
+
+    j = projeto.ler_json(dir_versao / "montagem.json") or {}
+    if com_linha and not aceita_linha(j.get("formato")):
+        raise midia.ErroMidia("a linha azul é só para os formatos de Reels e feed")
+    fmt, info = FORMATOS[j["formato"]], dict(j.get("capa") or {})
+    antiga = info.get("linha") or info.get("linha_guardada") or {}
+    obra = _dir_obra(pasta, dir_versao)
+    obra.mkdir(parents=True, exist_ok=True)
+    base, normal = obra / CAPA_BASE, obra / CAPA_NORMAL
+    if not info.get("linha") and destino.is_file():        # a capa na pasta de prontos é a normal: guarda antes de trocar
+        shutil.copyfile(destino, normal)
+    if (com_linha and not base.is_file()) or (not com_linha and not normal.is_file()):
+        # vídeo de antes desta opção, ou a _saida foi apagada: o quadro sai do próprio vídeo
+        planos = [plano_de(p) for p in j.get("planos", [])]
+        if not planos or not video.is_file():
+            raise midia.ErroMidia("não achei o quadro da capa: gere o vídeo de novo")
+        tit = Titulo(j.get("titulo"), j.get("subtitulo"), j.get("modelo_titulo") or "minimo")
+        legendas, _ = legenda.do_video(pasta, j["planos"], float(j["duracao"]), tit.texto, tit.subtitulo, tit.modelo)
+        k = next((i for i, p in enumerate(planos) if p.n == info.get("plano")), None)
+        antes = float(((j.get("vinheta") or {}).get("abertura") or {}).get("duracao") or 0)
+        img, novo, ja_escrito = _quadro_da_capa(planos, None, fmt, video, {}, tit, antes, legendas, k)
+        if img is None:
+            raise midia.ErroMidia("não consegui ler o vídeo para fazer a capa")
+        info = {**info, **novo}
+        img.save(base, quality=95)
+        if not normal.is_file():
+            if tit.texto and not ja_escrito:
+                img = titulo.desenhar(img, tit.modelo, tit.texto, tit.subtitulo)
+            img.save(normal, quality=92)
+    tmp = destino.with_name(destino.stem + f"{SUFIXO_TMP}.jpg")
+    if com_linha:
+        with Image.open(base) as im:
+            foto = im.convert("RGB")
+        if clique is not None:
+            x, y = artes.ponto_na_foto(*clique, antiga.get("janela") if info.get("linha") else None, *foto.size)
+        elif "x" in antiga:
+            x, y = antiga["x"], antiga["y"]
+        else:
+            x, y = artes.sugerir(foto)
+        escrito = antiga.get("nome") if nome is None else nome.strip()[:60]
+        # marca d'água já no quadro (vídeo de antes desta opção): sem aproximar, ou ela sairia cortada
+        limite = 1.0 if j.get("marca") and not info.get("limpo") else artes.APROXIMA
+        img, janela = artes.capa(foto, artes.nome_do_titulo(j.get("titulo")) if escrito is None else escrito, x, y, limite)
+        img.save(tmp, quality=93, subsampling=0)
+        info.update(linha={"x": round(x, 4), "y": round(y, 4), "nome": escrito, "janela": [round(v, 4) for v in janela]})
+        info.pop("linha_guardada", None)
+    else:
+        shutil.copyfile(normal, tmp)
+        info.update(linha=None, linha_guardada=antiga or None)     # religar devolve a volta ao mesmo lugar
+    try:
+        finais.trocar_arquivo(tmp, destino)
+    except PermissionError as e:
+        tmp.unlink(missing_ok=True)
+        raise midia.ErroMidia("a capa está aberta em outro programa: feche e tente de novo") from e
+    j["capa"] = info
+    projeto.gravar_json(dir_versao / "montagem.json", j)
+    return info
 
 
 def storyboard(planos: list[Plano], video: Path, fmt: Formato, destino: Path, titulo: str) -> None:
@@ -2194,12 +2302,13 @@ def _enquadramentos(pasta: Path, fmt: Formato, planos: list[Plano], modo: str) -
 def renderizar_montagem(pasta: Path, doc: dict, trat: cor.Tratamento | None, titulo_txt: str | None = None,
                         subtitulo: str | None = None, fade_final: float = 0.6, previa: bool = False,
                         paralelo: int = PARALELO, modelo_titulo: str = "minimo", com_marca: bool = True,
-                        com_vinheta: bool = True) -> Path:
+                        com_vinheta: bool = True, capa_linha: bool = True) -> Path:
     """Renderiza o plano `doc`. Só muda nele o número da versão, quando a que existe não pode ser refeita por
     cima (★ postada, renomeada por você ou aberta em outro programa): aí sai a próxima.
     Final: vídeo na pasta de vídeos prontos, planos limpos, storyboard, capa e montagem.json.
     `previa`: 540p no modo mais rápido do encoder, em _saida/planos/<formato>_previa.mp4.
-    `com_marca`/`com_vinheta`: usar a marca d'água e a vinheta das Configurações (se houver)."""
+    `com_marca`/`com_vinheta`: usar a marca d'água e a vinheta das Configurações (se houver). `capa_linha`: a capa com
+    a linha azul da marca, nos formatos de Reels e feed (dá para trocar depois, em `trocar_capa`)."""
     pasta = pasta.resolve()
     midia.exigir_ffmpeg()
     t0 = time.time()
@@ -2273,6 +2382,7 @@ def renderizar_montagem(pasta: Path, doc: dict, trat: cor.Tratamento | None, tit
             shutil.rmtree(trab, ignore_errors=True)
             raise midia.ErroMidia(f"espaço insuficiente: ~{estimado / 1e9:.1f} GB necessários, "
                                   f"{livre / 1e9:.1f} GB livres")
+    capa_antes = (projeto.ler_json_ou_nada(dir_trab / "montagem.json") or {}).get("capa") or {}
     try:
         usados, limpos = _renderizar_tudo(pasta, doc, fmt_r, planos, trat, tit, fade_final, trab, video_tmp,
                                           enc_args, lado, previa, modo, paralelo, video, t0, marca_, vinhetas, legendas)
@@ -2309,7 +2419,10 @@ def renderizar_montagem(pasta: Path, doc: dict, trat: cor.Tratamento | None, tit
     except midia.ErroMidia:
         cenas = []
     info_capa = capa_inteligente(planos, cenas, fmt, video, limpos, tit, marca_,
-                                 vinhetas["abertura"].duracao if "abertura" in vinhetas else 0.0, arq_capa, legendas)
+                                 vinhetas["abertura"].duracao if "abertura" in vinhetas else 0.0, arq_capa, legendas,
+                                 _dir_obra(pasta, dir_trab) if fmt.recortado else None,
+                                 (lambda k: _quadro_do_take(pasta, planos[k], fmt, trat, modo, _dir_obra(pasta, dir_trab)))
+                                 if fmt.recortado else None)
     if not info_capa:  # não conseguiu o quadro bom: a capa de antes
         antes = vinhetas["abertura"].duracao if "abertura" in vinhetas else 0.0
         capa(video, antes + (titulo.MEIO if tit.texto else planos[0].dur_saida / 2), arq_capa,
@@ -2318,9 +2431,13 @@ def renderizar_montagem(pasta: Path, doc: dict, trat: cor.Tratamento | None, tit
     try:
         j = json.loads(arq_mont.read_text(encoding="utf-8"))
         j["capa"] = info_capa or None
+        if info_capa and all(capa_antes.get(k) == info_capa[k] for k in ("plano", "cena")):   # o mesmo quadro de antes:
+            info_capa["linha_guardada"] = capa_antes.get("linha") or capa_antes.get("linha_guardada")   # a volta fica lá
         arq_mont.write_text(json.dumps(j, ensure_ascii=False, indent=2), encoding="utf-8")
-    except (OSError, ValueError):
-        pass
+        if info_capa and capa_linha and fmt.recortado:
+            trocar_capa(pasta, dir_trab, video, arq_capa, True)
+    except (OSError, ValueError, midia.ErroMidia) as e:
+        print(f"AVISO: a capa ficou sem a linha azul: {e}", flush=True)
     print(f"\nFINAL: {video}  ({tam:.0f} MB, {total:.1f}s, {time.time() - t0:.0f}s)")
     print(f"capa:  {arq_capa}" + (f" (plano {info_capa['plano']:02d})" if info_capa else ""))
     if (_dir_obra(pasta, dir_trab) / "clipes").is_dir():
@@ -2572,7 +2689,8 @@ def executar(pasta: Path, formato: str, musica: Path, duracao: float, inicio_mus
              fade_final: float = 0.6, versao: int | str = 1, ordem_takes: str = "musica",
              normalizar: bool = True, fps: str = "30", conform: bool = False, camera_lenta: bool = True,
              recorte: str | None = None, modelo_titulo: str = "minimo", com_marca: bool = True,
-             com_vinheta: bool = True, repetir: bool = False, zoom_lento: bool = True) -> Path:
+             com_vinheta: bool = True, repetir: bool = False, zoom_lento: bool = True,
+             capa_linha: bool = True) -> Path:
     """Planeja e renderiza de uma vez (o plano também vira o rascunho do storyboard deste formato, ou do
     `recorte`, se for o vídeo de um recorte).
     `versao`: 1 = a montagem padrão (sempre a mesma para as mesmas opções); 2, 3… = alternativas
@@ -2587,7 +2705,8 @@ def executar(pasta: Path, formato: str, musica: Path, duracao: float, inicio_mus
     print(resumo_plano(doc), flush=True)
     projeto.salvar_rascunho(pasta, formato, doc)
     video = renderizar_montagem(pasta, doc, trat, titulo_txt, subtitulo, fade_final,
-                                modelo_titulo=modelo_titulo, com_marca=com_marca, com_vinheta=com_vinheta)
+                                modelo_titulo=modelo_titulo, com_marca=com_marca, com_vinheta=com_vinheta,
+                                capa_linha=capa_linha)
     doc.update(final=str(video), renderizado_em=datetime.now().isoformat(timespec="seconds"))
     projeto.salvar_rascunho(pasta, formato, doc)
     return video
@@ -2596,7 +2715,7 @@ def executar(pasta: Path, formato: str, musica: Path, duracao: float, inicio_mus
 def executar_rascunho(pasta: Path, formato: str, trat: cor.Tratamento | None, titulo_txt: str | None = None,
                       subtitulo: str | None = None, fade_final: float = 0.6, previa: bool = False,
                       recorte: str | None = None, modelo_titulo: str = "minimo", com_marca: bool = True,
-                      com_vinheta: bool = True) -> Path:
+                      com_vinheta: bool = True, capa_linha: bool = True) -> Path:
     """Renderiza o rascunho do storyboard (o plano editado na interface) — final ou prévia rápida."""
     pasta = pasta.resolve()
     doc = projeto.carregar_rascunho(pasta, formato, recorte)
@@ -2605,7 +2724,8 @@ def executar_rascunho(pasta: Path, formato: str, trat: cor.Tratamento | None, ti
                               + (f"o recorte '{recorte}'" if recorte else "este voo") + ": monte um antes")
     print(resumo_plano(doc), flush=True)
     video = renderizar_montagem(pasta, doc, trat, titulo_txt, subtitulo, fade_final, previa,
-                                PARALELO_PREVIA if previa else PARALELO, modelo_titulo, com_marca, com_vinheta)
+                                PARALELO_PREVIA if previa else PARALELO, modelo_titulo, com_marca, com_vinheta,
+                                capa_linha)
     if not previa:  # o rascunho passa a apontar para o vídeo que gerou
         atual = projeto.carregar_rascunho(pasta, formato, recorte) or doc
         if atual.get("planos") == doc.get("planos"):  # não foi editado durante o render

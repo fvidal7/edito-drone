@@ -16,6 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 import numpy as np
+from PIL import Image
 
 from dronetools import midia, montagem, projeto, triagem, vertical, vista
 from tests.test_storyboard import _cena, _ctx, _musica
@@ -83,13 +84,41 @@ class Render(unittest.TestCase):
     def test_planos_do_capcut_so_se_pedir(self):
         self.gerar(self.doc())
         obra = self.voo / "_saida" / "reels" / "musica"
-        self.assertEqual([f.name for f in obra.iterdir()], ["storyboard.jpg"])
+        self.assertEqual(sorted(f.name for f in obra.iterdir()),
+                         [montagem.CAPA_BASE, montagem.CAPA_NORMAL, "storyboard.jpg"])
         with mock.patch.object(montagem.config, "carregar", return_value={**montagem.config.carregar(),
                                                                           "clipes_limpos": True}):
             self.gerar(self.doc())
         self.assertEqual(sorted(f.name for f in (obra / "clipes").iterdir()), ["01_c001.mp4", "02_c002.mp4"])
         self.gerar(self.doc())
         self.assertFalse((obra / "clipes").exists())
+
+    def test_capa_sai_do_take_sem_titulo_nem_marca(self):
+        """O quadro guardado para a capa vem limpo, com o recorte e a cor do vídeo, mesmo com título e marca nos planos."""
+        Image.new("RGBA", (60, 60), (255, 0, 0, 255)).save(self.dir / "logo.png")
+        puro = self.gerar(self.doc())                                             # o mesmo vídeo, sem nada por cima
+        def do_video(p, d):
+            return np.asarray(montagem._quadro_png(puro, p["inicio_saida"] + p["dur_saida"] / 2 + d / 30, 180), int)
+        meios = {p["n"]: [do_video(p, d) for d in (0, -2, 2)] for p in self.doc()["planos"]}
+        for com_linha in (True, False):
+            with redirect_stdout(io.StringIO()), mock.patch.object(
+                    montagem.marca, "configurada", return_value=montagem.marca.Marca(self.dir / "logo.png", "sup-dir", 0.3, 1.0)):
+                video = montagem.renderizar_montagem(self.voo, self.doc(), None, "Paraty", com_vinheta=False, capa_linha=com_linha)
+            obra = self.voo / "_saida" / "reels" / "musica"
+            capa = projeto.ler_json(self.voo / "_edicao" / "reels" / "musica" / "montagem.json")["capa"]
+            self.assertEqual((capa["limpo"], bool(capa.get("linha"))), (True, com_linha))
+            with Image.open(obra / montagem.CAPA_BASE) as im:
+                base = np.asarray(im.convert("RGB"), int)
+            certo, antes, depois = (np.abs(base - q).mean() for q in meios[capa["plano"]])
+            self.assertLess(certo, 4.5)
+            self.assertLess(certo, 0.7 * min(antes, depois))                      # é o quadro do meio, não um vizinho
+            with Image.open(obra / montagem.CAPA_NORMAL) as im:
+                normal = np.asarray(im.convert("RGB"), int)
+            vermelho = lambda a: int(((a[..., 0] > 200) & (a[..., 1:].max(-1) < 60)).sum())
+            self.assertGreater(vermelho(normal), vermelho(base) + 1000)           # a marca só na capa com o título
+            self.assertEqual([f.name for f in obra.glob("*.tmp*")], [])
+            self.assertEqual((video.parent / f"{video.stem}_capa.jpg").read_bytes() == (obra / montagem.CAPA_NORMAL).read_bytes(),
+                             not com_linha)
 
     def test_postado_nao_e_refeito(self):
         v1 = self.gerar(self.doc())

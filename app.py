@@ -22,7 +22,7 @@ from pathlib import Path
 
 from datetime import datetime
 
-from flask import Flask, abort, jsonify, request, send_file, send_from_directory
+from flask import Flask, Response, abort, jsonify, request, send_file, send_from_directory
 from werkzeug.exceptions import HTTPException
 
 from dronetools import config, cor, gabarito, hiperlapse, midia, progresso, projeto
@@ -33,7 +33,7 @@ PYTHON = sys.executable
 EXTENSOES_AUDIO = {".mp3", ".m4a", ".wav", ".flac", ".aac", ".ogg"}
 # ajustes que a interface guarda por voo em <pasta>/_edicao/projeto.json
 CHAVES_PROJETO = {"titulo": str, "subtitulo": str, "musica": str, "inicio_musica": str, "cor": dict,
-                  "perfil_cor": str, "modelo_titulo": str, "estilo": str, "takes": dict}
+                  "perfil_cor": str, "modelo_titulo": str, "estilo": str, "takes": dict, "tracado": dict}
 PERFIS_COR = ("auto", "normal", "dlogm", "hlg")
 
 app = Flask(__name__, static_folder=None)
@@ -216,7 +216,7 @@ def _proxies_depois_da_triagem(pasta: Path) -> None:
     except Exception:  # noqa: BLE001 — a fila é um extra: nunca derruba a tarefa
         traceback.print_exc()
 
-COMANDOS = {"triagem", "cor", "vertical", "reels", "youtube", "takes"}
+COMANDOS = {"triagem", "cor", "vertical", "reels", "youtube", "takes", "tracado"}
 
 
 def _montar_args(comando: str, o: dict) -> list[str]:
@@ -267,6 +267,8 @@ def _montar_args(comando: str, o: dict) -> list[str]:
             a.append("--sem-marca")
         if o.get("vinheta") is False:
             a.append("--sem-vinheta")
+        if o.get("capa_linha") is False:
+            a.append("--sem-capa-linha")
     if comando == "reels" and o.get("destino") in ("reels", "feed45", "quadrado"):
         a.extend(["--destino", o["destino"]])
     if comando in ("reels", "youtube") and (o.get("do_storyboard") or o.get("previa")):
@@ -311,6 +313,10 @@ def _montar_args(comando: str, o: dict) -> list[str]:
         if o.get("qualidade") in ("original", "4k", "1080"):
             a.extend(["--qualidade", o["qualidade"]])
         txt("destino", "--destino")
+        txt("nome", "--nome")
+    if comando == "tracado":  # o filme; o pôster sai na hora (api_tracado_poster)
+        a.append("--filme")
+        txt("voo", "--voo")
         txt("nome", "--nome")
     if comando in ("vertical", "takes") and o.get("cenas"):
         a.extend(["--cenas", ",".join(o["cenas"])])
@@ -529,13 +535,16 @@ def _arqs_finais(pasta: Path, montagens: dict[str, tuple[Path, dict]] | None = N
 
 def _finais(pasta: Path) -> list[dict]:
     """Vídeos prontos do voo, do mais novo ao mais antigo, com formato, música, versão e se foi postado."""
+    from dronetools import artes, montagem
+
     montagens = _montagens_por_final(pasta)
     out = []
     for f in sorted(_arqs_finais(pasta, montagens).values(), key=lambda f: -f.stat().st_mtime):
         d, j = montagens.get(f.name, (None, None))
         capa = _capa_do_final(f, j)
         item = {"nome": f.name, "rel": _rel(pasta, f), "mb": round(f.stat().st_size / 1e6, 1),
-                "capa": _rel(pasta, capa) if capa else None, "mtime": f.stat().st_mtime}
+                "capa": _rel(pasta, capa) if capa else None, "mtime": f.stat().st_mtime,
+                "capa_mtime": capa.stat().st_mtime if capa else None}
         if j:
             item.update(formato=j.get("formato"), musica=Path(j.get("musica", "")).stem,
                         versao=j.get("versao_montagem"), duracao=j.get("duracao"), planos=len(j.get("planos", [])),
@@ -543,6 +552,11 @@ def _finais(pasta: Path) -> list[dict]:
                         fps=j.get("fps"), trecho=(j.get("trecho") or {}).get("descricao"), cor=j.get("cor"),
                         titulo=j.get("titulo"), recorte=j.get("recorte_nome") or j.get("recorte"),
                         conferencia=j.get("conferencia"), audio=j.get("audio"))
+            if capa and montagem.aceita_linha(j.get("formato")):
+                info = j.get("capa") or {}
+                nome = (info.get("linha") or info.get("linha_guardada") or {}).get("nome")
+                item.update(capa_linha=bool(info.get("linha")),
+                            capa_nome=artes.nome_do_titulo(j.get("titulo")) if nome is None else nome)
         out.append(item)
     return out
 
@@ -1290,6 +1304,35 @@ def api_final_postado():
     return jsonify({"finais": _finais(pasta)})
 
 
+@app.post("/api/final/capa")
+def api_final_capa():
+    """Põe ou tira a linha azul da capa de um vídeo pronto, muda o lugar da volta (`x`, `y`: clique na capa, de 0 a 1)
+    ou o nome embaixo dela. O vídeo não é gerado de novo."""
+    from dronetools import montagem
+
+    d = request.get_json()
+    pasta = _pasta(d.get("pasta"))
+    if JOB.rodando and JOB.comando in ("reels", "youtube") and Path(JOB.pasta) == pasta:
+        abort(409, "aguarde o vídeo que está sendo gerado")
+    f = _final(pasta, d.get("nome"))
+    dir_v, j = _montagens_por_final(pasta).get(f.name, (None, None))
+    if j is None:
+        abort(404, "esse vídeo não tem montagem.json (foi gerado por uma versão antiga ou a pasta foi apagada)")
+    clique = None
+    if d.get("x") is not None:
+        try:
+            clique = min(1.0, max(0.0, float(d["x"]))), min(1.0, max(0.0, float(d["y"])))
+        except (KeyError, TypeError, ValueError):
+            abort(400, "pedido incompleto")
+    texto = d.get("texto")
+    try:
+        montagem.trocar_capa(pasta, dir_v, f, _capa_do_final(f, j) or f.with_name(f.stem + "_capa.jpg"),
+                             bool(d.get("linha")), clique, str(texto) if texto is not None else None)
+    except midia.ErroMidia as e:
+        abort(422, str(e))
+    return jsonify({"finais": _finais(pasta)})
+
+
 @app.post("/api/final/apagar")
 def api_final_apagar():
     """Apaga uma versão: o vídeo, a capa e a pasta de trabalho (planos limpos, storyboard, montagem.json).
@@ -1321,6 +1364,58 @@ def api_final_apagar():
                        versao=(j or {}).get("versao_montagem"))
     return jsonify({"finais": _finais(pasta),
                     "liberado_mb": round(max(0, midia.espaco_livre(pasta) - antes) / 1e6, 1)})
+
+
+# --------------------------------------------------------------------------- traçado do voo
+
+def _tracados(pasta: Path) -> list[dict]:
+    from dronetools import tracado
+
+    nomes = _ler_projeto(pasta).get("tracado") or {}
+    out = []
+    for v in tracado.voos(pasta):
+        prontos = {t: {"rel": _rel(pasta, a), "mtime": a.stat().st_mtime} for t, a in tracado.prontos(pasta, v.id).items()}
+        out.append({"id": v.id, "quando": f"{v.inicio:%d/%m às %Hh%M}", "takes": len(v.takes),
+                    "metros": round(sum(map(tracado.anda, v.takes))), "nome": nomes.get(v.id), **prontos})
+    return out
+
+
+@app.get("/api/tracado")
+def api_tracado():
+    """Os voos da pasta que têm GPS para desenhar, com o pôster e o filme já feitos."""
+    return jsonify({"voos": _tracados(_pasta(request.args.get("pasta")))})
+
+
+@app.get("/api/tracado/amostra")
+def api_tracado_amostra():
+    """O pôster do voo em tamanho pequeno, sem gravar nada."""
+    import io
+
+    from dronetools import tracado
+
+    pasta = _pasta(request.args.get("pasta"))
+    try:
+        im = tracado.poster(tracado.achar(pasta, request.args.get("voo") or ""), (request.args.get("nome") or "")[:60], 432, 540)
+    except midia.ErroMidia as e:
+        abort(404, str(e))
+    b = io.BytesIO()
+    im.save(b, "JPEG", quality=90)
+    return Response(b.getvalue(), mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/tracado/poster")
+def api_tracado_poster():
+    from dronetools import tracado
+
+    d = request.get_json()
+    pasta = _pasta(d.get("pasta"))
+    try:
+        arq = tracado.salvar_poster(pasta, str(d.get("voo") or ""), str(d.get("nome") or "").strip()[:60])
+    except midia.ErroMidia as e:
+        abort(422, str(e))
+    except PermissionError:
+        abort(409, "o pôster está aberto em outro programa: feche e tente de novo")
+    return jsonify({"voos": _tracados(pasta), "arquivo": arq.name})
 
 
 @app.get("/api/espaco")

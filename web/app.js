@@ -21,7 +21,7 @@ const E = {
 };
 
 const NOMES = { triagem: "Triagem", cor: "Comparando cores", vertical: "Enquadramento 9:16",
-  reels: "Gerando Reels", youtube: "Gerando vídeo do YouTube", takes: "Exportando takes" };
+  reels: "Gerando Reels", youtube: "Gerando vídeo do YouTube", takes: "Exportando takes", tracado: "Filme do traçado" };
 
 // ------------------------------------------------------------------ utilidades
 async function api(url, corpo) {
@@ -122,6 +122,7 @@ async function carregarVoo() {
   carregarStoryboard();
   if ($("#aba-vertical").classList.contains("ativa")) carregarVertical();
   if ($("#aba-takes").classList.contains("ativa")) infoTakes();
+  if ($("#aba-tracado").classList.contains("ativa")) pv("carregarTracado");
 }
 function infoVoo() {
   const t = E.voo?.triagem;
@@ -178,6 +179,7 @@ $$("#passos button").forEach(b => b.onclick = () => {
   if (b.dataset.aba === "montar") carregarStoryboard();
   if (b.dataset.aba === "cor") abrirCor();
   if (b.dataset.aba === "takes") infoTakes();
+  if (b.dataset.aba === "tracado") pv("carregarTracado");
   if (b.dataset.aba === "config") carregarConfig();
 });
 
@@ -748,7 +750,7 @@ function montarFormato() {
   E.cor = corDoEstilo(estiloDoVoo()); sincronizarCor();
   for (const k of ["speed_ramp", "normalizar", "ordem", "repetir", "fps", "conform", "camera_lenta", "zoom_lento"]) $("#m-" + k).onchange = marcarDesatualizado;
   $("#m-inicio_musica").addEventListener("change", analisarMusica);
-  for (const k of ["marca", "vinheta"]) {
+  for (const k of ["marca", "vinheta", "capa_linha"]) {
     $("#m-" + k).checked = guardado("m-" + k, true);
     $("#m-" + k).onchange = e => guardar("m-" + k, e.target.checked);
   }
@@ -765,6 +767,7 @@ function aplicarFormato(reset) {
   if (!CFG_FMT[E.formato]) E.formato = "reels";
   const c = CFG_FMT[E.formato];
   $$("#formatos button").forEach(b => b.classList.toggle("ativo", b.dataset.fmt === E.formato));
+  $("#l-m-capa_linha").hidden = !recortado(E.formato);   // é para a grade do perfil
   const d = $("#m-duracao"); d.min = c.min; d.max = c.max;
   if (reset) porDuracao(estiloDoVoo());
   $("#o-duracao").textContent = d.value;
@@ -935,7 +938,8 @@ function opcoesRender() {
   const o = { ...opcoesCor(), titulo: $("#m-titulo").value.trim(), subtitulo: $("#m-subtitulo").value.trim(),
     sem_fade: $("#m-sem_fade").checked, do_storyboard: true, recorte: E.recorte,
     modelo_titulo: $("#m-modelo_titulo").value,
-    marca: $("#m-marca").checked && !$("#m-marca").disabled, vinheta: $("#m-vinheta").checked && !$("#m-vinheta").disabled };
+    marca: $("#m-marca").checked && !$("#m-marca").disabled, vinheta: $("#m-vinheta").checked && !$("#m-vinheta").disabled,
+    capa_linha: $("#m-capa_linha").checked };
   if (recortado(E.formato)) o.destino = E.formato;
   else o.resolucao = E.formato === "youtube1080" ? "1080" : "4k";
   return o;
@@ -990,7 +994,8 @@ function resumoGrupos() {
   const partes = [`planos de ${virg($("#m-plano_min").value)} a ${virg($("#m-plano_max").value)} s`, `${$("#m-fps").value} fps`,
     ligado("#m-conform") ? "conform" : "", ligado("#m-speed_ramp") ? "speed ramp" : "", ligado("#m-zoom_lento") ? "" : "sem zoom lento",
     { lugar: "por lugar", voo: "ordem do voo" }[$("#m-ordem").value] || "", ligado("#m-repetir") ? "repete cenas" : "",
-    ligado("#m-marca") ? "marca" : "", ligado("#m-vinheta") ? "vinheta" : ""];
+    ligado("#m-marca") ? "marca" : "", ligado("#m-vinheta") ? "vinheta" : "",
+    recortado(E.formato) && ligado("#m-capa_linha") ? "capa com a linha" : ""];
   $("#g-mais-resumo").textContent = "· " + partes.filter(Boolean).join(" · ");
   pv("mostrarEstilo");
 }
@@ -1282,6 +1287,7 @@ $("#bt-takes").onclick = async () => {
 $("#bt-abrir-takes").onclick = () => abrir("takes");
 
 // ------------------------------------------------------------------ vídeos prontos
+E.capasAbertas = new Set();  // vídeos com a capa à mostra
 E.marcados = [];  // nomes dos vídeos marcados para comparar (no máximo 2)
 const fpsTexto = fps => { const [a, b] = String(fps).split("/").map(Number); return (a / (b || 1)).toFixed(3).replace(/\.?0+$/, "").replace(".", ","); };
 function blocoFinal(f, grande = false) {
@@ -1290,14 +1296,17 @@ function blocoFinal(f, grande = false) {
     f.planos ? `${f.planos} planos` : "", f.fps && f.fps !== "30000/1001" ? `${fpsTexto(f.fps)} fps` : ""].filter(Boolean).join(" · ") : "";
   const marcado = E.marcados.includes(f.nome);
   return `<div class="final${marcado ? " marcado" : ""}${f.postado ? " postado" : ""}" data-nome="${esc(f.nome)}" ${grande ? `style="max-width:${vert ? 420 : 960}px"` : ""}>
-    ${comZonas(`<video src="${arq(f.rel, f.mtime)}" ${f.capa ? `poster="${arq(f.capa, f.mtime)}"` : ""} controls preload="metadata"></video>`, grande ? fmt : "")}
+    ${comZonas(`<video src="${arq(f.rel, f.mtime)}" ${f.capa ? `poster="${arq(f.capa, f.capa_mtime)}"` : ""} controls preload="metadata"></video>`, grande ? fmt : "")}
     <div class="info"><span><b>${esc(f.nome)}</b><br><span class="mudo">${f.mb} MB${f.renderizado_em ? " · " + new Date(f.renderizado_em).toLocaleString() : ""}</span></span>
       ${grande && fmt === "reels" ? `<label class="inline zonas-ctl"><input type="checkbox" class="ver-zonas" ${guardado("zonas", true) ? "checked" : ""}> zonas seguras</label>` : ""}</div>
     ${meta || f.postado ? `<div class="meta">${meta}${f.postado ? ` · <span class="postado">★ postado em ${new Date(f.postado).toLocaleDateString()}</span>` : ""}
       ${f.trecho ? `<br>${esc(f.trecho)}` : ""}</div>` : ""}
     ${conferido(f)}
-    ${f.capa && vert ? `<details class="capa-det"><summary>capa${fmt === "reels" ? " · como fica na grade do perfil (3:4)" : ""}</summary>
-      <div class="capa-box${fmt === "reels" ? " grade34" : ""}"><img src="${arq(f.capa, f.mtime)}" alt="capa" loading="lazy"><div class="corte"></div></div></details>` : ""}
+    ${f.capa && vert ? `<details class="capa-det" ${E.capasAbertas.has(f.nome) ? "open" : ""}><summary>capa${fmt === "reels" ? " · como fica na grade do perfil (3:4)" : ""}</summary>
+      ${f.capa_linha === undefined ? "" : `<div class="capa-ctl"><label class="check"><input type="checkbox" data-capa-linha ${f.capa_linha ? "checked" : ""}> Linha azul</label>
+        ${f.capa_linha ? `<input data-capa-nome maxlength="60" value="${esc(f.capa_nome)}" placeholder="nome do lugar" title="o que vai escrito embaixo da linha">` : ""}</div>`}
+      <div class="capa-box${fmt === "reels" ? " grade34" : ""}${f.capa_linha ? " clicavel" : ""}"><img src="${arq(f.capa, f.capa_mtime)}" alt="capa" loading="lazy"><div class="corte"></div></div>
+      ${f.capa_linha ? `<div class="mudo">Clique na capa onde a volta da linha deve ficar.</div>` : ""}</details>` : ""}
     <div class="acoes">
       ${grande ? "" : `<label><input type="checkbox" data-marcar ${marcado ? "checked" : ""}> comparar</label>`}
       ${f.formato ? `<button class="sec mini${f.postado ? " ativo" : ""}" data-postado title="${f.postado ? "desmarcar" : "marcar como postado: os próximos vídeos deste voo preferem outras cenas"}">★ postado</button>` : ""}
@@ -1322,6 +1331,12 @@ function ligarBotoesFinais(el) {
     if (!f) return;
     const pb = $("[data-postado]", card); if (pb) pb.onclick = () => marcarPostado(f);
     const ap = $("[data-apagar]", card); if (ap) ap.onclick = () => apagarFinal(f);
+    const det = $(".capa-det", card);
+    if (det) det.ontoggle = () => E.capasAbertas[det.open ? "add" : "delete"](nome);
+    const cl = $("[data-capa-linha]", card); if (cl) cl.onchange = () => trocarCapa(card, f, { linha: cl.checked });
+    const cn = $("[data-capa-nome]", card); if (cn) cn.onchange = () => trocarCapa(card, f, { linha: true, texto: cn.value });
+    const cb = $(".capa-box.clicavel img", card);
+    if (cb) cb.onclick = ev => { const r = cb.getBoundingClientRect(); trocarCapa(card, f, { linha: true, x: (ev.clientX - r.left) / r.width, y: (ev.clientY - r.top) / r.height }); };
     const mc = $("[data-marcar]", card); if (mc) mc.onchange = () => marcarComparar(nome, mc.checked);
   });
 }
@@ -1340,6 +1355,29 @@ function marcarComparar(nome, sim) {
   if (sim) E.marcados.push(nome);
   if (E.marcados.length > 2) E.marcados.shift();  // marca o 3º: sai o mais antigo
   renderFinais();
+}
+// a capa é refeita na hora, sem gerar o vídeo de novo
+async function trocarCapa(card, f, mudanca) {
+  const box = $(".capa-box", card), pasta = E.pasta;
+  if (box.classList.contains("fazendo")) return;
+  box.classList.add("fazendo");
+  try {
+    const r = await api("/api/final/capa", { pasta, nome: f.nome, ...mudanca });
+    if (E.pasta !== pasta) return;
+    E.voo.finais = r.finais;
+  } catch (e) { aviso(e.message); }
+  const agora = (E.voo?.finais || []).find(x => x.nome === f.nome);
+  if (!agora) return;
+  // só a parte da capa, com a imagem já carregada: a página não pula e o vídeo que toca não para
+  const img = new Image(); img.src = arq(agora.capa, agora.capa_mtime); img.alt = "capa";
+  await img.decode().catch(() => {});
+  if (!card.isConnected) return;
+  const novo = document.createElement("div");
+  novo.innerHTML = blocoFinal(agora);
+  $(".capa-box img", novo).replaceWith(img);
+  $(".capa-det", card).replaceWith($(".capa-det", novo));
+  $("video", card).poster = img.src;
+  ligarBotoesFinais(card.parentElement);
 }
 async function marcarPostado(f) {
   try {

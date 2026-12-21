@@ -147,7 +147,8 @@ def _montar(args, formato: str) -> int:
 
     pasta = Path(args.pasta)
     fade = 0.0 if args.sem_fade else 0.6
-    extras = dict(modelo_titulo=args.modelo_titulo, com_marca=not args.sem_marca, com_vinheta=not args.sem_vinheta)
+    extras = dict(modelo_titulo=args.modelo_titulo, com_marca=not args.sem_marca, com_vinheta=not args.sem_vinheta,
+                  capa_linha=not args.sem_capa_linha)
     if args.do_storyboard or args.previa:
         montagem.executar_rascunho(pasta, formato, _tratamento(args, pasta), args.titulo, args.subtitulo, fade,
                                    previa=args.previa, recorte=args.recorte, **extras)
@@ -211,6 +212,19 @@ def cmd_takes(args) -> int:
     ids = [x.strip() for x in args.cenas.split(",")] if args.cenas else None
     takes.executar(pasta, args.formato, ids, _tratamento(args, pasta), "4k" if args.uhd else args.qualidade,
                    not args.sem_normalizar, args.recorte, Path(args.destino) if args.destino else None, args.nome)
+    return 0
+
+
+def cmd_tracado(args) -> int:
+    from dronetools import tracado
+
+    pasta = Path(args.pasta).resolve()
+    if not args.voo:
+        for v in tracado.voos(pasta):
+            print(f"  {v.id}  {v.inicio:%d/%m às %Hh%M}  {len(v.takes)} takes")
+        return 0
+    arq = (tracado.salvar_filme if args.filme else tracado.salvar_poster)(pasta, args.voo, args.nome or "")
+    print(f"FINAL: {arq}")
     return 0
 
 
@@ -292,6 +306,8 @@ def _args_montagem(p: argparse.ArgumentParser, duracao: float, plano_min: float,
                    help="minimo = negrito com sombra; cinema = maiúsculas espaçadas no meio; legenda = faixa embaixo")
     p.add_argument("--sem-marca", action="store_true", help="sem a marca d'água das Configurações")
     p.add_argument("--sem-vinheta", action="store_true", help="sem a vinheta de abertura/encerramento das Configurações")
+    p.add_argument("--sem-capa-linha", action="store_true",
+                   help="a capa sai só com o título, sem a linha azul da marca (Reels e feed)")
     _args_velocidade(p)
     _args_cor(p)
     _arg_normalizar(p)
@@ -483,6 +499,13 @@ def main(argv: list[str] | None = None) -> int:
     _arg_normalizar(k)
     _arg_recorte(k)
     k.set_defaults(func=cmd_takes)
+
+    tr = sub.add_parser("tracado", help="desenho do voo pelo GPS dos takes: pôster 4:5 ou filme 9:16 de 7 s")
+    tr.add_argument("pasta", help="pasta do voo (já triada)")
+    tr.add_argument("--voo", help="AAAAMMDD_HHMM do voo (sem ele, lista os voos da pasta)")
+    tr.add_argument("--nome", help="nome do lugar que aparece no desenho")
+    tr.add_argument("--filme", action="store_true", help="o filme em vez do pôster")
+    tr.set_defaults(func=cmd_tracado)
 
     mt = sub.add_parser("melhores", help="biblioteca dos melhores takes de todos os voos (guardar e listar)")
     mt.add_argument("pasta", nargs="?", help="pasta do voo (já triada)")
