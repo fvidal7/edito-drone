@@ -5,14 +5,18 @@ subpasta do voo com essas fotos entra na triagem como um take que se chama como 
 é montado aqui, em <voo>/_saida/hiperlapse/<pasta>.mp4, e refeito a partir das fotos quando falta ou quando as
 escolhas mudam. As escolhas de cada hiperlapse ficam em <voo>/_edicao/hiperlapse.json.
 
-O vídeo sai na resolução das fotos (até 4096 px no lado maior), a 30 fps:
-- estabilização: o movimento de uma foto para a outra é medido no que não se move, abaixo do horizonte (achado pela
-  inclinação do gimbal), e o caminho é travado (drone parado) ou suavizado (drone andando), com um corte fixo nas
-  bordas, o menor que esconde a correção;
-- cintilação: o brilho e a cor do chão, foto a foto, passam a seguir uma curva suave (exposição e branco automáticos
-  mudam em degraus). Uma ou duas fotos bem mais claras que as vizinhas (um raio) ficam fora da conta e continuam lá;
-- quadros intermediários por fluxo óptico (DIS), medido em imagens normalizadas, para o clarão de um raio não ser
-  tomado por movimento.
+O vídeo sai na resolução das fotos (até 4096 px no lado maior), a 30 fps. A régua é o vídeo que o próprio drone faz
+das mesmas fotos (3840x2160, uma foto por quadro):
+- uma foto por quadro, como no drone; mais lento só se a pessoa pedir ou se ficasse curto demais para a montagem;
+- estabilização: com o drone parado, cada foto é alinhada direto à do meio por um modelo da câmera (o gimbal gira um
+  pouco e o drone balança sobre um chão plano; o céu só gira). Com ele andando, o caminho medido foto a foto é
+  suavizado. O que se mede é o que não se move: abaixo do horizonte, achado pela inclinação do gimbal. Um corte fixo
+  nas bordas, o menor possível, esconde a correção;
+- cintilação: os tons de cada foto (do preto ao branco, em cada cor) passam a seguir uma curva suave no tempo. Uma ou
+  duas fotos bem mais claras que as vizinhas (um raio) ficam fora da conta e continuam lá;
+- quadros intermediários: os detalhes vêm de UMA foto só, levada pelo fluxo óptico. Misturar as duas borra, e a
+  nitidez passa a pulsar de um quadro para o outro;
+- nitidez realçada como a do drone, poupando o ruído do céu, e compressão que não transforma as nuvens em blocos.
 
 Tudo o que é lido das fotos fica guardado em _saida/hiperlapse/<pasta>.fotos.json, e o que o vídeo usou em
 <pasta>.json (refazer só quando as fotos, as escolhas ou VERSAO mudam).
@@ -26,6 +30,7 @@ import os
 import re
 import subprocess
 import tempfile
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
@@ -39,15 +44,17 @@ PADRAO_FOTO = re.compile(r"^HYPERLAPSE_(\d+)\.jpe?g$", re.I)
 MIN_FOTOS = 10            # menos que isso não é um hiperlapse (nem 1 s de vídeo)
 FPS = 30
 QUADROS = (1, 2, 3, 4)    # quadros de vídeo por foto (1 = só as fotos; 2 = um intermediário entre cada par…)
-DUR_ALVO = 4.0            # s: o padrão é o menor número de quadros por foto que dê pelo menos isto…
-K_MIN_AUTO = 2            # …e pelo menos um intermediário entre as fotos (a 30 fps, só as fotos pulam)
+DUR_ALVO = 2.0            # s: o padrão é o menor número de quadros por foto que dê pelo menos isto (a triagem
+                          # descarta cenas mais curtas); com 60 fotos ou mais, é uma foto por quadro
 LADO_MAX = 4096           # px: fotos maiores são reduzidas (HEVC por hardware e o resto do programa)
 ZOOM_MAX = 1.10           # corte máximo para esconder a estabilização; passou disso, suaviza em vez de travar
 SIGMA_CAMINHO = 5.0       # fotos: suavização do caminho com o drone andando
-SIGMA_CAMERA = 3.0        # fotos: suavização do brilho e da cor do chão (tira a cintilação)
+SIGMA_CAMERA = 3.0        # fotos: suavização dos tons (tira a cintilação)
+TOM_MAX = 20.0            # níveis (de 255): o máximo que a correção da cintilação muda um tom
 LIMITE_CLARAO = 0.06      # log do brilho (~6%): foto isolada mais clara ou escura que isso é um clarão (raio)
-QUALIDADE = 18            # do encoder (como o CRF: menor = melhor); o take é material de trabalho
-VERSAO = 4                # mude quando a montagem do vídeo mudar: os vídeos são refeitos na próxima triagem
+NITIDEZ = 0.55            # realce de nitidez (raio de 1,1 px): deixa como a do vídeo do drone…
+NITIDEZ_LIMIAR = 3.0      # …sem realçar o que varia menos que isto (níveis), que é o ruído do céu
+VERSAO = 5                # mude quando a montagem do vídeo mudar: os vídeos são refeitos na próxima triagem
 ARQ_OPCOES = "hiperlapse.json"  # dentro da _edicao
 PADRAO_OPCOES = {"quadros_por_foto": None, "estabilizar": True, "corrigir_camera": True}
 
@@ -193,7 +200,7 @@ def duracao(n_fotos: int, k: int) -> float:
 
 
 def quadros_auto(n_fotos: int) -> int:
-    for k in (q for q in QUADROS if q >= K_MIN_AUTO):
+    for k in QUADROS:
         if duracao(n_fotos, k) >= DUR_ALVO:
             return k
     return QUADROS[-1]
@@ -412,6 +419,19 @@ def _gauss(x: np.ndarray, sigma: float) -> np.ndarray:
     return np.stack([np.convolve(pad[:, j], k, mode="valid") for j in range(x.shape[1])], 1)
 
 
+_QUANTIS = np.linspace(0.01, 0.99, 50)
+
+
+def tons_de(img: np.ndarray) -> np.ndarray:
+    """Os tons da foto: 50 quantis (de 1% a 99%) de cada canal BGR, em níveis com fração. Forma (50, 3)."""
+    out = np.empty((len(_QUANTIS), 3))
+    for c in range(3):
+        hist = np.bincount(img[..., c].ravel(), minlength=256).astype(np.float64)
+        acum = np.concatenate([[0.0], np.cumsum(hist)]) / hist.sum()
+        out[:, c] = np.interp(_QUANTIS, acum + np.arange(257) * 1e-12, np.arange(257) - 0.5)
+    return np.clip(out, 0, 255)
+
+
 _REDUZIDA = {1: cv2.IMREAD_COLOR, 2: cv2.IMREAD_REDUCED_COLOR_2, 4: cv2.IMREAD_REDUCED_COLOR_4,
              8: cv2.IMREAD_REDUCED_COLOR_8}
 LADO_MEDIDA = 640  # px: a medida é feita na maior redução (1/2, 1/4, 1/8) que ainda deixa isto de largura
@@ -419,15 +439,15 @@ LADO_MEDIDA = 640  # px: a medida é feita na maior redução (1/2, 1/4, 1/8) qu
 
 def medir(arqs: list[Path], meta: list[dict], w: int, h: int, estabilizar: bool = True,
           prog: Callable[[float], None] | None = None) -> tuple[np.ndarray | None, int, np.ndarray]:
-    """Uma passada pelas fotos reduzidas (a 1/4 nas de 12 MP). Devolve o caminho da câmera (matriz 3x3 que leva a primeira foto em
-    cada uma, em px do vídeo; None sem `estabilizar`), quantos passos não deram para medir (ficaram parados) e a cor
-    média linear (R, G, B) de cada foto no chão, para a cintilação."""
+    """Uma passada pelas fotos reduzidas (a 1/4 nas de 12 MP). Devolve o caminho da câmera (matriz 3x3 que leva a
+    primeira foto em cada uma, em px do vídeo; None sem `estabilizar`), quantos passos não deram para medir (ficaram
+    parados) e os tons de cada foto (n, 50, 3; ver `tons_de`), para a cintilação."""
     cv2.setRNGSeed(0)  # o RANSAC sorteia: assim, as mesmas fotos dão sempre o mesmo vídeo
     orb = cv2.ORB_create(3000)
     mascara = tam = None
     escala = 1.0
     reducao = max(r for r in _REDUZIDA if r == 1 or int(meta[0].get("largura_px") or w) / r >= LADO_MEDIDA)
-    ant, acum, falhas, medias = None, [np.eye(3)], 0, []
+    ant, acum, falhas, tons = None, [np.eye(3)], 0, []
     for i, f in enumerate(arqs):
         cor = cv2.imdecode(np.fromfile(str(f), np.uint8), _REDUZIDA[reducao])
         if cor is None:
@@ -449,8 +469,7 @@ def medir(arqs: list[Path], meta: list[dict], w: int, h: int, estabilizar: bool 
                 mascara = None
                 if len(orb.detect(img, None)) < 80:
                     orb = sensivel
-        lin = _lin(cor[mascara > 0] if mascara is not None else cor.reshape(-1, 3), 255)
-        medias.append(lin.mean(0)[::-1])  # BGR -> RGB
+        tons.append(tons_de(cor))
         if estabilizar:
             pts = orb.detectAndCompute(img, mascara)
             if ant is not None:
@@ -464,7 +483,7 @@ def medir(arqs: list[Path], meta: list[dict], w: int, h: int, estabilizar: bool 
             ant = pts
         if prog:
             prog((i + 1) / len(arqs))
-    return (np.array(acum) if estabilizar else None), falhas, np.array(medias)
+    return (np.array(acum) if estabilizar else None), falhas, np.array(tons)
 
 
 def parado(caminho: np.ndarray, meta: list[dict], w: int, h: int) -> bool:
@@ -491,19 +510,33 @@ def correcoes(caminho: np.ndarray, travar: bool, w: int, h: int) -> tuple[np.nda
     raise AssertionError("inalcançável")
 
 
-def corte_necessario(corr: np.ndarray, w: int, h: int) -> float:
-    """O menor zoom (em torno do centro) com que nenhum quadro mostra borda vazia depois da correção."""
+def _leva(M: np.ndarray, p: np.ndarray) -> np.ndarray:
+    """Pontos (n, 2) levados pela matriz 3x3, com a divisão da perspectiva."""
+    q = np.c_[p, np.ones(len(p))] @ M.T
+    return q[:, :2] / q[:, 2:]
+
+
+def corte_necessario(corr: np.ndarray, w: int, h: int, chao: np.ndarray | None = None,
+                     linha: float | None = None) -> float:
+    """O menor zoom (em torno do centro) com que nenhum quadro mostra borda vazia depois da correção. Com `chao` e
+    `linha`, `corr` vale do topo até a linha do horizonte e `chao` daí para baixo."""
     cx, cy = w / 2, h / 2
-    cantos = np.array([[0, 0, 1], [w - 1, 0, 1], [0, h - 1, 1], [w - 1, h - 1, 1]], np.float64).T
-    inv = [np.linalg.inv(c) for c in corr]
+    partes = [(np.linalg.inv(corr), 0.0, h - 1.0)]
+    if chao is not None and linha is not None:
+        meio = min(max(linha, 0.0), h - 1.0)
+        partes = [(np.linalg.inv(corr), 0.0, meio), (np.linalg.inv(chao), meio, h - 1.0)]
 
     def cabe(z: float) -> bool:
-        Z = np.array([[z, 0, cx * (1 - z)], [0, z, cy * (1 - z)], [0, 0, 1]])
-        Zi = np.linalg.inv(Z)
-        for ci in inv:
-            q = ci @ Zi @ cantos
-            if q[0].min() < -0.5 or q[1].min() < -0.5 or q[0].max() > w - 0.5 or q[1].max() > h - 0.5:
-                return False
+        for inversas, topo, base in partes:
+            # a borda da saída, levada de volta para antes do zoom (o horizonte já está nessa grade)
+            y0 = cy + (topo - cy) / z if topo == 0.0 else topo
+            y1 = cy + (base - cy) / z if base == h - 1.0 else base
+            x0, x1 = cx - cx / z, cx + (w - 1 - cx) / z
+            cantos = np.array([[x0, y0], [x1, y0], [x0, y1], [x1, y1]])
+            for ci in inversas:
+                q = _leva(ci, cantos)
+                if q.min() < -0.5 or q[:, 0].max() > w - 0.5 or q[:, 1].max() > h - 0.5:
+                    return False
         return True
 
     if cabe(1.0):
@@ -517,23 +550,188 @@ def corte_necessario(corr: np.ndarray, w: int, h: int) -> float:
     return round(hi + 1e-4, 4)
 
 
+class Camera:
+    """Como a imagem muda quando a câmera quase parada gira (3 ângulos) e se desloca (3 distâncias) sobre um chão
+    plano. O deslocamento só mexe com o chão, tanto mais quanto mais perto; no horizonte ele some, e o céu só gira.
+    É por isso que uma semelhança (deslocar, girar no plano, zoom) não basta: ela acerta o longe ou o perto."""
+
+    def __init__(self, w: int, h: int, foco35: float | None, incl: float | None):
+        f = math.hypot(w, h) * (foco35 or 24.0) / 43.27
+        self.h = h
+        self.K = np.array([[f, 0, w / 2], [0, f, h / 2], [0, 0, 1.0]])
+        self.Ki = np.linalg.inv(self.K)
+        # sem a inclinação do gimbal: um plano de frente para a câmera (vale como deslocar + zoom)
+        a = math.radians(-90.0 if incl is None else max(-90.0, min(80.0, incl)))
+        self.normal = np.array([0.0, math.cos(a), -math.sin(a)])
+        self.horizonte = None if incl is None or incl <= -80 else linha_horizonte(incl, h, math.hypot(w, h), foco35)
+
+    def matrizes(self, v: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """(céu, chão): 3x3 que levam a foto de referência a uma foto com a câmera em `v`."""
+        R = cv2.Rodrigues(np.asarray(v[:3], np.float64))[0]
+        return self.K @ R @ self.Ki, self.K @ (R + np.outer(v[3:], self.normal)) @ self.Ki
+
+    def ajustar(self, p: np.ndarray, q: np.ndarray, v0: np.ndarray, livres: int) -> tuple[np.ndarray, float]:
+        """A posição `v` que melhor leva os pontos `p` (referência) em `q` (foto) e o erro típico em px. Mínimos
+        quadrados com peso menor para o que se mexe sozinho (carros, folhas). `livres`: 6, ou 3 = só o giro."""
+        v = np.array(v0, np.float64)
+        v[livres:] = 0.0
+        erro = np.inf
+        for _ in range(15):
+            r = _leva(self.matrizes(v)[1], p) - q
+            d = np.hypot(*r.T)
+            erro = float(np.median(d))
+            peso = 1 / np.sqrt(1 + (d / 0.3) ** 2)
+            J = np.empty((r.size, livres))
+            for j in range(livres):
+                dv = v.copy()
+                dv[j] += 1e-5
+                J[:, j] = ((_leva(self.matrizes(dv)[1], p) - q - r) / 1e-5).ravel()
+            pp = np.repeat(np.sqrt(peso), 2)
+            passo = np.linalg.lstsq(J * pp[:, None], -r.ravel() * pp, rcond=None)[0]
+            v[:livres] += passo
+            if np.abs(passo).max() < 1e-7:
+                break
+        return v, erro
+
+
+def _textura(g: np.ndarray) -> np.ndarray:
+    """Cinza com a média e o contraste de cada vizinhança igualados: uma sombra de nuvem, um raio ou a exposição que
+    mudou não atrapalham o acompanhamento dos pontos."""
+    g = g.astype(np.float32)
+    m = cv2.blur(g, (31, 31))
+    s = np.sqrt(np.maximum(cv2.blur(g * g, (31, 31)) - m * m, 0))
+    return np.clip((g - m) / (s + 8) * 48 + 128, 0, 255).astype(np.uint8)
+
+
+def alinhar(arqs: list[Path], meta: list[dict], w: int, h: int,
+            prog: Callable[[float], None] | None = None) -> tuple[np.ndarray, np.ndarray, float | None, int] | None:
+    """Drone parado: alinha cada foto direto à do meio (o erro não se acumula de foto em foto). Devolve (céu, chão,
+    linha, falhas): as matrizes 3x3 que levam cada foto à posição média da câmera, em px do vídeo, acima e abaixo da
+    linha do horizonte (None = a mesma para tudo), e quantas fotos não deram para medir (ficam entre as vizinhas).
+    None se há pouco em que se apoiar: aí vale o caminho medido foto a foto."""
+    n = len(arqs)
+    reducao = 2 if int(meta[0].get("largura_px") or w) / 2 >= LADO_MEDIDA else 1
+
+    def ler(i: int, tam: tuple[int, int] | None = None) -> np.ndarray:
+        cor = cv2.imdecode(np.fromfile(str(arqs[i]), np.uint8), _REDUZIDA[reducao])
+        if cor is None:
+            raise midia.ErroMidia(f"não consegui ler a foto {arqs[i].name}")
+        if tam and (cor.shape[1], cor.shape[0]) != tam:
+            cor = cv2.resize(cor, tam, interpolation=cv2.INTER_AREA)
+        return _textura(cv2.cvtColor(cor, cv2.COLOR_BGR2GRAY))
+
+    ref = n // 2
+    g0 = ler(ref)
+    hs, ws = g0.shape
+    incl = [d["g_incl"] for d in meta if d.get("g_incl") is not None]
+    cam = Camera(ws, hs, meta[0].get("foco35"), float(np.median(incl)) if incl else None)
+    livres = 3 if cam.horizonte is not None and cam.horizonte > 0.85 * hs else 6  # quase só céu: só o giro
+    mascara = _mascara_chao(meta, ws, hs)
+    faixa, pts = max(8, hs // 16), []
+    for y in range(0, hs - faixa + 1, faixa):  # por faixas: o longe pesa tanto quanto o perto
+        if mascara is None or mascara[y].min() > 0:
+            c = cv2.goodFeaturesToTrack(g0[y:y + faixa], 200, 0.01, 14)
+            if c is not None:
+                pts.append(c.reshape(-1, 2) + np.float32([0, y]))
+    pts = np.concatenate(pts).astype(np.float32) if pts else np.empty((0, 2), np.float32)
+    if len(pts) < 80:
+        return None
+    lk = dict(winSize=(31, 31), maxLevel=4, criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 40, 0.001))
+    V = np.full((n, 6), np.nan)
+    V[ref] = 0.0
+    feitas = 1
+    for ordem in (range(ref + 1, n), range(ref - 1, -1, -1)):
+        v = np.zeros(6)
+        for i in ordem:
+            g = ler(i, (ws, hs))
+            q, ok1, _ = cv2.calcOpticalFlowPyrLK(g0, g, pts, None, **lk)
+            volta, ok2, _ = cv2.calcOpticalFlowPyrLK(g, g0, q, None, **lk)
+            bons = (ok1.ravel() == 1) & (ok2.ravel() == 1) & (np.hypot(*(volta - pts).T) < 0.3)
+            if bons.sum() >= max(40, 0.2 * len(pts)):
+                novo, erro = cam.ajustar(pts[bons].astype(np.float64), q[bons].astype(np.float64), v, livres)
+                if erro < 1.5:
+                    V[i] = v = novo
+            feitas += 1
+            if prog:
+                prog(feitas / n)
+    ruins = np.isnan(V[:, 0])
+    if ruins.sum() > 0.2 * n:
+        return None
+    idx = np.arange(n)
+    for j in range(6):
+        V[ruins, j] = np.interp(idx[ruins], idx[~ruins], V[~ruins, j])
+    S = np.diag([w / ws, h / hs, 1.0])  # de px da medida para px do vídeo
+    Si = np.linalg.inv(S)
+    # a referência vira a posição média (corte menor que o da foto do meio, que pode ser um extremo)
+    ceu_m, chao_m = cam.matrizes(V.mean(0))
+    ceu, chao = [], []
+    for v in V:
+        a, b = cam.matrizes(v)
+        ceu.append(S @ ceu_m @ np.linalg.inv(a) @ Si)
+        chao.append(S @ chao_m @ np.linalg.inv(b) @ Si)
+    linha = None
+    if cam.horizonte is not None and 0 < cam.horizonte < hs:
+        linha = float(_leva(S @ ceu_m, np.array([[ws / 2, cam.horizonte]]))[0, 1])
+    elif cam.horizonte is not None and cam.horizonte >= hs:
+        chao = ceu
+    return np.array(ceu if linha is not None else chao), np.array(chao), linha, int(ruins.sum())
+
+
+@dataclass
+class Correcao:
+    """A estabilização pronta para aplicar: matrizes foto -> vídeo (acima e, se há `linha`, abaixo do horizonte)."""
+    modo: str = "sem"            # sem, travado, suavizado ou falhou
+    falhas: int = 0
+    zoom: float = 1.0
+    corr: np.ndarray | None = None
+    chao: np.ndarray | None = None
+    linha: float | None = None
+
+    def aplicar(self, img: np.ndarray, i: int) -> np.ndarray:
+        if self.corr is None:
+            return img
+        h, w = img.shape[:2]
+        z = self.zoom
+        Z = np.array([[z, 0, w / 2 * (1 - z)], [0, z, h / 2 * (1 - z)], [0, 0, 1]])
+
+        def parte(M: np.ndarray, y0: int, y1: int) -> np.ndarray:
+            T = np.array([[1, 0, 0], [0, 1, -y0], [0, 0, 1.0]])
+            return cv2.warpPerspective(img, T @ Z @ M, (w, y1 - y0), flags=cv2.INTER_LANCZOS4,
+                                       borderMode=cv2.BORDER_REFLECT)
+
+        y = int(round(h / 2 + (self.linha - h / 2) * z)) if self.linha is not None else 0
+        if self.chao is None or not 0 < y < h:
+            return parte(self.corr[i], 0, h)
+        # no horizonte as duas dão o mesmo lugar: a emenda não aparece
+        return np.vstack([parte(self.corr[i], 0, y), parte(self.chao[i], y, h)])
+
+
+def estabilizacao(arqs: list[Path], meta: list[dict], caminho: np.ndarray | None, falhas: int, w: int, h: int,
+                  prog: Callable[[float], None] | None = None) -> Correcao:
+    """Escolhe como estabilizar: trava (drone parado) pelo modelo da câmera ou, se ele não se aplica, pelo caminho;
+    com o drone andando, suaviza o caminho."""
+    if caminho is None:
+        return Correcao()
+    parou = falhas <= (len(arqs) - 1) / 2 and parado(caminho, meta, w, h)
+    if parou:
+        r = alinhar(arqs, meta, w, h, prog)
+        if r is not None:
+            ceu, chao, linha, ruins = r
+            z = corte_necessario(ceu, w, h, chao, linha)
+            if z <= ZOOM_MAX:
+                return Correcao("travado", ruins, z, ceu, chao, linha)
+    if falhas > (len(arqs) - 1) / 2:  # pouca textura (água, névoa): não mexe
+        return Correcao("falhou", falhas)
+    corr, zoom, modo = correcoes(caminho, parou, w, h)
+    return Correcao(modo, falhas, zoom, corr)
+
+
 # --------------------------------------------------------------------------- câmera (exposição e cor)
 
-_TAB_LIN = np.where(np.arange(256) / 255 <= 0.04045, np.arange(256) / 255 / 12.92,
-                    ((np.arange(256) / 255 + 0.055) / 1.055) ** 2.4)
-
-
-def _lin(x: np.ndarray, escala: float = 1.0) -> np.ndarray:
-    """sRGB -> linear. Com `escala` 255, `x` são valores de 8 bits (pela tabela, rápido)."""
-    if escala == 255:
-        return _TAB_LIN[np.asarray(x, np.uint8)]
-    x = np.asarray(x, np.float64)
-    return np.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4)
-
-
-def _srgb(x: np.ndarray) -> np.ndarray:
-    x = np.clip(x, 0, 1)
-    return np.where(x <= 0.0031308, 12.92 * x, 1.055 * x ** (1 / 2.4) - 0.055)
+def _log_brilho(niveis: np.ndarray) -> np.ndarray:
+    """Níveis sRGB (0-255) -> log do brilho linear. A folga de 2% impede que o ruído dos pretos pareça variação."""
+    x = np.asarray(niveis, np.float64) / 255
+    return np.log(np.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4) + 0.02)
 
 
 def claroes(x: np.ndarray) -> np.ndarray:
@@ -553,45 +751,61 @@ def claroes(x: np.ndarray) -> np.ndarray:
     return out
 
 
-def ganhos_camera(medias: np.ndarray) -> tuple[np.ndarray, dict]:
-    """Ganho linear (R, G, B) de cada foto que tira a cintilação: o brilho e a cor do chão, de foto em foto, passam a
-    seguir uma curva suave (exposição e branco automáticos mudam em degraus). Um clarão de uma ou duas fotos (raio)
-    fica de fora da curva e recebe o mesmo ganho das vizinhas: continua aparecendo. A medida é da imagem, porque o
-    EXIF não serve: no Mini 4 Pro a exposição registrada muda até 0,4 EV e a foto não muda de brilho."""
-    x = np.log(np.maximum(np.asarray(medias, np.float64), 1e-5))   # (n, 3)
-    lum = x.mean(1)
-    evento = claroes(lum)
-    base = x.copy()
-    if evento.any() and (~evento).sum() >= 2:  # o clarão sai da conta: no lugar dele, o que as vizinhas indicam
-        idx = np.arange(len(x))
+def curvas_camera(tons: np.ndarray) -> tuple[np.ndarray, dict]:
+    """Tabela (n, 256, 3) BGR de cada foto que tira a cintilação: cada tom, do preto ao branco, passa a seguir uma
+    curva suave no tempo (a exposição, o branco e o contraste automáticos mudam em degraus, e o céu não muda igual ao
+    chão). Um clarão de uma ou duas fotos (raio) fica de fora da conta e recebe a tabela da vizinha: continua
+    aparecendo. A medida é da imagem, porque o EXIF não serve: no Mini 4 Pro a exposição registrada muda até 0,4 EV e
+    a foto não muda de brilho."""
+    q = np.asarray(tons, np.float64)                     # (n, quantis, 3)
+    n, idx = len(q), np.arange(len(q))
+    # um raio pode clarear só as nuvens: procura em cinco faixas de tom, das sombras às luzes
+    faixas = np.stack([_log_brilho(f).mean((1, 2)) for f in np.array_split(q, 5, axis=1)], 1)
+    evento = np.any([claroes(faixas[:, j]) for j in range(faixas.shape[1])], axis=0)
+    if (~evento).sum() < 2:
+        evento[:] = False
+    bons = idx[~evento]
+    base = q.reshape(n, -1).copy()
+    for j in range(base.shape[1]):  # no lugar do clarão, o que as vizinhas indicam
+        base[evento, j] = np.interp(idx[evento], bons, base[bons, j])
+    delta = np.clip(_gauss(base, SIGMA_CAMERA) - base, -TOM_MAX, TOM_MAX).reshape(q.shape)
+    niveis = np.arange(256, dtype=np.float64)
+    tabelas = np.empty((n, 256, 3), np.float32)
+    for i in idx:
+        j = i if not evento[i] else bons[np.abs(bons - i).argmin()]
         for c in range(3):
-            base[evento, c] = np.interp(idx[evento], idx[~evento], x[~evento, c])
-    alvo = _gauss(base, SIGMA_CAMERA)
-    g = np.clip(np.exp(alvo - base), 0.7, 1.4)
+            xs, u = np.unique(np.concatenate([[0.0], base[j].reshape(q.shape[1:])[:, c], [255.0]]), return_index=True)
+            d = np.interp(niveis, xs, np.concatenate([[0.0], delta[j, :, c], [0.0]])[u])
+            d = np.convolve(np.pad(d, 8, mode="edge"), np.ones(17) / 17, mode="valid")
+            tabelas[i, :, c] = np.maximum.accumulate(np.clip(niveis + d, 0, 255))
 
     def degrau(v: np.ndarray) -> float:  # cintilação: diferença média de cada foto para a média das vizinhas
-        v = v[~evento] if (~evento).sum() >= 3 else v
+        v = v[~evento].mean(1)
         return round(float(np.abs(v[1:-1] - (v[:-2] + v[2:]) / 2).mean() * 100), 2) if len(v) >= 3 else 0.0
 
-    corrigido = np.log(np.maximum(np.exp(x) * g, 1e-5)).mean(1)
-    return g, {"cintilacao_antes_pct": degrau(lum), "cintilacao_depois_pct": degrau(corrigido),
-               "maior_ganho_pct": round(float(np.abs(g - 1).max() * 100), 1),
-               "claroes": [int(i) + 1 for i in np.flatnonzero(evento)]}
+    depois = np.stack([np.stack([np.interp(q[i, :, c], niveis, tabelas[i, :, c]) for c in range(3)], 1) for i in idx])
+    faixas2 = np.stack([_log_brilho(f).mean((1, 2)) for f in np.array_split(depois, 5, axis=1)], 1)
+    return tabelas, {"cintilacao_antes_pct": degrau(faixas), "cintilacao_depois_pct": degrau(faixas2),
+                     "maior_ajuste": round(float(np.abs(tabelas - niveis[None, :, None]).max()), 1),
+                     "claroes": [int(i) + 1 for i in np.flatnonzero(evento)]}
 
 
-def tabela_cor(ganho: np.ndarray) -> np.ndarray | None:
-    """Tabela (1, 256, 3) BGR para o cv2.LUT que aplica o ganho linear em imagem sRGB de 8 bits; None se não muda."""
-    if np.all(np.abs(np.asarray(ganho) - 1) < 0.002):
-        return None
-    x = np.arange(256) / 255.0
-    canais = [_srgb(_lin(x) * ganho[c]) for c in (2, 1, 0)]  # ganho em RGB, imagem em BGR
-    return np.clip(np.round(np.stack(canais, 1) * 255), 0, 255).astype(np.uint8)[None]
+def acabamento(img: np.ndarray, tabela: np.ndarray | None) -> np.ndarray:
+    """Aplica a tabela de tons e realça a nitidez no brilho, poupando o que varia pouco (o ruído do céu)."""
+    f = cv2.LUT(img, tabela[None].astype(np.float32)) if tabela is not None else img.astype(np.float32)
+    g = cv2.cvtColor(f, cv2.COLOR_BGR2GRAY)
+    g -= cv2.GaussianBlur(g, (0, 0), 1.1)
+    g *= NITIDEZ * np.minimum(1.0, (g / NITIDEZ_LIMIAR) ** 2)
+    f += g[..., None]
+    f += 0.5
+    return np.clip(f, 0, 255, out=f).astype(np.uint8)
 
 
 # --------------------------------------------------------------------------- quadros intermediários
 
 class Intermediarios:
-    """Quadros entre duas fotos pelo fluxo óptico nos dois sentidos, calculado a 1/4 e ampliado."""
+    """Quadros entre duas fotos pelo fluxo óptico nos dois sentidos, calculado a 1/4 e ampliado. Os detalhes vêm só
+    da foto mais próxima no tempo; o que se mistura é o borrado (luz e forma das nuvens), para não haver degrau."""
 
     def __init__(self, w: int, h: int):
         self.w, self.h = w, h
@@ -613,17 +827,26 @@ class Intermediarios:
         if self.gx is None:
             self.gx, self.gy = np.meshgrid(np.arange(self.w, dtype=np.float32), np.arange(self.h, dtype=np.float32))
         pa, pb = self._pequena(a), self._pequena(b)
-        fx = (self.w / self.ws)
-        fab = cv2.resize(self.dis.calc(pa, pb, None), (self.w, self.h)) * fx
-        fba = cv2.resize(self.dis.calc(pb, pa, None), (self.w, self.h)) * fx
+        ampl = self.w / self.ws
+        fab, fba = self.dis.calc(pa, pb, None), self.dis.calc(pb, pa, None)  # em px da reduzida
+        ca, cb = (cv2.resize(x, (self.ws, self.hs), interpolation=cv2.INTER_AREA).astype(np.float32) for x in (a, b))
+        sx, sy = self.gx[:self.hs, :self.ws], self.gy[:self.hs, :self.ws]
+
+        def mover(img, gx, gy, f, modo):
+            return cv2.remap(img, gx + f[..., 0], gy + f[..., 1], modo, borderMode=cv2.BORDER_REPLICATE)
+
         for j in range(1, k):
             t = j / k
-            # cada lado busca os pixels pelo seu fluxo, e os dois se misturam pelo instante
-            wa = cv2.remap(a, self.gx + t * fba[..., 0], self.gy + t * fba[..., 1], cv2.INTER_LINEAR,
-                           borderMode=cv2.BORDER_REPLICATE)
-            wb = cv2.remap(b, self.gx + (1 - t) * fab[..., 0], self.gy + (1 - t) * fab[..., 1], cv2.INTER_LINEAR,
-                           borderMode=cv2.BORDER_REPLICATE)
-            yield cv2.addWeighted(wa, 1 - t, wb, t, 0)
+            # a diferença de luz entre as duas, já no lugar deste instante, sem os detalhes
+            dif = mover(cb, sx, sy, (1 - t) * fab, cv2.INTER_LINEAR) - mover(ca, sx, sy, t * fba, cv2.INTER_LINEAR)
+            dif = cv2.resize(cv2.GaussianBlur(dif, (0, 0), 6), (self.w, self.h), interpolation=cv2.INTER_LINEAR)
+            perto_a = t <= 0.5
+            fluxo = cv2.resize(t * fba if perto_a else (1 - t) * fab, (self.w, self.h)) * ampl
+            q = mover(a if perto_a else b, self.gx, self.gy, fluxo, cv2.INTER_LANCZOS4)
+            dif *= t if perto_a else t - 1
+            dif += q
+            dif += 0.5
+            yield np.clip(dif, 0, 255, out=dif).astype(np.uint8)
 
 
 # --------------------------------------------------------------------------- vídeo
@@ -655,7 +878,7 @@ def renderizar(pasta: Path, nome: str, prog: Callable[[float], None] | None = No
     destino = video(pasta, nome)
     destino.parent.mkdir(parents=True, exist_ok=True)
     n_quadros = (len(arqs) - 1) * k + 1
-    estimado = n_quadros * w * h * 0.06  # bytes: os de 12 MP deram ~0,17 bit por pixel; folga de ~3x
+    estimado = n_quadros * w * h * 0.2  # bytes: os de 12 MP deram ~0,7 bit por pixel; folga de ~2x
     if midia.espaco_livre(destino.parent) - estimado < 1.0e9:
         raise midia.ErroMidia(f"espaço insuficiente para o hiperlapse {nome}: ~{estimado / 1e9:.1f} GB")
 
@@ -663,24 +886,16 @@ def renderizar(pasta: Path, nome: str, prog: Callable[[float], None] | None = No
         if prog:
             prog(min(1.0, max(0.0, frac)))
 
-    # 1. caminho da câmera e brilho do chão (15% do tempo)
-    estab = {"modo": "sem", "falhas": 0}
-    corr, zoom = None, 1.0
-    caminho, falhas, medias = medir(arqs, meta, w, h, o["estabilizar"], lambda f: avisar(0.15 * f))
-    if caminho is not None and falhas > (len(arqs) - 1) / 2:  # pouca textura (água, névoa): não mexe
-        estab = {"modo": "falhou", "falhas": falhas}
-    elif caminho is not None:
-        corr, zoom, modo = correcoes(caminho, parado(caminho, meta, w, h), w, h)
-        estab = {"modo": modo, "falhas": falhas}
-    ganhos, cam = ganhos_camera(medias) if o["corrigir_camera"] else (np.ones((len(arqs), 3)), None)
+    # 1. caminho da câmera e tons de cada foto (10% do tempo); alinhamento direto com o drone parado (mais 10%)
+    caminho, falhas, tons = medir(arqs, meta, w, h, o["estabilizar"], lambda f: avisar(0.1 * f))
+    est = estabilizacao(arqs, meta, caminho, falhas, w, h, lambda f: avisar(0.1 + 0.1 * f))
+    tabelas, cam = curvas_camera(tons) if o["corrigir_camera"] else (None, None)
 
-    Z = np.array([[zoom, 0, w / 2 * (1 - zoom)], [0, zoom, h / 2 * (1 - zoom)], [0, 0, 1]])
-    enc = midia.escolher_encoder("hevc")
-    pix = midia.pix_fmt_encoder(enc)
+    pix, args = midia.args_mestre()
     tmp = destino.with_name(destino.stem + ".tmp.mp4")
     cmd = ["ffmpeg", "-v", "error", "-y", "-nostdin", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{w}x{h}",
            "-r", str(FPS), "-i", "-", "-vf", f"scale=out_color_matrix=bt709:out_range=tv,format={pix}",
-           *midia.args_encoder(enc, QUALIDADE), "-g", str(FPS), "-an",
+           *args, "-g", str(FPS), "-an",
            "-metadata", f"comment=hiperlapse {nome}: {len(arqs)} fotos, {k} quadros por foto",
            "-movflags", "+faststart", str(tmp)]
     inter = Intermediarios(w, h)
@@ -691,13 +906,7 @@ def renderizar(pasta: Path, nome: str, prog: Callable[[float], None] | None = No
         try:
             ant = None
             for i, f in enumerate(arqs):
-                img = _ler(f, w, h)
-                if corr is not None:
-                    img = cv2.warpAffine(img, (Z @ corr[i])[:2], (w, h), flags=cv2.INTER_CUBIC,
-                                         borderMode=cv2.BORDER_REFLECT)
-                lut = tabela_cor(ganhos[i])
-                if lut is not None:
-                    img = cv2.LUT(img, lut)
+                img = acabamento(est.aplicar(_ler(f, w, h), i), tabelas[i] if tabelas is not None else None)
                 if ant is not None:
                     for q in inter.entre(ant, img, k):
                         proc.stdin.write(np.ascontiguousarray(q).data)
@@ -705,7 +914,7 @@ def renderizar(pasta: Path, nome: str, prog: Callable[[float], None] | None = No
                 proc.stdin.write(np.ascontiguousarray(img).data)
                 feitos += 1
                 ant = img
-                avisar(0.15 + 0.85 * feitos / n_quadros)
+                avisar(0.2 + 0.8 * feitos / n_quadros)
             escrito = True
         except BrokenPipeError:
             pass  # o ffmpeg parou: o erro dele vai na mensagem abaixo
@@ -727,8 +936,8 @@ def renderizar(pasta: Path, nome: str, prog: Callable[[float], None] | None = No
     projeto.em_uso(lambda: os.replace(tmp, destino))
     projeto.gravar_json(_arq_meta(pasta, nome), {
         "versao": VERSAO, "fotos": _assinatura(meta), "opcoes": o, "n_fotos": len(arqs), "quadros": feitos,
-        "fps": FPS, "duracao": duracao(len(arqs), k), "largura": w, "altura": h, "zoom": round(zoom, 4),
-        "estabilizacao": estab, "camera": cam, "intervalo_s": intervalo(meta),
+        "fps": FPS, "duracao": duracao(len(arqs), k), "largura": w, "altura": h, "zoom": round(est.zoom, 4),
+        "estabilizacao": {"modo": est.modo, "falhas": est.falhas}, "camera": cam, "intervalo_s": intervalo(meta),
         "feito_em": datetime.now().isoformat(timespec="seconds")})
     return destino
 

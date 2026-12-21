@@ -321,6 +321,20 @@ def args_encoder(enc: str, qualidade: int = 20) -> list[str]:
     return a + _cauda(enc)
 
 
+def args_mestre() -> tuple[str, list[str]]:
+    """(pix_fmt, argumentos) de um take feito por nós, que ainda vai ser editado: HEVC de 10 bits que preserva a
+    textura fina. Num céu liso, os encoders da placa apagam o ruído e deixam blocos e faixas mesmo gastando mais bits;
+    por isso o x265, ajustado para não alisar, vem primeiro. Sem quadros B nem espiada à frente: em 12 MP eles
+    levavam o ffmpeg a 3,5 GB de memória; assim fica em 1,7 GB (e ~0,8 s por quadro)."""
+    if encoder_disponivel("libx265"):
+        x265 = ("log-level=error:aq-mode=3:no-sao=1:deblock=-1,-1:psy-rd=2.5:psy-rdoq=4:rdoq-level=1"
+                ":bframes=0:rc-lookahead=1:cutree=0:ref=1:frame-threads=1:scenecut=0")
+        return "yuv420p10le", ["-c:v", "libx265", "-preset", "fast", "-crf", "18", "-x265-params", x265,
+                               *_cauda("libx265")]
+    enc = escolher_encoder("hevc")
+    return pix_fmt_encoder(enc, 10), args_encoder(enc, 12)
+
+
 def _cauda(enc: str) -> list[str]:
     hevc = "hevc" in enc or enc == "libx265"
     a = ["-tag:v", "hvc1"] if hevc else []

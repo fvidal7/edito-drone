@@ -204,16 +204,21 @@ Os arquivos entram na ordem natural do nome (`voo-2` antes de `voo-10`).
 O Mini 4 Pro salva cada hiperlapse como uma pasta de fotos (`HYPERLAPSE_0001.JPG`…, uma a cada 2 s). Uma subpasta do
 voo com pelo menos 10 dessas fotos entra na triagem como um take, com o nome da pasta (ex.: `001_0094`): ponha as
 pastas dentro do voo para misturar com as outras cenas, ou abra uma pasta só de hiperlapses como voo. A triagem
-monta o vídeo de cada um (`hiperlapse.py`, 1 a 3 min por hiperlapse de 12 MP) em `_saida\hiperlapse\`:
+monta o vídeo de cada um (`hiperlapse.py`, 2 a 6 min por hiperlapse de 12 MP) em `_saida\hiperlapse\`:
 
-- **estável:** o movimento de uma foto para a outra é medido no chão, abaixo do horizonte (calculado pela inclinação
-  do gimbal gravada na foto), porque as nuvens andam. Drone pairando: a imagem fica travada; drone andando: o caminho
-  é suavizado. Um corte fixo nas bordas, o menor que esconde a correção (1% a 2% nos de teste);
-- **sem cintilação:** a exposição e o branco automáticos mudam em degraus de uma foto para outra; o brilho e a cor do
-  chão passam a seguir uma curva suave. Uma ou duas fotos bem mais claras que as vizinhas dos dois lados (um raio)
+- **uma foto por quadro**, como no vídeo que o drone faz: 125 fotos viram 4,2 s. Com menos de 60 fotos daria menos de
+  2 s, que a triagem descarta; aí o automático põe quadros intermediários (38 fotos viram 2,5 s). Para ficar mais
+  lento, escolha até 4 quadros por foto. Os do meio saem por fluxo óptico, com os detalhes de uma foto só, porque
+  misturar as duas borra;
+- **estável:** com o drone pairando, cada foto é alinhada à do meio da série por um modelo da câmera (o gimbal gira um
+  pouco e o drone balança sobre o chão; o céu só gira) e a imagem fica travada. Com o drone andando, o caminho é
+  suavizado. A medida é feita abaixo do horizonte, calculado pela inclinação do gimbal gravada na foto, porque as
+  nuvens andam. Um corte fixo nas bordas, o menor possível, esconde a correção (1% a 2% nos de teste);
+- **sem cintilação:** a exposição e o branco automáticos mudam em degraus de uma foto para outra; cada tom, das sombras
+  às luzes, passa a seguir uma curva suave. Uma ou duas fotos bem mais claras que as vizinhas dos dois lados (um raio)
   ficam de fora da conta e continuam aparecendo;
-- **fluido:** de 1 a 4 quadros por foto (os do meio por fluxo óptico). O padrão é o menor que dê pelo menos 4 s e
-  tenha intermediários; 125 fotos viram 8,3 s.
+- **nítido:** um realce como o do drone, que poupa o ruído do céu, e HEVC de 10 bits pelo x265, que não transforma as
+  nuvens em blocos. Usa ~1,7 GB de memória enquanto monta, e o arquivo fica com 30 a 35 MB por segundo de vídeo.
 
 Na aba Triagem, o quadro 🎞 dos hiperlapses mostra cada um (fotos, tempo real, como ficou o vídeo) e deixa escolher a
 duração e desligar a estabilização ou a correção da cintilação. A escolha fica em `_edicao\hiperlapse.json`; rodar a

@@ -374,10 +374,11 @@ escolhas de cada hiperlapse ficam em `_edicao\hiperlapse.json`.
 **6.2 Como o vídeo é montado.** Na resolução das fotos, 30 fps, HEVC:
 - estabilização pelo que não se move (abaixo do horizonte, calculado pela inclinação do gimbal): com o drone parado a
   imagem fica travada; com o drone andando, o caminho é suavizado;
-- exposição e balanço de branco: a câmera muda obturador, ISO e temperatura em degraus; o brilho e a cor do chão, foto
-  a foto, passam a seguir uma curva suave. Uma ou duas fotos bem mais claras que as vizinhas (um raio) ficam fora da
+- exposição e balanço de branco: a câmera muda obturador, ISO e temperatura em degraus; os tons de cada foto, das
+  sombras às luzes, passam a seguir uma curva suave. Uma ou duas fotos bem mais claras que as vizinhas (um raio) ficam fora da
   conta e continuam aparecendo;
-- quadros intermediários por fluxo óptico, de 1 a 4 por foto. O padrão é o menor que dê pelo menos 4 s.
+- de 1 a 4 quadros por foto, com os do meio por fluxo óptico. O padrão é uma foto por quadro, como o vídeo do drone, ou
+  o menor número que dê pelo menos 2 s.
 
 **6.3 Triagem e montagem sabem que é hiperlapse.** Sem corte automático das pontas e sem divisão por manobra; a manobra
 é "hiperlapse". A posição, o rumo e o gimbal de cada foto viram telemetria, para o 📍 local, os lugares e a vista
@@ -418,6 +419,34 @@ agora aparece na lista de voos) e rode a triagem.
 - **6.4.** Quadro 🎞 na Triagem; o cartão mostra 4:3 e, no rótulo da manobra, fotos, intervalo e estabilização. Os vídeos
   entram em Liberar espaço (desmarcado: refazer leva minutos). Testes em `tests/test_hiperlapse.py` (23), com fotos
   sintéticas que levam o EXIF e o XMP da DJI.
+
+**6.5 Alcançar o vídeo do próprio drone (21/12/2026).** Você testou e a nossa versão saiu pior que a do Mini 4 Pro. Até
+aí eu só tinha comparado com as fotos. A régua passou a ser o vídeo que o drone faz das mesmas fotos (`hiper2.MP4` =
+`001_0094`: 3840x2160, uma foto por quadro, 157 Mbit/s), medido nas mesmas regiões da imagem:
+
+| 001_0094 | Drone | Antes | Agora |
+|---|---|---|---|
+| Nitidez do chão | 125 | 95 nas fotos, 84 nos intermediários | 140 |
+| Variação da nitidez de um quadro para o outro | 1,0 | 10,6 | 1,0 |
+| Detalhe no céu | 7,8 | 4,5 | 7,2 |
+| Cintilação do céu (níveis; média / pior) | 0,11 / 0,75 | 0,21 / 1,38 | 0,13 / 0,62 |
+| Cintilação do chão (níveis; média / pior) | 0,06 / 0,55 | 0,10 / 0,44 | 0,04 / 0,24 |
+| Tremor (px numa tela de 1920; média / pior) | 0,022 / 0,086 | 0,112 / 0,430 | 0,010 / 0,032 |
+| Vídeo | 5,0 s, 98 MB | 8,3 s, 65 MB | 4,2 s, 127 MB |
+
+- **Quadros intermediários.** Eram a causa principal: misturar duas fotos borra, e a imagem alternava entre nítida e
+  borrada. O padrão agora é uma foto por quadro. Quando há intermediários, os detalhes vêm de uma foto só e apenas a luz
+  se mistura. Com 38 fotos, uma por quadro daria 1,3 s, que a triagem descarta: o automático usa 2 (2,5 s).
+- **Estabilização.** Deslocar, girar no plano e dar zoom não descreve um gimbal que gira: ou o longe ou o perto fica
+  tremendo. Com o drone parado, cada foto é alinhada direto à do meio por um modelo da câmera (giro + balanço sobre um
+  chão plano), e o céu só gira. Uma homografia livre chegava perto no chão, mas fazia o céu saltar (até 22 px). Com o drone
+  andando continua o caminho suavizado de antes: não há material seu para conferir.
+- **Cintilação.** O ganho único medido no chão quase não corrigia o céu. Agora cada tom tem a sua curva. Conferido com um
+  raio de verdade (`raio.MP4`, um quadro a cada 2 s): o clarão de 10,5 níveis continua com 10,4.
+- **Compressão.** O encoder da placa apaga o ruído do céu e deixa blocos, mesmo gastando 65% mais bits. Ficou o x265 em
+  10 bits, ajustado para ~1,7 GB de memória (o primeiro ajuste levava 3,5 GB e esgotava a máquina). O vídeo do
+  hiperlapse é sempre Rec.709, para os 10 bits não serem tomados por D-Log M.
+- **Custo:** o `001_0094` leva ~4 min para montar (eram ~2), uma vez só.
 
 ---
 

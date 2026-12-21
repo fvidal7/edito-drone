@@ -34,7 +34,7 @@ ITENS = {
                   ("takes", "vertical/takes")),
     "analise": Item("Análise da triagem", "miniaturas e medições; a triagem precisa rodar de novo", False,
                     ("triagem/cache", "triagem/miniaturas")),
-    "hiperlapse": Item("Vídeos dos hiperlapses", "refeitos das fotos (1 a 3 min cada) na triagem ou ao gerar um vídeo",
+    "hiperlapse": Item("Vídeos dos hiperlapses", "refeitos das fotos (2 a 6 min cada) na triagem ou ao gerar um vídeo",
                        False, (midia.PASTA_HIPERLAPSE,)),
 }
 

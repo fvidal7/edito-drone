@@ -460,10 +460,10 @@ function linhaHiperlapse(h) {
   d.innerHTML = `
     <div class="nome-hl"><b>${esc(h.nome)}</b>
       <small>${h.fotos} fotos${h.intervalo_s ? ` a cada ${String(h.intervalo_s).replace(".", ",")} s · ${fmtMin(h.tempo_real_s)} de tempo real` : ""}</small></div>
-    <label class="inline" title="quanto o hiperlapse dura no vídeo: mais quadros por foto = mais lento e mais longo (os do meio são criados pelo movimento entre as fotos)">Duração
+    <label class="inline" title="quanto o hiperlapse dura no vídeo. Automático: uma foto por quadro, como o drone faz, ou o que for preciso para passar de 2 s, o mínimo para virar cena. Mais quadros por foto = mais lento (os do meio são criados pelo movimento entre as fotos)">Duração
       <select class="q-hl">${opc.join("")}</select></label>
-    <label class="check" title="trava a imagem (drone parado) ou suaviza o caminho (drone andando), com um corte pequeno nas bordas"><input type="checkbox" class="e-hl"${o.estabilizar ? " checked" : ""}> Estabilizar</label>
-    <label class="check" title="a exposição e o branco automáticos mudam em degraus de uma foto para outra: vira uma curva suave. Raios (uma ou duas fotos bem mais claras) ficam"><input type="checkbox" class="c-hl"${o.corrigir_camera ? " checked" : ""}> Tirar a cintilação</label>
+    <label class="check" title="trava a imagem, descontando o giro do gimbal e o balanço (drone parado), ou suaviza o caminho (drone andando), com um corte pequeno nas bordas"><input type="checkbox" class="e-hl"${o.estabilizar ? " checked" : ""}> Estabilizar</label>
+    <label class="check" title="a exposição e o branco automáticos mudam em degraus de uma foto para outra: cada tom, do chão ao céu, vira uma curva suave. Raios (uma ou duas fotos bem mais claras) ficam"><input type="checkbox" class="c-hl"${o.corrigir_camera ? " checked" : ""}> Tirar a cintilação</label>
     <span class="estado-hl${h.pronto ? "" : " pendente"}">${feito}</span>`;
   const salvar = async mudancas => {
     try {

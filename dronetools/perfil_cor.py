@@ -83,8 +83,15 @@ def forcado(pasta: Path) -> str | None:
     return p if p in PERFIS else None
 
 
+def _de_hiperlapse(arq: Path) -> bool:
+    """O vídeo de um hiperlapse, montado por nós a partir de JPGs: tem 10 bits, mas é sempre Rec.709."""
+    return arq.parent.name == midia.PASTA_HIPERLAPSE and arq.parent.parent.name == midia.PASTA_SAIDA
+
+
 def detectado(info: midia.InfoVideo) -> str:
     """Perfil detectado (com cache em _saida/perfil_cor.json; refeito se o arquivo mudar)."""
+    if _de_hiperlapse(info.caminho):
+        return "normal"
     if not dez_bits(info) and (info.transfer or "").lower() not in ("arib-std-b67", "hlg"):
         return "normal"  # 8 bits sem HLG: nada a medir nem a guardar
     pasta = info.caminho.parent

@@ -1,4 +1,4 @@
-"""Etapa 6: a pasta de fotos de um hiperlapse da DJI vira um take do voo (estável, sem cintilação, fluido)."""
+"""Etapa 6: a pasta de fotos de um hiperlapse da DJI vira um take do voo (estável, sem cintilação, nítido)."""
 import io
 import math
 import shutil
@@ -12,7 +12,7 @@ import numpy as np
 from PIL import Image
 
 import app as interface
-from dronetools import espaco, hiperlapse, midia, montagem, projeto, proxy, telemetria, triagem
+from dronetools import espaco, hiperlapse, midia, montagem, perfil_cor, projeto, proxy, telemetria, triagem
 from tests.test_basicos import _dados_v2, _info, _telemetria
 
 TEM_FFMPEG = shutil.which("ffmpeg") is not None
@@ -130,9 +130,11 @@ class Achar(Base):
 class Escolhas(Base):
     def test_duracao_e_automatico(self):
         self.assertEqual(hiperlapse.duracao(125, 2), 8.3)
-        self.assertEqual(hiperlapse.quadros_auto(125), 2)   # sempre com intermediários
-        self.assertEqual(hiperlapse.quadros_auto(38), 4)    # poucas fotos: o mais lento
-        self.assertEqual(hiperlapse.quadros_auto(400), 2)
+        self.assertEqual(hiperlapse.quadros_auto(125), 1)   # uma foto por quadro, como o vídeo do drone
+        self.assertEqual(hiperlapse.quadros_auto(400), 1)
+        self.assertEqual(hiperlapse.quadros_auto(38), 2)    # 1,3 s: a triagem descartaria (mínimo de 2 s)
+        self.assertGreaterEqual(hiperlapse.duracao(38, 2), triagem.Parametros().dur_min)
+        self.assertEqual(hiperlapse.quadros_auto(12), 4)    # poucas fotos: o mais lento
 
     def test_salvar_valida_e_none_volta_ao_automatico(self):
         _hiperlapse(self.pasta)
@@ -150,39 +152,83 @@ class Escolhas(Base):
         self.assertTrue(hiperlapse.opcoes(self.pasta, "001_0001", 12)["automatico"])
 
 
-class Cintilacao(unittest.TestCase):
-    def _medias(self, lum):
-        return np.repeat(np.asarray(lum, np.float64)[:, None], 3, 1)
+def _detalhe(img: np.ndarray) -> float:
+    return float(cv2.Laplacian(img.astype(np.float32), cv2.CV_32F).std())
 
-    def test_degrau_vira_curva(self):
-        lum = [0.10] * 15 + [0.115] * 15
-        g, r = hiperlapse.ganhos_camera(self._medias(lum))
-        corrigido = np.log(np.asarray(lum) * g[:, 1])
-        self.assertLess(np.abs(np.diff(corrigido)).max(), 0.5 * math.log(1.15))
-        self.assertLess(r["cintilacao_depois_pct"], r["cintilacao_antes_pct"])
-        self.assertEqual(r["claroes"], [])
+
+class Cintilacao(unittest.TestCase):
+    def _tons(self, fatores, a_partir: int = 0):
+        """Tons (n, 50, 3) de uma cena que não muda, com os quantis de `a_partir` em diante vezes o fator da foto."""
+        t = np.repeat(np.linspace(20, 200, 50)[None, :, None], len(fatores), 0).repeat(3, 2)
+        t[:, a_partir:] *= np.asarray(fatores, np.float64)[:, None, None]
+        return t
+
+    def _depois(self, tons, tabelas):
+        return np.array([np.interp(tons[i, :, 1], np.arange(256), tabelas[i, :, 1]) for i in range(len(tons))])
+
+    def test_degrau_vira_curva_no_ceu_e_no_chao(self):
+        for a_partir in (0, 30):  # a foto toda, ou só as luzes (o céu muda e o chão não)
+            t = self._tons([1.0] * 15 + [1.08] * 15, a_partir)
+            tab, r = hiperlapse.curvas_camera(t)
+            d = self._depois(t, tab)
+            self.assertLess(np.abs(np.diff(d, axis=0)).max(), 0.5 * np.abs(np.diff(t, axis=0)).max())
+            self.assertLess(r["cintilacao_depois_pct"], r["cintilacao_antes_pct"])
+            self.assertEqual(r["claroes"], [])
+            self.assertLess(np.abs(d[:, :20] - t[:, :20, 1]).max(), 0.5 if a_partir else 99)  # as sombras não pagam
 
     def test_raio_continua_la(self):
-        lum = [0.10] * 30
-        lum[12] = 0.16  # uma foto bem mais clara que as vizinhas: um raio
-        g, r = hiperlapse.ganhos_camera(self._medias(lum))
-        self.assertEqual(r["claroes"], [13])
-        self.assertAlmostEqual(g[12, 1], g[11, 1], places=3)      # o mesmo ganho das vizinhas
-        self.assertGreater(lum[12] * g[12, 1], 1.5 * lum[11] * g[11, 1])  # o clarão continua no vídeo
-        self.assertTrue(np.allclose(g, 1, atol=0.01))              # e não arrasta o brilho das outras
+        for a_partir in (0, 35):  # clareou tudo, ou só as nuvens
+            f = [1.0] * 30
+            f[12] = 1.25
+            t = self._tons(f, a_partir)
+            tab, r = hiperlapse.curvas_camera(t)
+            self.assertEqual(r["claroes"], [13])
+            self.assertTrue(np.array_equal(tab[12], tab[11]))        # a mesma correção da vizinha
+            d = self._depois(t, tab)
+            self.assertGreater(d[12, -1], 1.2 * d[11, -1])            # o clarão continua no vídeo
+            self.assertLess(np.abs(np.delete(d - t[:, :, 1], 12, 0)).max(), 0.5)  # e não arrasta as outras
 
     def test_raio_de_duas_fotos(self):
-        lum = [0.10] * 30
-        lum[8] = lum[9] = 0.15
-        _, r = hiperlapse.ganhos_camera(self._medias(lum))
-        self.assertEqual(r["claroes"], [9, 10])
+        f = [1.0] * 30
+        f[8] = f[9] = 1.2
+        self.assertEqual(hiperlapse.curvas_camera(self._tons(f))[1]["claroes"], [9, 10])
 
-    def test_tabela_neutra_e_ganho(self):
-        self.assertIsNone(hiperlapse.tabela_cor(np.ones(3)))
-        t = hiperlapse.tabela_cor(np.array([1.0, 1.0, 2.0]))  # ganho no azul (RGB); a tabela é BGR
-        self.assertEqual(t.shape, (1, 256, 3))
-        self.assertGreater(int(t[0, 100, 0]), 100)
-        self.assertEqual(int(t[0, 100, 2]), 100)
+    def test_tabela_nunca_inverte_os_tons(self):
+        rng = np.random.default_rng(0)
+        tab, _ = hiperlapse.curvas_camera(np.sort(rng.uniform(0, 255, (20, 50, 3)), axis=1))
+        self.assertGreaterEqual(np.diff(tab, axis=1).min(), 0)
+
+    def test_tons_com_fracao(self):
+        img = np.full((40, 40, 3), 100, np.uint8)
+        img[:20] = 101
+        self.assertAlmostEqual(float(hiperlapse.tons_de(img).mean()), 100.5, delta=0.05)
+
+
+class Nitidez(unittest.TestCase):
+    def test_realca_o_detalhe_e_poupa_o_ruido(self):
+        rng = np.random.default_rng(0)
+        ceu = np.clip(150 + rng.normal(0, 1.2, (200, 200, 1)), 0, 255).astype(np.uint8).repeat(3, 2)
+        poupando = _detalhe(hiperlapse.acabamento(ceu, None)) / _detalhe(ceu) - 1
+        with mock.patch.object(hiperlapse, "NITIDEZ_LIMIAR", 1e-3):
+            sem_poupar = _detalhe(hiperlapse.acabamento(ceu, None)) / _detalhe(ceu) - 1
+        self.assertLess(poupando, 0.4 * sem_poupar)
+        chao = _cena(2)[200:400, 100:400]
+        self.assertGreater(_detalhe(hiperlapse.acabamento(chao, None)), 1.1 * _detalhe(chao))
+
+    def test_intermediario_tao_nitido_quanto_as_fotos(self):
+        grande = cv2.GaussianBlur(np.random.default_rng(3).integers(0, 255, (520, 700, 3), np.uint8), (0, 0), 1.0)
+        a, b = grande[20:500, 20:660], grande[23:503, 25:665]
+        for k in (2, 3, 4):
+            qs = list(hiperlapse.Intermediarios(640, 480).entre(a, b, k))
+            self.assertEqual(len(qs), k - 1)
+            for q in qs:  # misturar as duas fotos deixava ~11% menos nítido, e a imagem pulsava
+                self.assertAlmostEqual(_detalhe(q[40:-40, 40:-40]) / _detalhe(a[40:-40, 40:-40]), 1.0, delta=0.06)
+
+    def test_intermediario_passa_a_luz_aos_poucos(self):
+        a = _cena(4)[:H, :W]
+        b = np.clip(a.astype(np.float32) + 20, 0, 255).astype(np.uint8)
+        m = [q.mean() - a.mean() for q in hiperlapse.Intermediarios(W, H).entre(a, b, 4)]
+        self.assertTrue(np.allclose(np.array(m) / (b.mean() - a.mean()), [0.25, 0.5, 0.75], atol=0.05), m)
 
 
 class Estabilizacao(unittest.TestCase):
@@ -201,6 +247,65 @@ class Estabilizacao(unittest.TestCase):
     def test_sem_correcao_sem_corte(self):
         self.assertEqual(hiperlapse.corte_necessario(np.array([np.eye(3)] * 5), 100, 80), 1.0)
 
+    def test_camera_acha_o_giro_e_o_balanco(self):
+        """Pontos do chão vistos com a câmera girada e deslocada, com 1 em 10 se mexendo sozinho (carros)."""
+        cam = hiperlapse.Camera(2016, 1512, 24, 5.2)
+        rng = np.random.default_rng(1)
+        p = np.c_[rng.uniform(0, 2016, 600), rng.uniform(cam.horizonte + 40, 1512, 600)]
+        v = np.array([0.001, -0.002, 0.0005, 0.003, -0.002, 0.001])
+        q = hiperlapse._leva(cam.matrizes(v)[1], p) + rng.normal(0, 0.05, p.shape)
+        q[::10] += rng.uniform(-20, 20, (60, 2))
+        achado, erro = cam.ajustar(p, q, np.zeros(6), 6)
+        self.assertLess(erro, 0.2)
+        ideal = hiperlapse._leva(cam.matrizes(v)[1], p)
+        self.assertLess(np.abs(hiperlapse._leva(cam.matrizes(achado)[1], p) - ideal).max(), 0.1)
+        ceu, chao = cam.matrizes(v)  # no horizonte, céu e chão se movem igual: a emenda não aparece
+        borda = np.array([[0, cam.horizonte], [1000, cam.horizonte], [2016, cam.horizonte]])
+        self.assertLess(np.abs(hiperlapse._leva(ceu, borda) - hiperlapse._leva(chao, borda)).max(), 1e-6)
+
+    def test_alinha_o_longe_e_o_perto(self):
+        """Fotos de uma câmera que gira e balança: depois de estabilizar, o chão fica parado perto e longe."""
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp) / "001_0001"
+            d.mkdir()
+            cena = cv2.normalize(cv2.GaussianBlur(np.random.default_rng(5).integers(0, 255, (H, W, 3), np.uint8),
+                                                  (0, 0), 1.5), None, 30, 220, cv2.NORM_MINMAX)
+            cam = hiperlapse.Camera(W, H, 24, 5.2)
+            y = int(cam.horizonte)
+            rng = np.random.default_rng(6)
+            for i in range(12):
+                v = np.r_[rng.normal(0, 0.004, 3), rng.normal(0, 0.012, 3)] * (i != 6)
+                ceu, chao = cam.matrizes(v)
+                img = cv2.warpPerspective(cena, chao, (W, H), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT)
+                img[:y] = (200, 170, 140)
+                _jpg(d / f"HYPERLAPSE_{i + 1:04d}.JPG", img, GimbalPitchDegree="+5.20", FlightXSpeed="+0.00")
+            arqs, meta = hiperlapse.fotos(d), hiperlapse.metadados(Path(tmp), "001_0001")
+            ceu, chao, linha, falhas = hiperlapse.alinhar(arqs, meta, W, H)
+            self.assertEqual(falhas, 0)
+            z = hiperlapse.corte_necessario(ceu, W, H, chao, linha)
+            c = hiperlapse.Correcao("travado", 0, z, ceu, chao, linha)
+            qs = [cv2.cvtColor(c.aplicar(cv2.imread(str(a)), i), cv2.COLOR_BGR2GRAY).astype(np.float32)
+                  for i, a in enumerate(arqs)]
+            for faixa in (np.s_[y + 40:y + 100, 60:-60], np.s_[-90:-30, 60:-60]):  # longe e perto
+                for q in qs:
+                    dx, dy = cv2.phaseCorrelate(qs[6][faixa], q[faixa])[0]
+                    self.assertLess(math.hypot(dx, dy), 0.25)
+
+    def test_sem_textura_nao_alinha(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp) / "001_0001"
+            d.mkdir()
+            for i in range(10):
+                _jpg(d / f"HYPERLAPSE_{i + 1:04d}.JPG", np.full((H, W, 3), 120, np.uint8), GimbalPitchDegree="+5.20")
+            self.assertIsNone(hiperlapse.alinhar(hiperlapse.fotos(d), hiperlapse.metadados(Path(tmp), "001_0001"), W, H))
+
+    def test_corte_com_ceu_e_chao_separados(self):
+        cima = np.array([[[1, 0, 0], [0, 1, 6.0], [0, 0, 1]]])   # o céu desce 6 px: falta imagem no topo
+        parado = np.eye(3)[None]
+        z = hiperlapse.corte_necessario(cima, 1000, 750, parado, 400.0)
+        self.assertAlmostEqual(z, 375 / (375 - 5.5), delta=0.002)
+        self.assertEqual(hiperlapse.corte_necessario(parado, 1000, 750, parado, 400.0), 1.0)
+
     def test_horizonte_pelo_gimbal(self):
         self.assertAlmostEqual(hiperlapse.linha_horizonte(0.0, 3000, 5000, 24), 1500)
         self.assertGreater(hiperlapse.linha_horizonte(10.0, 3000, 5000, 24), 1500)  # olhando para cima: desce
@@ -217,6 +322,9 @@ class Video(Base):
         info = midia.probe(v)
         self.assertEqual((info.largura, info.altura, round(info.fps)), (W, H, 30))
         self.assertAlmostEqual(info.duracao, hiperlapse.duracao(12, 2), delta=0.05)
+        self.assertTrue(perfil_cor.dez_bits(info))       # 10 bits: o céu não vira faixas…
+        self.assertEqual(perfil_cor.de(info), "normal")  # …e não é tomado por D-Log M (as fotos são Rec.709)
+        self.assertFalse((v.parent / "_saida").exists())
         feito = hiperlapse.render_feito(self.pasta, "001_0001")
         self.assertEqual(feito["estabilizacao"]["modo"], "travado")
         self.assertLess(feito["zoom"], hiperlapse.ZOOM_MAX + 1e-6)
