@@ -326,12 +326,28 @@ class Tracado(unittest.TestCase):
                 if t > 3:                                                   # o voo inteiro, o nome e o símbolo cabem
                     self.assertGreater(usado[0], 20 * u, f"{w}x{h} {t}")
                 self.assertLess(usado[-1], h * 0.65 if h > w * 1.5 else h - 20 * u, f"{w}x{h} {t}")   # o Reels cobre 35% embaixo
-            sem = tracado.Filme(v, "São Pedro da Aldeia", w, h, final=True)
-            sem.final = False
-            arroba = np.nonzero((f.quadro(7.0) != sem.quadro(7.0)).any((1, 2)))[0]
-            self.assertGreater(len(arroba), 5)
-            self.assertGreater(arroba[0], f.arranjo.nome * u)               # o @ fica embaixo do nome
-        np.testing.assert_array_equal(f.quadro(5.0), sem.quadro(5.0))       # e só entra no fim
+            # o nome do lugar é uma linha pequena em cima; sem nome, o resto fica igual
+            mudou = np.nonzero((f.quadro(7.0) != tracado.Filme(v, "", w, h, final=True).quadro(7.0)).any((1, 2)))[0]
+            self.assertGreater(len(mudou), 5)
+            self.assertGreater(mudou[0], (f.arranjo.lugar - 60) * u)
+            self.assertLess(mudou[-1], (f.arranjo.lugar + 20) * u)
+            # o letreiro da marca, "blue" azul e "loop" branco, embaixo do símbolo; e o @ embaixo dele, só no fim
+            r, base = f.arranjo.raio * u, f.arranjo.nome * u
+            faixa = f.quadro(4.0)[int(base - 2 * r):int(base)].astype(int)
+            azul, branco = ((np.abs(faixa - c).sum(2) < 60).any(0).nonzero()[0] for c in (artes.AZUL, artes.BRANCO))
+            self.assertLess(azul[-1], branco[0])
+            self.assertAlmostEqual(branco[-1] - azul[0], artes.letreiro()[1] * r, delta=2 * r)
+            arroba = slice(int(base + 2.2 * r), None)
+            self.assertLess(np.abs(f.quadro(5.0)[arroba].astype(int) - artes.NOITE).max(), 6)
+            self.assertGreater(np.abs(f.quadro(7.0)[arroba].astype(int) - artes.NOITE).max(), 100)
+
+    def test_nome_do_lugar_comprido_cabe_no_final(self):
+        self.take("20260827120000", _tel(*_volta()))
+        f = tracado.Filme(tracado.voos(self.pasta)[0], "Conservatória de Nossa Senhora do Rosário do Alto da Serra", 270, 270, final=True)
+        q = np.abs(f.quadro(1.0)[int((f.arranjo.lugar - 40) * f.u):int((f.arranjo.lugar + 10) * f.u)].astype(int) - artes.NOITE).max(2)
+        cols = np.nonzero((q > 40).any(0))[0]
+        self.assertGreater(cols[0], 12)
+        self.assertLess(cols[-1], 270 - 12)
 
     def test_4k_nao_reduz_o_desenho(self):
         self.take("20260827120000", _tel(*_volta()))

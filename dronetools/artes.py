@@ -139,6 +139,44 @@ def simbolo(lado: int) -> np.ndarray:
     return np.asarray(im.resize((lado, lado), Image.LANCZOS))
 
 
+# --------------------------------------------------------------------------- o letreiro "blue loop"
+
+LETRA_TRACO, LETRA_ALTA = 0.44, 1.95         # espessura do traço e altura da haste, em raios da letra
+
+
+@lru_cache(maxsize=1)
+def letreiro() -> tuple[list[tuple[np.ndarray, tuple[int, int, int]]], float]:
+    """([(pontos, cor) de cada letra], largura), em raios da letra: o mesmo desenho da assinatura, letras de um traço só
+    com a construção do símbolo. O centro das letras fica em y = 0 e a linha de base em y = 1."""
+    def arco(cx, a0, a1, n=72):
+        a = np.radians(np.linspace(a0, a1, n + 1))
+        return np.stack([cx + np.cos(a), np.sin(a)], 1)
+
+    def canto(a0, a1):                                     # os dois cantos de baixo do u
+        return (arco(0, a0, a1, 24) + [1, 0]) * 0.86 + [0, 0.14]
+    letras = {"b": (2, [arco(1, 180, 540), [[0, -LETRA_ALTA]]]),
+              "l": (0, [[[0, 1], [0, -LETRA_ALTA]]]),
+              "u": (1.72, [[[0, -1]], canto(180, 90), canto(90, 0), [[1.72, -1]]]),
+              "e": (2, [[[0, 0], [2, 0]], arco(1, 0, -312)]),
+              "oo": (4, [arco(1, 0, 360), arco(3, 180, -180)]),          # os dois numa volta só, em oito
+              "p": (2, [arco(1, 180, -180), [[0, LETRA_ALTA]]])}
+    nome, x = [], -LETRA_TRACO
+    for n, espaco, cor in (("b", 0, AZUL), ("l", 0.42, AZUL), ("u", 0.56, AZUL), ("e", 0.40, AZUL),
+                           ("l", 1.25, BRANCO), ("oo", 0.42, BRANCO), ("p", 0.36, BRANCO)):
+        avanco, pts = letras[n]
+        x += espaco + LETRA_TRACO
+        nome.append((np.vstack(pts) + [x, 0], cor))
+        x += avanco
+    return nome, x
+
+
+def ate(p: np.ndarray, quanto: float) -> np.ndarray:
+    """O começo da linha, até a fração `quanto` do comprimento dela."""
+    s = np.r_[0, np.cumsum(np.hypot(*np.diff(p, axis=0).T))]
+    c = s[-1] * quanto
+    return np.vstack([p[s < c], [np.interp(c, s, p[:, 0]), np.interp(c, s, p[:, 1])]])
+
+
 # --------------------------------------------------------------------------- onde está o assunto
 
 def recorte34(w: int, h: int) -> tuple[float, float, float]:

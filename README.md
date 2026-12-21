@@ -168,8 +168,8 @@ estimado. São arquivos separados, para posts de apoio, e vão para a pasta de v
 drone parado) ficam de fora.
 
 **Terminar o vídeo com o traçado.** Em Gerar vídeo › Mais opções, **Terminar com o traçado do voo** põe o desenho no fim
-do vídeo, no lugar da vinheta de encerramento: 7 s no formato do vídeo, com o nome do lugar, o símbolo e o @, e a música
-por baixo. Vem desmarcada e vale só para o vídeo que você está fazendo. O app usa o voo de onde veio a maior parte do
+do vídeo, no lugar da vinheta de encerramento: 7 s no formato do vídeo, com o nome do lugar pequeno em cima, o símbolo, o
+letreiro "blue loop" e o @, e a música por baixo. Vem desmarcada e vale só para o vídeo que você está fazendo. O app usa o voo de onde veio a maior parte do
 vídeo; com mais de um voo na pasta, dá para trocar. O nome é o da aba Traçado do voo ou, sem ele, o lugar do título.
 
 **Capa com a linha azul.** Nos vídeos do Instagram (Reels, 4:5 e 1:1) a capa pode levar a linha da marca, que dá uma

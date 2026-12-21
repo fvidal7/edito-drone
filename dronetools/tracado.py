@@ -2,7 +2,8 @@
 
   poster  — imagem 4:5 para o feed
   Filme   — 9:16, 7 s, sem som: o avião desenha o voo, a parede se recolhe e ele sai dali para desenhar o símbolo
-  Final   — o mesmo filme com o @, em qualquer formato, para terminar um vídeo no lugar da vinheta de encerramento
+  Final   — para terminar um vídeo no lugar da vinheta de encerramento, em qualquer formato: o nome do lugar fica pequeno
+            em cima do voo, e embaixo entram o letreiro da marca e o @
 
 Os takes da pasta são separados em voos (`voos`): um intervalo grande sem gravar, ou uma distância grande, começa outro.
 A parede azul vai do chão à altura do drone, exagerada até EXAGERO vezes para aparecer. Entre uma gravação e outra o
@@ -36,7 +37,7 @@ EXAGERO = 4.0
 INCLINA = 38                                 # graus da câmera acima do horizonte
 FAIXAS = 18                                  # degraus do degradê da parede
 FPS = 30
-VERSAO = 1                                   # mude quando o desenho mudar: o final guardado no cache deixa de valer
+VERSAO = 2                                   # mude quando o desenho mudar: o final guardado no cache deixa de valer
 ARROBA, CLARO = "@blueloop.drone", (168, 190, 226)      # como na assinatura
 _DATA = re.compile(r"(20\d{6})_?(\d{6})")
 
@@ -296,23 +297,25 @@ class Arranjo:
     base: int
     lado: int                                # o símbolo, com o centro nesta altura
     cy: int
-    nome: int                                # linha de base do nome do lugar, e o tamanho da letra (o normal e o menor)
-    letra: tuple[int, int]
+    nome: int                                # linha de base do nome do lugar; no final, a do letreiro
+    letra: tuple[int, int] = (0, 0)          # o tamanho do nome (o normal e o menor)
+    raio: int = 0                            # no final: o das letras do letreiro, e a linha de base do lugar
+    lugar: int = 0
 
 
 AVULSO = Arranjo(460, 450, 1170, 700, 820, 1350, (132, 104))
-NO_FINAL = {"9x16": Arranjo(460, 300, 900, 560, 610, 1040, (120, 92)),       # acima do que o Reels cobre
-            "4x5": Arranjo(460, 120, 800, 560, 460, 960, (120, 92)),
-            "1x1": Arranjo(460, 80, 640, 470, 370, 790, (104, 82)),
-            "16x9": Arranjo(760, 80, 640, 470, 370, 790, (104, 82))}
+NO_FINAL = {"9x16": Arranjo(460, 380, 900, 530, 655, 1075, raio=41, lugar=318),      # entre o que o Reels cobre em cima e embaixo
+            "4x5": Arranjo(460, 245, 860, 560, 555, 1000, raio=41, lugar=180),
+            "1x1": Arranjo(460, 190, 690, 460, 425, 810, raio=38, lugar=132),
+            "16x9": Arranjo(760, 190, 690, 460, 425, 810, raio=38, lugar=132)}
 
 
 class Filme:
     """`quadro(t)` pinta o instante t, sem guardar nada de um quadro para o outro. `final`: para terminar um vídeo, com
-    o @ embaixo do nome e o arranjo do formato dele."""
+    o lugar pequeno em cima, o letreiro e o @ embaixo, e o arranjo do formato dele."""
     DUR = 7.0
     VOA, MUDA, NOME = (0.0, 3.3), (4.15, 5.55), 2.85      # o avião voa, vai desenhar o símbolo, o nome sobe (s)
-    ASSINA = 5.30                                         # o @ sobe
+    LUGAR, ASSINA = 0.35, 5.30                            # no final: o lugar sobe, o @ sobe (e em NOME o letreiro é escrito)
 
     def __init__(self, voo: Voo, nome: str, w: int = 1080, h: int = 1920, final: bool = False):
         self.reduz = w * h < 3e6                          # em 4K sai o próprio desenho ampliado, sem reduzir
@@ -353,6 +356,8 @@ class Filme:
     def quadro(self, t: float) -> np.ndarray:
         """O instante t, em RGB (altura, largura, 3)."""
         u, im = self.u, tela_nova(self.w, self.h)
+        if self.final:                                     # atrás de tudo: o avião passa pela frente dele ao ir embora
+            self._linha(im, self.nome, self.arranjo.lugar, t - self.LUGAR)
         muda = prende((t - self.MUDA[0]) / (self.MUDA[1] - self.MUDA[0]))
         vista = self.vista(min(t, self.MUDA[0]))
         some = suave(muda / 0.62)
@@ -362,21 +367,37 @@ class Filme:
                 artes.aviao(im, *ponta, 0.86 * u, BRANCO)
         if muda > 0:
             self._simbolo(im, t, muda, vista)
-        a = self.arranjo
-        ls, tam = artes.nome_em(self.nome, a.letra[0] * u, self.w - 160 * u, a.letra[1] * u) if self.nome else ([], 0)
-        bases = [a.nome * u + tam * 1.06 * i for i in range(len(ls))]
-        if ls and t > self.NOME:                           # o nome sobe de trás da linha de base
-            m = np.zeros(im.shape[:2], np.uint8)
+        if self.final:
+            self._assina(im, t)
+        elif self.nome and t > self.NOME:                  # o nome sobe de trás da linha de base
+            a, m = self.arranjo, np.zeros(im.shape[:2], np.uint8)
+            ls, tam = artes.nome_em(self.nome, a.letra[0] * u, self.w - 160 * u, a.letra[1] * u)
+            bases = [a.nome * u + tam * 1.06 * i for i in range(len(ls))]
             for i, (ln, b) in enumerate(zip(ls, bases)):
                 sobe = tam * 1.15 * (1 - sai((t - self.NOME - 0.08 * i) / 0.55))
                 artes.escreve(m, ln, self.w / 2, b + sobe, tam, meio=True, ate=b + tam * 0.27)
             pinta(im, m)
-        if self.final and t > self.ASSINA:
-            m, tam = np.zeros(im.shape[:2], np.uint8), 46 * u
-            b = bases[-1] + 88 * u if ls else a.nome * u
-            artes.escreve(m, ARROBA, self.w / 2, b + tam * 1.3 * (1 - sai((t - self.ASSINA) / 0.5)), tam, meio=True, ate=b + tam * 0.3)
-            pinta(im, m, CLARO)
         return pronta(im) if self.reduz else im
+
+    def _linha(self, im: np.ndarray, txt: str, base: float, t: float) -> None:
+        """Uma linha pequena, no meio, que sobe de trás da linha de base; encolhe se não couber."""
+        if txt and t > 0:
+            m, tam, base = np.zeros(im.shape[:2], np.uint8), 46 * self.u, base * self.u
+            tam = min(tam, tam * (self.w - 160 * self.u) / artes.largura(txt, tam))
+            artes.escreve(m, txt, self.w / 2, base + tam * 1.3 * (1 - sai(t / 0.5)), tam, meio=True, ate=base + tam * 0.3)
+            pinta(im, m, CLARO)
+
+    def _assina(self, im: np.ndarray, t: float) -> None:
+        """O letreiro da marca, escrito letra por letra como na assinatura, e o @."""
+        u, a, r = self.u, self.arranjo, self.arranjo.raio * self.u
+        self._linha(im, ARROBA, a.nome + 3.4 * a.raio, t - self.ASSINA)
+        letras, larg = artes.letreiro()
+        for i, (p, cor_) in enumerate(letras):
+            v = sai((t - self.NOME - 0.07 * i) / 0.5)
+            if v > 0:
+                m = np.zeros(im.shape[:2], np.uint8)
+                artes.risco(m, artes.ate(p, v) * r + [self.w / 2 - larg * r / 2, a.nome * u - r], artes.LETRA_TRACO * r)
+                pinta(im, m, cor_)
 
     def _simbolo(self, im: np.ndarray, t: float, muda: float, vista) -> None:
         """O avião sai do fim do voo, faz a curva e desenha o símbolo; a linha engrossa atrás dele."""
