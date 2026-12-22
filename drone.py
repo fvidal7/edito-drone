@@ -27,6 +27,7 @@ Saídas em <pasta>/_saida/ (pode apagar) e <pasta>/_edicao/ (suas escolhas); os 
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -226,6 +227,26 @@ def cmd_tracado(args) -> int:
         return 0
     arq = (tracado.salvar_filme if args.filme else tracado.salvar_poster)(pasta, args.voo, args.nome or "")
     print(f"FINAL: {arq}")
+    return 0
+
+
+def cmd_ilusao(args) -> int:
+    from dronetools import ilusoes, soltas
+
+    pasta = Path(args.pasta).resolve()
+    if not args.cenas:
+        for t in [args.tipo] if args.tipo else ilusoes.TIPOS:
+            pares = soltas.sugerir(pasta, t)["combinacoes"]
+            print(f"  {t:8s} {ilusoes.TIPOS[t].nome}: " + (", ".join("+".join(p) for p in pares) or "nenhuma cena serve"))
+        return 0
+    try:
+        ajustes = json.loads(args.ajustes) if args.ajustes else {}
+        inicios = [float(x) if x.strip() else None for x in args.inicios.split(",")] if args.inicios else []
+    except ValueError as e:
+        raise midia.ErroMidia(f"--ajustes é um JSON e --inicios, segundos separados por vírgula: {e}") from None
+    pedido = {"tipo": args.tipo or "ceu", "cenas": [x.strip() for x in args.cenas.split(",") if x.strip()], "inicios": inicios,
+              "dur": args.duracao, "formato": args.destino, "passagem": args.passagem, "ajustes": ajustes}
+    soltas.exportar(pasta, pedido, _tratamento(args, pasta), args.previa, not args.sem_marca, not args.sem_normalizar)
     return 0
 
 
@@ -515,6 +536,21 @@ def main(argv: list[str] | None = None) -> int:
     tr.add_argument("--nome", help="nome do lugar que aparece no desenho")
     tr.add_argument("--filme", action="store_true", help="o filme em vez do pôster")
     tr.set_defaults(func=cmd_tracado)
+
+    il = sub.add_parser("ilusao", help="post solto com uma ilusão: mesmo céu, virada de mundo, espelho ou planetinha")
+    il.add_argument("pasta", help="pasta do voo (já triada)")
+    il.add_argument("--tipo", choices=("ceu", "virada", "espelho", "planeta"))
+    il.add_argument("--cenas", help="as cenas, separadas por vírgula (sem isso, lista as combinações sugeridas)")
+    il.add_argument("--inicios", help="onde cada take começa, em segundos dentro da cena, separados por vírgula")
+    il.add_argument("--duracao", type=float, default=6.0, metavar="S", help="duração do vídeo (padrão: 6)")
+    il.add_argument("--passagem", type=float, default=0.5, help="virada: em que parte do vídeo ela acontece (0,25 a 0,75)")
+    il.add_argument("--destino", choices=("reels", "feed45", "quadrado", "youtube1080"), default="reels", help="formato do vídeo")
+    il.add_argument("--ajustes", help='os da ilusão, em JSON (ex.: {"ceu": 0.4, "deitado": true}); ver ilusoes.py')
+    il.add_argument("--previa", action="store_true", help="só a versão rápida, em 540p")
+    il.add_argument("--sem-marca", action="store_true", help="sem a marca d'água das Configurações")
+    _args_cor(il)
+    _arg_normalizar(il)
+    il.set_defaults(func=cmd_ilusao)
 
     mt = sub.add_parser("melhores", help="biblioteca dos melhores takes de todos os voos (guardar e listar)")
     mt.add_argument("pasta", nargs="?", help="pasta do voo (já triada)")

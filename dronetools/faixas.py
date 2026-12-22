@@ -11,12 +11,15 @@ com o mesmo formato do recorte das cenas horizontais ("x" ou "pontos" ali é o c
 com a câmera reta para baixo não perde nada: entra girado 90°, inteiro, como um horizontal (girar.py). Os horizontais
 entram antes, e um vertical em que a imagem sobe ou desce depressa só se não houver outro jeito: ela atravessaria a
 faixa num instante.
+
+Uma ilusão com dois takes (ilusoes.py) usa o mesmo desenho: o plano é um só, a cena dele é o primeiro take e `faixas`
+guarda o outro.
 """
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
 
-from . import girar
+from . import girar, ilusoes
 
 QUANTAS = 3
 MEIO = 1                                   # a posição da cena do próprio plano
@@ -61,9 +64,26 @@ def deslocamento(centro: float, k: float) -> float:
 
 
 def partes(p: dict) -> list[dict]:
-    """Os takes do plano, de cima para baixo; num plano comum, só ele."""
+    """Os takes do plano: com 3 juntos, de cima para baixo; numa ilusão, o do plano e o outro; num plano comum, só ele."""
     f = p.get("faixas")
-    return [f[0], p, f[1]] if f else [p]
+    return [p] if not f else [p, f[0]] if len(f) == 1 else [f[0], p, f[1]]
+
+
+def trio(p: dict) -> bool:
+    """É uma cena com 3 takes juntos?"""
+    return len(p.get("faixas") or []) == QUANTAS - 1
+
+
+def posicoes(p: dict) -> tuple[str, ...]:
+    """Como chamar cada um dos takes do plano, na ordem de `partes` (vazio num plano comum)."""
+    if il := p.get("ilusao"):
+        return ilusoes.TIPOS[il["tipo"]].posicoes
+    return POSICOES if p.get("faixas") else ()
+
+
+def na_tela(q: dict) -> float:
+    """Por quantos segundos o take aparece: o plano inteiro, menos numa virada de mundo, em que um sai e o outro chega."""
+    return float(q.get("tela") or q["dur_saida"])
 
 
 def todas(planos: Iterable[dict]) -> Iterator[dict]:
@@ -73,8 +93,9 @@ def todas(planos: Iterable[dict]) -> Iterator[dict]:
 
 
 def em_faixa(p: dict) -> bool:
-    """`p` divide a tela com outros takes? (só o plano tem batidas: as faixas de cima e de baixo seguem as dele)"""
-    return bool(p.get("faixas")) or "batidas" not in p
+    """`p` divide a tela com outros takes ou está numa ilusão? Aí não entram speed ramp nem zoom lento. (Só o plano tem
+    batidas: os outros takes dele seguem as dele.)"""
+    return bool(p.get("faixas") or p.get("ilusao")) or "batidas" not in p
 
 
 def nova(dur: float) -> dict:

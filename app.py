@@ -6,6 +6,7 @@ Os vídeos originais nunca são escritos.
 """
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
@@ -25,7 +26,7 @@ from datetime import datetime
 from flask import Flask, Response, abort, jsonify, request, send_file, send_from_directory
 from werkzeug.exceptions import HTTPException
 
-from dronetools import config, cor, faixas, gabarito, hiperlapse, midia, progresso, projeto
+from dronetools import config, cor, faixas, gabarito, hiperlapse, ilusoes, midia, progresso, projeto
 
 RAIZ = Path(__file__).resolve().parent
 WEB = RAIZ / "web"
@@ -216,7 +217,7 @@ def _proxies_depois_da_triagem(pasta: Path) -> None:
     except Exception:  # noqa: BLE001 — a fila é um extra: nunca derruba a tarefa
         traceback.print_exc()
 
-COMANDOS = {"triagem", "cor", "vertical", "reels", "youtube", "takes", "tracado"}
+COMANDOS = {"triagem", "cor", "vertical", "reels", "youtube", "takes", "tracado", "ilusao"}
 
 
 def _montar_args(comando: str, o: dict) -> list[str]:
@@ -246,7 +247,7 @@ def _montar_args(comando: str, o: dict) -> list[str]:
             a.append("--sem-limites-adaptativos")
         if o.get("manter_manuais") is False:
             a.append("--ignorar-manuais")
-    if comando in ("cor", "vertical", "reels", "youtube", "takes"):
+    if comando in ("cor", "vertical", "reels", "youtube", "takes", "ilusao"):
         if comando == "cor":
             txt("looks", "--look")
         else:
@@ -322,6 +323,22 @@ def _montar_args(comando: str, o: dict) -> list[str]:
         a.append("--filme")
         txt("voo", "--voo")
         txt("nome", "--nome")
+    if comando == "ilusao":
+        from dronetools import soltas
+
+        p = o.get("pedido") or {}
+        if p.get("tipo") not in ilusoes.TIPOS or not p.get("cenas") or p.get("formato") not in soltas.FORMATOS:
+            abort(400, "pedido incompleto")
+        a.extend(["--tipo", p["tipo"], "--cenas", ",".join(str(c) for c in p["cenas"]), "--destino", p["formato"],
+                  "--duracao", str(float(p["dur"])), "--passagem", str(float(p.get("passagem") or 0.5)),
+                  "--ajustes", json.dumps(p.get("ajustes") or {})])
+        if p.get("inicios"):
+            a.append("--inicios=" + ",".join("" if x is None else str(float(x)) for x in p["inicios"]))
+        flag("previa", "--previa")
+        if o.get("marca") is False:
+            a.append("--sem-marca")
+        if o.get("normalizar") is False:
+            a.append("--sem-normalizar")
     if comando in ("vertical", "takes") and o.get("cenas"):
         a.extend(["--cenas", ",".join(o["cenas"])])
     return a
@@ -836,13 +853,20 @@ def _plano_para_tela(pasta: Path, doc: dict | None) -> dict:
         centro = vertical.posicao(pv, q["inicio_fonte"] + q["dur_fonte"] / 2) if pv and pv.get("modo") not in (None, "nativo") else 0.5
         return round(faixas.deslocamento(centro, k) * 100, 1)
 
-    visual, onde = [], None
+    visual, onde_gira, onde = [], onde, None
+    girou = enq_arq.stat().st_mtime if (enq_arq := projeto.arq_enquadramento(pasta)).is_file() else 0
     for p in doc["planos"]:
-        v, c = ver(p, not p.get("faixas"))
+        il = p.get("ilusao")
+        inteiro = il and il["tipo"] != "virada"            # o take não é recortado nem girado: a ilusão escolhe o que mostrar
+        v, c = ver(p, not p.get("faixas") or il, None if inteiro else onde_gira)
+        if il:
+            v["ilusao"] = hashlib.md5(json.dumps([p, cores, girou], sort_keys=True).encode()).hexdigest()[:12]
         lugar = (c or {}).get("_lugar")
         mudou, onde = onde is not None and lugar not in (None, onde), onde if lugar is None else lugar
         v |= {"voo": legenda.dados_do_voo(pasta, p), "mudou_lugar": mudou}
-        if p.get("faixas"):   # 3 takes juntos: o de cada faixa, de cima para baixo
+        if il and p.get("faixas"):
+            v["faixas"] = [ver(q, True, None if inteiro else onde_gira)[0] for q in faixas.partes(p)]
+        elif p.get("faixas"):   # 3 takes juntos: o de cada faixa, de cima para baixo
             v["faixas"] = []
             for q, h in zip(faixas.partes(p), faixas.alturas(montagem.FORMATOS[doc["formato"]].altura)):
                 vq, cq = ver(q, False, "horizontal")
@@ -912,7 +936,9 @@ ACOES_PLANO = {  # ação -> o que aparece no desfazer
     "nivelar": "nivelar o plano {n}", "legenda": "mudar a legenda do plano {n}", "cor": "mudar a cor da cena do plano {n}", "trocar": "trocar a cena do plano {n}", "sugerir": "trocar a cena do plano {n}",
     "nunca": "marcar ⛔ a cena do plano {n}", "tirar": "tirar o plano {n}", "dividir": "dividir o plano {n}",
     "inserir": "inserir depois do plano {n}", "regerar": "outra versão", "juntar": "juntar 3 takes no plano {n}",
-    "separar": "separar os 3 takes do plano {n}", "faixas": "mudar a ordem dos takes do plano {n}"}
+    "separar": "separar os 3 takes do plano {n}", "faixas": "mudar a ordem dos takes do plano {n}",
+    "ilusao": "pôr uma ilusão no plano {n}", "ilusao_ajuste": "ajustar a ilusão do plano {n}"}
+NA_ILUSAO = {"separar": "desfazer a ilusão do plano {n}", "faixas": "trocar de lugar os takes do plano {n}"}
 MARCAS_CENA = ("nunca", "selecionada", "estrela")
 
 
@@ -922,8 +948,9 @@ def api_plano_editar():
     plano ⛔ na triagem e troca os planos que a usavam), batidas, trecho (desliza dentro da cena), tirar, dividir,
     inserir, travar, legenda (texto na tela), cor (a da cena, que vale em todos os vídeos do voo), regerar (só os não travados),
     juntar (3 takes na mesma cena), separar e faixas (a ordem deles). Numa cena com 3 takes, `faixa` (0 a 2,
-    de cima para baixo) diz em qual a edição mexe. Cada uma vira um passo do desfazer."""
-    from dronetools import cor_cena, historico, montagem
+    de cima para baixo) diz em qual a edição mexe. `ilusao` (com o `tipo`) e `ilusao_ajuste` são do plano com ilusão
+    (ilusoes_cenas.py), em que separar a desfaz e faixas troca os dois mundos de lugar. Cada uma vira um passo do desfazer."""
+    from dronetools import cor_cena, historico, ilusoes_cenas, montagem
 
     d = request.get_json()
     pasta = _pasta(d.get("pasta"))
@@ -941,6 +968,9 @@ def api_plano_editar():
         doc = projeto.carregar_rascunho(pasta, formato, recorte) or abort(404, "monte o storyboard primeiro")
         doc_antes = json.loads(json.dumps(doc))
         antes = doc_antes["planos"]
+        feito = ACOES_PLANO[acao]
+        if acao in NA_ILUSAO and any(p.get("ilusao") for p in antes if p["n"] == d.get("n")):
+            feito, acao = NA_ILUSAO[acao], f"ilusao_{acao}"
         try:
             faixa = _faixa(d.get("faixa"))
             if acao == "nunca":
@@ -992,6 +1022,14 @@ def api_plano_editar():
                     extra = {"inserido": {"n": int(d["n"]) + 1, "cena": c["id"], "motivo": motivo}}
                 elif acao == "trocar":
                     montagem.trocar(ctx, doc, int(d["n"]), str(d["cena"]), faixa)
+                elif acao == "ilusao":
+                    ilusoes_cenas.aplicar(ctx, doc, int(d["n"]), str(d["tipo"]), d.get("ajustes"))
+                elif acao == "ilusao_ajuste":
+                    ilusoes_cenas.ajustar(ctx, doc, int(d["n"]), dict(d["ajustes"]))
+                elif acao == "ilusao_faixas":
+                    ilusoes_cenas.inverter(ctx, doc, int(d["n"]))
+                elif acao == "ilusao_separar":
+                    ilusoes_cenas.desfazer(ctx, doc, int(d["n"]), faixa)
                 elif acao == "juntar":
                     montagem.juntar_takes(ctx, doc, int(d["n"]))
                 elif acao == "separar":
@@ -1007,12 +1045,12 @@ def api_plano_editar():
         except midia.ErroMidia as e:
             abort(422, str(e))
         projeto.salvar_rascunho(pasta, formato, doc)
-        historico.guardar(pasta, formato, doc_antes, ACOES_PLANO[acao].format(n=d.get("n")), marcas, cor_antes)
+        historico.guardar(pasta, formato, doc_antes, feito.format(n=d.get("n")), marcas, cor_antes)
     for evento, ex in eventos_cena:
         gabarito.registrar(pasta, evento, cena, **ex, origem="storyboard")
     trocados = gabarito.trocas(antes, doc["planos"]) if acao in ("trocar", "sugerir", "nunca") else []
     gabarito.registrar(pasta, f"storyboard_{acao}", None, formato=formato, versao=doc["versao_montagem"],
-                       **{("id_cena" if k == "cena" else k): d[k] for k in ("n", "faixa", "de", "para", "batidas", "cena", "travado", "inicio", "modo", "graus", "cor", "legenda")
+                       **{("id_cena" if k == "cena" else k): d[k] for k in ("n", "faixa", "de", "para", "batidas", "cena", "travado", "inicio", "modo", "graus", "cor", "legenda", "tipo", "ajustes")
                           if k in d},
                        **({"tirada": gabarito.planos([antes[int(d["n"]) - 1]])[0]} if acao == "tirar" else {}),
                        **({"trocas": trocados, "planos_antes": gabarito.planos(antes)} if trocados else {}),
@@ -1054,6 +1092,26 @@ def api_plano_cor():
     except midia.ErroMidia as e:
         abort(422, str(e))
     return _tabela_cor(dados, vinheta)
+
+
+@app.get("/api/plano/ilusao")
+def api_plano_ilusao():
+    """A imagem da ilusão do plano `n`, para o cartão dele e a linha do tempo. O `v` da página muda com o plano."""
+    from dronetools import montagem, soltas
+
+    pasta = _pasta(request.args.get("pasta"))
+    doc = projeto.carregar_rascunho(pasta, _formato(request.args.get("formato")), _recorte(request.args.get("recorte")))
+    try:
+        p = montagem._plano_n(doc or abort(404, "monte o storyboard primeiro"), int(request.args.get("n", 0)))
+        if not p.get("ilusao"):
+            abort(404, "este plano não é uma ilusão")
+        dados, tipo = soltas.imagem(pasta, montagem.FORMATOS[doc["formato"]], montagem.plano_de(p), _tratamento_da_tela(pasta, request.args),
+                                    360, True, (doc.get("opcoes") or {}).get("modo", "fixo"))
+    except ValueError:
+        abort(400, "pedido incompleto")
+    except midia.ErroMidia as e:
+        abort(422, str(e))
+    return Response(dados, mimetype=tipo, headers={"Cache-Control": "private, max-age=3600"})
 
 
 @app.get("/api/plano/horizonte")
@@ -1485,6 +1543,69 @@ def api_tracado_poster():
     return jsonify({"voos": _tracados(pasta), "arquivo": arq.name})
 
 
+# --------------------------------------------------------------------------- ilusões como posts soltos
+
+@app.get("/api/ilusoes")
+def api_ilusoes():
+    """As cenas que servem para a ilusão `tipo`, as combinações sugeridas e as que já foram exportadas."""
+    from dronetools import soltas
+
+    pasta = _pasta(request.args.get("pasta"))
+    try:
+        d = soltas.sugerir(pasta, str(request.args.get("tipo")))
+    except midia.ErroMidia as e:
+        abort(422, str(e))
+    prontas = [{"rel": _rel(pasta, Path(f["arquivo"])), "nome": Path(f["arquivo"]).name, "mtime": Path(f["arquivo"]).stat().st_mtime,
+                "tipo": f["pedido"]["tipo"], "formato": f["pedido"]["formato"], "cenas": f["pedido"]["cenas"], "dur": f["pedido"]["dur"],
+                "quando": f["quando"], "cor": f.get("cor")} for f in soltas.feitas(pasta)]
+    pr = soltas.arq_previa(pasta)
+    return jsonify({**d, "prontas": prontas, "previa": {"rel": _rel(pasta, pr), "mtime": pr.stat().st_mtime} if pr.is_file() else None,
+                    "limites": {"dur": [soltas.DUR_MIN, soltas.DUR_MAX, soltas.DUR], "passagem": soltas.PASSAGEM[1:]}})
+
+
+def _pedido_de_ilusao(pasta: Path) -> dict:
+    from dronetools import soltas
+
+    try:
+        d = json.loads(request.args.get("pedido") or "{}")
+        if not isinstance(d, dict):
+            raise ValueError
+    except ValueError:
+        abort(400, "pedido inválido")
+    try:
+        return soltas.normalizar(pasta, d)
+    except midia.ErroMidia as e:
+        abort(422, str(e))
+
+
+@app.get("/api/ilusoes/pedido")
+def api_ilusoes_pedido():
+    """O pedido da tela conferido: a duração que as cenas aguentam e onde cada take começa."""
+    from dronetools import soltas
+
+    pasta = _pasta(request.args.get("pasta"))
+    r = _pedido_de_ilusao(pasta)
+    cenas = {c["id"]: c for c in projeto.carregar_triagem(pasta)["cenas"]}
+    aparece = soltas._tempos(r["tipo"], r["dur"], r["passagem"])
+    return jsonify({"pedido": r, "maximo": soltas.cabe(r["tipo"], [cenas[i] for i in r["cenas"]], r["passagem"]),
+                    "sobra": [round(max(0.0, float(cenas[i]["duracao"]) - t), 2) for i, t in zip(r["cenas"], aparece)]})
+
+
+@app.get("/api/ilusoes/amostra")
+def api_ilusoes_amostra():
+    """Como a ilusão fica, com a cor da tela, sem gravar nada: uma imagem, animada na virada e no planetinha."""
+    from dronetools import soltas
+
+    pasta = _pasta(request.args.get("pasta"))
+    r = _pedido_de_ilusao(pasta)
+    try:
+        lado = min(720, max(160, int(request.args.get("lado") or soltas.AMOSTRA)))
+        dados, tipo = soltas.amostra(pasta, r, _tratamento_da_tela(pasta, request.args), None, lado, request.args.get("parada") == "1")
+    except (midia.ErroMidia, ValueError) as e:
+        abort(422, str(e))
+    return Response(dados, mimetype=tipo, headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/espaco")
 def api_espaco():
     """O que a _saida do voo ocupa, por tipo, e quanto os itens escolhidos liberam."""
@@ -1804,6 +1925,13 @@ def api_abrir():
     if d.get("rel") == "finais":
         midia.PASTA_FINAIS.mkdir(parents=True, exist_ok=True)
         os.startfile(midia.PASTA_FINAIS)
+        return jsonify({"ok": True})
+    if d.get("rel") == "ilusoes":
+        from dronetools import soltas
+
+        alvo = midia.PASTA_FINAIS / soltas.PASTA
+        alvo.mkdir(parents=True, exist_ok=True)
+        os.startfile(alvo)
         return jsonify({"ok": True})
     if d.get("rel") == "takes":  # onde ficou a última exportação, que pode ser fora do voo
         from dronetools import takes

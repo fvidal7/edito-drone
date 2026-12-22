@@ -10,7 +10,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from . import faixas, legenda, midia, titulo, vista
+from . import faixas, ilusoes, legenda, midia, titulo, vista
 
 MAX_POR_TIPO = 3
 PARADO_PCT_S = 1.0       # %/s de velocidade da imagem abaixo do qual a cena está quase parada
@@ -31,7 +31,7 @@ def _n(p: dict) -> str:
 
 def _onde(p: dict, k: int) -> str:
     """O plano ou, numa cena com 3 takes, qual deles: "plano 04 (em cima)"."""
-    return _n(p) + (f" ({faixas.POSICOES[k]})" if p.get("faixas") else "")
+    return _n(p) + (f" ({faixas.posicoes(p)[k]})" if p.get("faixas") else "")
 
 
 def _diz(out: list, ok, texto: str, n: int | None = None, tipo: str = "") -> None:
@@ -39,6 +39,14 @@ def _diz(out: list, ok, texto: str, n: int | None = None, tipo: str = "") -> Non
 
 
 # --------------------------------------------------------------------------- antes de gerar
+
+def _tem_ceu(pasta: Path, q: dict, c: dict) -> bool:
+    ini, graus = float(q["inicio_fonte"]), (c.get("metricas") or {}).get("gimbal_graus")
+    try:
+        return ilusoes.tem_ceu(ilusoes.medir(pasta, q["arquivo"], ini, ini + float(q["dur_fonte"]), graus))
+    except (midia.ErroMidia, OSError):
+        return True         # sem as miniaturas não dá para saber
+
 
 def antes(pasta: Path, doc: dict, titulo_txt: str | None = None, subtitulo: str | None = None,
           modelo_titulo: str = "minimo", vinhetas: dict | None = None) -> list[dict]:
@@ -68,7 +76,7 @@ def antes(pasta: Path, doc: dict, titulo_txt: str | None = None, subtitulo: str 
     onde: dict[str, int] = {}
     rep = []
     for p, q, nome in takes:
-        if q["cena"] in onde:
+        if q["cena"] in onde and not (p.get("ilusao") and onde[q["cena"]] == p["n"]):    # o mundo dobrado é a mesma cena
             rep.append((p, nome, q["cena"], onde[q["cena"]]))
         onde.setdefault(q["cena"], p["n"])
     for p, nome, cena, primeiro in rep[:MAX_POR_TIPO]:
@@ -76,10 +84,10 @@ def antes(pasta: Path, doc: dict, titulo_txt: str | None = None, subtitulo: str 
 
     # vista repetida: mesmo critério da escolha automática (vista.py), no pedaço usado de cada cena
     vistas = vista.Vistas(pasta / midia.PASTA_SAIDA / "triagem")
-    pedacos = [montagem.Pedaco(c, float(q["inicio_fonte"]), float(q.get("rampa", 1.0)), float(p["dur_saida"]))
+    pedacos = [montagem.Pedaco(c, float(q["inicio_fonte"]), float(q.get("rampa", 1.0)), faixas.na_tela(q))
                if c else None for (p, q, _), c in zip(takes, cenas)]
     pares = [(takes[j], takes[i]) for i, j in montagem.pares_de_vista(pedacos, vistas)
-             if takes[i][1]["cena"] != takes[j][1]["cena"]]
+             if takes[i][1]["cena"] != takes[j][1]["cena"] and not (takes[i][0] is takes[j][0] and takes[i][0].get("ilusao"))]
     for (p, _, nome), (outro, _, _) in pares[:MAX_POR_TIPO]:
         _diz(out, False, f"{nome}: vista parecida com a " + ("de outro take do mesmo plano" if outro is p
              else f"do plano {outro['n']:02d}"), p["n"], "vista")
@@ -105,11 +113,19 @@ def antes(pasta: Path, doc: dict, titulo_txt: str | None = None, subtitulo: str 
 
     # quase parado e sem o zoom lento
     parados = [(p, c) for (p, _, _), c in zip(takes, cenas)
-               if c and not p.get("faixas") and float((c.get("metricas") or {}).get("velocidade_pct_s", 99)) < PARADO_PCT_S
+               if c and not faixas.em_faixa(p) and float((c.get("metricas") or {}).get("velocidade_pct_s", 99)) < PARADO_PCT_S
                and float(p.get("rampa", 1)) <= 1 and not p.get("zoom")]
     for p, c in parados[:MAX_POR_TIPO]:
         _diz(out, None, f"{_n(p)}: imagem quase parada ({c.get('manobra') or 'pairando'}) e sem zoom lento",
               p["n"], "parado")
+
+    # ilusões: sem céu nos takes, os dois mundos se atropelam
+    com_ilusao = [p for p in planos if p.get("ilusao")]
+    for (p, q, nome), c in zip(takes, cenas):
+        if c and p.get("ilusao") and p["ilusao"]["tipo"] != "espelho" and not _tem_ceu(pasta, q, c):
+            _diz(out, False, f"{nome}: a cena {c['id']} quase não tem céu neste trecho, e a ilusão pode ficar estranha", p["n"], "ceu")
+    if com_ilusao:
+        _diz(out, True, f"ilusão em {len(com_ilusao)} plano{'s' if len(com_ilusao) > 1 else ''}", None, "ilusao")
 
     # título dentro da área livre
     if titulo_txt:
@@ -147,7 +163,7 @@ def antes(pasta: Path, doc: dict, titulo_txt: str | None = None, subtitulo: str 
         _diz(out, True, f"legenda em {n_leg} plano{'s' if n_leg > 1 else ''}", None, "legenda")
 
     # 3 takes juntos: quantos o "Montar storyboard" conseguiu pôr
-    pediu, tem = int((doc.get("opcoes") or {}).get("trios") or 0), sum(1 for p in planos if p.get("faixas"))
+    pediu, tem = int((doc.get("opcoes") or {}).get("trios") or 0), sum(1 for p in planos if faixas.trio(p))
     if tem:
         _diz(out, True, f"3 takes juntos em {tem} plano{'s' if tem > 1 else ''}", None, "trios")
     if tem < pediu and not doc.get("editado"):

@@ -280,7 +280,24 @@ def montar(pasta: Path, doc: dict, trat: cor.Tratamento | None, titulo_txt: str 
             "cor": TABELAS.chave(trat_p, p.gama, p.wb), "vinheta": round(cor.vinheta_de(trat_p), 4),
             "proxy": {"rel": _rel(pasta, px), "v": int(px.stat().st_mtime)} if px else None,
         }
+
+    def ilusao(p: montagem.Plano, trats, pv: dict) -> dict:
+        """A peça de uma ilusão: onde cada take entra (ilusoes.arranjo, com o ritmo da virada) e, se são dois, os dois em
+        "faixas". Fora da virada, o take vai inteiro para a página, que tira dele os pedaços."""
+        cada = []
+        for k, (q, t) in enumerate(zip(montagem.partes(p), trats if p.faixas else [trats])):
+            pq = (pv.get("faixas") or [None] * 2)[k]
+            d = {**peca(q, t, pq), "faixa": k, "atraso": q.atraso, "duracao": round(q.tela or p.dur_saida, 4)}
+            if p.ilusao["tipo"] != "virada":
+                d["recorte"] = {"tipo": "inteiro"}
+            cada.append(d)
+        junto = {**cada[0], "duracao": round(p.dur_saida, 4), "ilusao": pv["ilusao"]}
+        return {**{k: v for k, v in junto.items() if k not in ("faixa", "atraso")}, **({"faixas": cada} if p.faixas else {})}
+
     for p, pv, trat_p in zip(planos, enq, montagem.cores_dos_planos(pasta, planos, trat)):
+        if p.ilusao:
+            pecas.append(ilusao(p, trat_p, pv))
+            continue
         if not p.faixas:
             pecas.append(peca(p, trat_p, pv))
             continue

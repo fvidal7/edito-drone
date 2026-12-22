@@ -24,6 +24,7 @@ cenas, a edição à mão e, por último, o movimento e o enquadramento.
 | 7. Looks (pedida depois) | Galeria com quadros do seu voo, looks suaves e exagerados, e um criador para fazer os seus | 1–2 |
 | 8. Cor por cena (pedida depois) | Acertar luz, cor e look de uma cena só, vendo o resultado ao lado | 1 |
 | 10. Três takes na mesma cena (pedida depois) | No vídeo vertical, três takes tocando juntos, um em cada terço da tela, nos planos mais longos; os horizontais antes, e de um vertical aparece uma tira da altura. Take com a câmera para baixo entra girado, inteiro | 1 + 1 + 1 |
+| 11. Ilusões (pedida depois) | Dois lugares com o mesmo céu, virada de mundo, espelho e planetinha, como post solto ou no meio de um vídeo | 1 |
 
 São 8 a 12 sessões no total. Uma sessão é uma conversa de trabalho como as que fizeram as Fases A a E, mais o seu
 teste num vídeo de verdade. É estimativa: as Etapas 2 e 4 têm mais tela do que qualquer fase anterior.
@@ -608,6 +609,41 @@ num storyboard 16:9, o card avisa "não entra no 16:9: troque".
 | A mesma em 3840x2160 | 11 s para gerar; o ffmpeg chegou a 1,77 GB com o libx264 da conferência (o app usa o encoder da placa, que gasta menos) |
 | Prévia ao vivo contra o vídeo gerado | correlação de 0,995 com 5 px de diferença no sentido do voo (2 quadros); girada para o outro lado, -0,26 |
 | Takes soltos "tudo 16:9" | 6 takes em 1080p; 4 na qualidade original |
+
+## Etapa 11 — Ilusões · 1 sessão
+
+Pedida em 22/12/2026, a partir de um Reels em que dois takes "ao contrário" dividem o mesmo céu: exportar só isso, para
+posts soltos, ou pôr no meio do vídeo de um voo, e outras ideias na mesma linha. Depois de ver sete amostras: "pode fazer
+todas", com um ritmo mais fluido na virada.
+
+**11.1 Quatro ilusões** (`dronetools/ilusoes.py`). *Mesmo céu* (em pé, deitado, com o mesmo sol ou com a mesma cena nos
+dois), *virada de mundo*, *espelho* e *planetinha*. Onde está o horizonte sai da inclinação do gimbal ou, sem telemetria,
+da imagem. A cor dos dois céus é aproximada só perto da emenda.
+
+**11.2 Virada mais fluida.** O movimento é um só: acelera, passa pelo céu e desacelera, em vez de subir, girar e descer em
+três tempos. O giro se concentra no meio, onde só há céu, e o borrão de movimento acompanha a velocidade.
+
+**11.3 No storyboard.** Uma ilusão é um plano, com o seletor **Ilusão** no painel (`ilusoes_cenas.py`). A virada junta o plano
+com o seguinte, e a passagem cai numa batida. Prévia ao vivo, conferência, troca de cena, cor por cena e Ctrl+Z valem.
+
+**11.4 Posts soltos** (`soltas.py`, aba **Ilusões**, `drone.py ilusao`). Sugestões do voo, amostra, prévia em movimento e
+exportação em 9:16, 4:5, 1:1 e 16:9, sem som.
+
+*Pronto quando:* o vídeo gerado sair igual à prévia, e a virada passar sem tranco.
+
+**Feito (22/12/2026), falta você testar.**
+
+| Medida | Resultado |
+|---|---|
+| Maior tranco da virada (variação da velocidade entre quadros), antes e depois | 10,7 → 6,2, no meio, onde há borrão |
+| Prévia ao vivo contra o vídeo gerado, 13 instantes das 4 ilusões, em 540p | 2,7 a 8,8 níveis de diferença em 255, sem deslocamento visível |
+| Prévia tocando a virada | os dois takes a até 18 ms da música |
+| Trechos de 2 a 4 s com takes reais, em 1080x1920 | 12 a 29 s para gerar; uns 460 MB de memória por render |
+| Sugerir as combinações de um voo (Paraty) / uma amostra | 0,7 s / 0,1 a 1,4 s |
+
+- Faltar memória no meio de uma ilusão derrubava o render; agora ele espera e tenta de novo, até 4 vezes.
+- Renderiza uma ilusão por vez, porque duas ao mesmo tempo não cabem em 8 GB.
+- Testes em `tests/test_ilusoes.py`.
 
 ## Depois: Fases G e H
 

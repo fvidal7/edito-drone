@@ -13,6 +13,7 @@ divisão, `preparar` leva os arquivos para a _edicao. Dentro da _edicao:
   recortes/<recorte>/       um recorte (só algumas cenas, ex.: um motoqueiro): recorte.json, planos/<formato>.json
                             e as versões geradas em <formato>/<musica>/ (ver recortes.py)
   takes.json                o que já foi exportado em Takes soltos e para onde (ver takes.py)
+  ilusoes.json              as ilusões exportadas como posts soltos (ver soltas.py)
   melhores.json             só na biblioteca dos melhores takes: de onde veio cada um (ver melhores.py)
 """
 from __future__ import annotations

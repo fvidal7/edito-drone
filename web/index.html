@@ -24,6 +24,7 @@
     <button data-aba="vertical"><b>3</b> Recorte 9:16</button>
     <button data-aba="montar"><b>4</b> Gerar vídeo</button>
     <button data-aba="takes"><b>5</b> Takes soltos</button>
+    <button data-aba="ilusoes"><b>◐</b> Ilusões</button>
     <button data-aba="tracado"><b>✈</b> Traçado do voo</button>
     <button data-aba="finais"><b>★</b> Vídeos prontos</button>
     <button data-aba="config"><b>⚙</b> Configurações</button>
@@ -319,6 +320,14 @@
               <button class="sec mini" data-acao="tirar" title="tira o plano: o vizinho ocupa o tempo e o final da música não muda (Del)">Tirar</button>
               <button class="sec mini" data-acao="nunca" title="não usar esta cena: marca ⛔ na triagem (fica fora de todas as gerações) e troca este plano pela sugerida">⛔ Nunca usar</button>
               <button class="sec mini" data-acao="juntar" title="a tela dividida em três faixas: a cena deste plano no meio e mais dois takes (os horizontais antes), tocando juntos" hidden>Juntar 3 takes</button>
+              <label class="inline" title="junta dois lugares no mesmo céu ou dobra o mundo deste plano; dá para desfazer">Ilusão
+                <select id="pn-ilusao">
+                  <option value="">nenhuma</option>
+                  <option value="ceu">mesmo céu, com outra cena</option>
+                  <option value="virada">virada para o plano seguinte</option>
+                  <option value="espelho">espelho</option>
+                  <option value="planeta">planetinha</option>
+                </select></label>
               <button class="sec mini" data-acao="enquadrar" title="que parte do take aparece: seguir um assunto ou marcar à mão" hidden>Enquadrar…</button>
               <label class="inline" id="l-pn-zoom" title="aproximação leve ao longo do plano; no automático, só entra quando a imagem quase não se mexe">Zoom lento
                 <select id="pn-zoom">
@@ -341,6 +350,20 @@
                   <button class="sec mini" data-faixa="sobe" title="troca de lugar com o de cima">↑ Subir</button>
                   <button class="sec mini" data-faixa="desce" title="troca de lugar com o de baixo">↓ Descer</button>
                   <button class="sec mini" data-faixa="separar" title="volta a ser um plano comum, com o take escolhido na tela inteira">Separar: fica só este</button>
+                </div>
+              </div>
+            </div>
+            <div class="pn-faixas" id="pn-il" hidden>
+              <div class="il-takes" id="pn-il-takes"></div>
+              <div>
+                <div><b id="pn-il-nome"></b> <small class="mudo" id="pn-il-dica"></small></div>
+                <div class="linha"><span class="il-ajustes" id="pn-il-ajustes"></span>
+                  <span class="inline" id="pn-il-corte" title="em que batida do plano a câmera passa de um lugar para o outro">Passagem na batida
+                    <button class="sec mini" data-il="corte" data-passo="-1" title="uma batida antes">−</button><output></output>
+                    <button class="sec mini" data-il="corte" data-passo="1" title="uma batida depois">+</button></span></div>
+                <div class="linha">
+                  <button class="sec mini" data-il="inverter" title="os dois mundos trocam de lugar">⇅ Trocar de lugar</button>
+                  <button class="sec mini" data-il="desfazer"></button>
                 </div>
               </div>
             </div>
@@ -410,6 +433,46 @@
     <p id="k-info" class="mudo"></p>
     <div class="barra"><button id="bt-takes" class="pri">Exportar takes</button>
       <button id="bt-abrir-takes" class="sec">Abrir pasta dos takes</button></div>
+  </section>
+
+  <!-- ILUSÕES -->
+  <section class="aba" id="aba-ilusoes">
+    <header>
+      <h1>Ilusões</h1>
+      <p>Vídeos curtos e sem som para posts soltos, feitos das cenas do voo. Para pôr uma ilusão no meio de um vídeo, escolha
+         <b>Ilusão</b> no painel do plano, em <a href="#" id="is-ir-montar">Gerar vídeo</a>.</p>
+    </header>
+    <div id="is-tipos" class="is-tipos" role="group" aria-label="qual ilusão"></div>
+    <div id="is-editor" class="is-editor" hidden>
+      <div class="is-ver">
+        <img id="is-amostra" alt="como a ilusão fica">
+        <video id="is-video" controls loop muted playsinline preload="metadata" hidden></video>
+        <small class="mudo" id="is-ver-nota"></small>
+      </div>
+      <div class="is-lado">
+        <div id="is-takes" class="is-takes"></div>
+        <div class="linha il-ajustes" id="is-ajustes"></div>
+        <div class="linha">
+          <label class="inline il-faixa" title="limitada pelo tamanho das cenas">Duração <input type="range" id="is-dur" min="2" max="30" step="0.5"> <output id="is-dur-v"></output></label>
+          <label class="inline il-faixa" id="l-is-passagem" title="em que momento a câmera passa de um lugar para o outro">Passagem <input type="range" id="is-passagem" min="0.25" max="0.75" step="0.01"> <output id="is-passagem-v"></output></label>
+          <label class="inline">Formato <select id="is-formato">
+            <option value="reels">9:16 (Reels, Shorts, Stories)</option>
+            <option value="feed45">4:5 (feed)</option>
+            <option value="quadrado">1:1 (quadrado)</option>
+            <option value="youtube1080">16:9 (1080p)</option>
+          </select></label>
+          <label class="check" id="l-is-marca"><input type="checkbox" id="is-marca"> Marca d'água</label>
+        </div>
+        <p id="is-info" class="mudo"></p>
+        <div class="barra"><button id="bt-is-exportar" class="pri">Exportar vídeo</button>
+          <button id="bt-is-previa" class="sec" title="uma versão rápida, em 540p, para ver o movimento de verdade">Ver em movimento</button></div>
+        <details class="is-trocar" id="is-trocar"><summary></summary><div id="is-cenas" class="cand-lista"></div></details>
+      </div>
+    </div>
+    <h2 id="is-titulo-sug" hidden>Sugestões deste voo</h2>
+    <div id="is-sugestoes" class="is-sugestoes"></div>
+    <div id="is-prontas-topo" class="is-topo" hidden><h2>Já exportadas</h2><button id="bt-is-pasta" class="sec mini">Abrir pasta</button></div>
+    <div id="is-prontas" class="finais"></div>
   </section>
 
   <!-- TRAÇADO DO VOO -->
@@ -615,6 +678,8 @@
 <script src="/web/enquadrar.js"></script>
 <script src="/web/editar.js"></script>
 <script src="/web/corcena.js"></script>
+<script src="/web/ilusoes.js"></script>
 <script src="/web/tracado.js"></script>
+<script src="/web/soltas.js"></script>
 </body>
 </html>

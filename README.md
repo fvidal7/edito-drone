@@ -113,6 +113,11 @@ plano abre o painel dele, com:
   ou desce depressa só entra se não houver outro: na faixa ela passaria voando, e a lista de troca avisa "corre na faixa".
   Sem speed ramp nem zoom lento. Para o programa já montar assim, escolha quantas em **Cenas com 3 takes juntos** (Mais
   opções): elas vão para os planos mais longos do vídeo, que dão tempo de olhar os três.
+- **Ilusão**: transforma o plano numa das quatro ilusões da aba **Ilusões** (veja abaixo). **Mesmo céu** e **virada** usam
+  outra cena: no mesmo céu o programa escolhe a que mais combina entre as que ainda não estão no vídeo; a virada junta este
+  plano com o seguinte. Clique numa das duas imagens para escolher em qual mexer: trecho, troca, nível e cor valem só para
+  ela. **Trocar de lugar** inverte as duas e **Desfazer** volta ao plano comum (na virada, aos dois planos). Na virada, dá para
+  mudar em que batida a câmera passa de um lugar para o outro. Sem speed ramp nem zoom lento.
 - **Legenda**: um texto que se desenha na tela enquanto o plano passa. **Lugar** marca o ponto com a lente da marca e
   sublinha o nome; embaixo cabe uma linha sua. A **hora** da gravação e a **altura** do drone, que muda com o voo, só
   aparecem se você marcar.
@@ -132,6 +137,19 @@ depois de montar, o storyboard avisa. Se faltarem cenas para a duração pedida,
 nenhuma, e um botão oferece repetir para chegar ao tempo todo; sem edições suas, ele é montado de novo sozinho ao gerar. O plano que
 abre o vídeo leva a etiqueta **gancho**, o que entra no salto de energia da música leva **drop**, o que fecha leva
 **final** (cena calma, de preferência se afastando, subindo ou vista de cima), e os planos em câmera lenta mostram a velocidade (0,8x, 0,5x…).
+
+**Ilusões.** Vídeos curtos e sem som, para posts soltos, feitos das cenas do voo. A aba já sugere as combinações que ficam
+melhores; escolha uma, troque as cenas, o trecho, a duração e o formato (9:16, 4:5, 1:1 ou 16:9) e veja a amostra. **Ver em
+movimento** faz uma versão rápida; **Exportar vídeo** faz a final, na pasta `ilusoes` dos vídeos prontos. Usam a cor da aba Cor.
+- **Mesmo céu**: dois lugares com o mesmo céu no meio, um deles de ponta-cabeça. Pode ser um chão em cima e outro embaixo,
+  ou um de cada lado (assim um take horizontal entra inteiro num vídeo em pé). Com a mesma cena nos dois, o mundo se dobra
+  sobre ele mesmo; com dois pores do sol, eles dividem o sol.
+- **Virada de mundo**: a câmera sobe para o céu, dá meia-volta e pousa em outro lugar, num movimento só. O ritmo pode ser
+  suave ou rápido.
+- **Espelho**: metade do take e o reflexo dela: um lugar simétrico que não existe.
+- **Planetinha**: o chão vira uma bola girando no céu.
+
+As duas primeiras precisam de cenas em que o céu apareça; onde ele é pouco, a conferência avisa.
 
 **Desfazer e atalhos.** **Ctrl+Z** e **Ctrl+Y** (ou os botões) voltam e refazem as últimas 50 edições do storyboard,
 inclusive montar de novo e a marca ⛔ posta por ali, mesmo depois de fechar o programa. Cada formato e cada recorte tem o
@@ -236,6 +254,9 @@ $mus = "C:\...\musica.mp3"
 # só os takes, para entregar: cópia sem recodificar, ou em 4K com a cor
 .venv\Scripts\python drone.py takes   $voo --qualidade original --destino "D:\Entregas" --nome "Cliente Ana"
 .venv\Scripts\python drone.py takes   $voo --qualidade 4k --look natural
+# ilusões para posts soltos: sem --cenas, lista as combinações sugeridas (tipos: ceu, virada, espelho, planeta)
+.venv\Scripts\python drone.py ilusao  $voo
+.venv\Scripts\python drone.py ilusao  $voo --tipo virada --cenas c012,c047 --duracao 6 --look natural
 # biblioteca Melhores takes: guardar cenas do voo; sem nada, lista o que há nela
 .venv\Scripts\python drone.py melhores $voo --cenas c012,c047
 .venv\Scripts\python drone.py melhores
@@ -358,6 +379,7 @@ O que só você pode refazer. Se mover ou copiar o voo, leve esta pasta junto.
 | `projeto.json` | título, música, cor, modelo do título e perfil de cor (se forçado) deste voo (a interface preenche sozinha) |
 | `cor_cenas.json` | a cor própria de cada cena: ajustes, look e força (só as que você mudou) |
 | `takes.json` | os takes soltos já exportados e para onde foram (para só refazer o que mudou) |
+| `ilusoes.json` | as ilusões já exportadas: cenas, trechos e ajustes de cada uma |
 | `melhores.json`, `telemetria\` | só na biblioteca Melhores takes: de que voo e cena veio cada take, e os dados de voo dele |
 | `hiperlapse.json` | duração, estabilizar e tirar a cintilação de cada hiperlapse do voo |
 
@@ -373,7 +395,7 @@ antigas do programa.
 | `previa\` | imagem do título para a prévia ao vivo |
 | `cache_planos\` | planos já renderizados, reaproveitados quando nada mudou (até ~3 GB; os mais antigos saem primeiro) |
 | `reels\<musica>\`, `youtube\<musica>\` | folha do storyboard de cada versão e o quadro da capa (`capa_base.jpg` e `capa_normal.jpg`, para ligar e desligar a linha azul); `clipes\` com os planos soltos para o CapCut, só se ligados nas Configurações |
-| `planos\` | prévia rápida de cada formato (`reels_previa.mp4`) |
+| `planos\` | prévia rápida de cada formato (`reels_previa.mp4`) e da aba Ilusões (`ilusao_previa.mp4`) |
 | `recortes\<recorte>\` | o mesmo, para cada recorte |
 | `cor\`, `vertical\` | quadros da galeria de looks (`cor\quadros\`), clipe antes/depois e folha do recorte 9:16 |
 | `takes\` | takes soltos exportados sem escolher outra pasta: `qualidade-original\` ou `<formato>_[4k_]<cor>\` (os de um recorte começam com o nome dele); exportar de novo só refaz os que mudaram |

@@ -294,6 +294,7 @@ dialog::backdrop { background: rgba(0,0,0,.65); }
 .fita .ft > .tres { border-radius: 4px; overflow: hidden; }
 .pn-faixas { display: flex; gap: 12px; align-items: center; margin-top: 10px; }
 .pn-faixas[hidden] { display: none; }
+.pn-faixas > div:last-child { flex: 1; min-width: 0; }
 .pn-faixas .linha { margin-top: 8px; flex-wrap: wrap; }
 #pn-tres { flex: 0 0 96px; gap: 3px; }
 #pn-tres button { position: relative; width: 96px; aspect-ratio: 16/9; border: 0; border-radius: 4px; padding: 0; cursor: pointer;
@@ -302,6 +303,55 @@ dialog::backdrop { background: rgba(0,0,0,.65); }
 #pn-tres button.ativo { opacity: 1; outline: 2px solid var(--verde); }
 #pn-tres span { position: absolute; left: 3px; bottom: 3px; font-size: 10.5px; color: #fff; background: rgba(0,0,0,.65); border-radius: 3px; padding: 0 4px; }
 #pn-tres em { position: absolute; right: 3px; top: 1px; font-style: normal; font-size: 11px; }
+/* ilusões: no painel do plano, os dois takes e os ajustes */
+.il-takes { display: flex; gap: 4px; flex: 0 0 auto; }
+.il-takes[hidden] { display: none; }
+.il-takes button { position: relative; width: 88px; height: 78px; border: 0; border-radius: 4px; padding: 0; cursor: pointer;
+  background: #333 center/cover no-repeat; opacity: .65; }
+.il-takes button:hover { opacity: .9; }
+.il-takes button.ativo { opacity: 1; outline: 2px solid var(--verde); }
+.il-takes span, .is-take .cena { position: absolute; left: 3px; bottom: 3px; font-size: 10.5px; color: #fff; background: rgba(0,0,0,.65); border-radius: 3px; padding: 0 4px; }
+.il-takes em { position: absolute; right: 3px; top: 1px; font-style: normal; font-size: 11px; }
+.il-ajustes { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+.il-ajustes label { max-width: 100%; }
+.il-ajustes select { min-width: 0; }
+#pn-il { align-items: start; margin-bottom: 10px; }
+.il-faixa input[type=range] { width: 120px; vertical-align: middle; }
+.il-faixa output { display: inline-block; min-width: 38px; }
+#pn-il-corte output { margin: 0 6px; }
+/* a aba Ilusões */
+.is-tipos { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-bottom: 16px; }
+.is-tipos button { text-align: left; background: var(--painel); border: 2px solid var(--borda); border-radius: var(--raio); padding: 10px 12px;
+  color: var(--texto); cursor: pointer; font: inherit; }
+.is-tipos button:hover { border-color: var(--pri); }
+.is-tipos button.ativo { border-color: var(--verde); }
+.is-tipos small { display: block; margin-top: 3px; line-height: 1.35; }
+.is-editor { display: grid; grid-template-columns: minmax(200px, 300px) minmax(0, 1fr); gap: 20px; align-items: start; margin-bottom: 22px; }
+.is-editor[hidden] { display: none; }
+.is-ver img, .is-ver video { display: block; width: 100%; background: #000; border-radius: var(--raio); aspect-ratio: var(--asp, 9 / 16); object-fit: contain; }
+.is-ver [hidden] { display: none; }
+.is-ver img.carregando { opacity: .55; }
+.is-ver small { display: block; margin-top: 6px; }
+.is-lado > .linha { flex-wrap: wrap; gap: 10px 18px; margin-top: 14px; }
+.is-takes { display: grid; gap: 10px; }
+.is-take { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 12px; align-items: center; background: var(--painel); border: 1px solid var(--borda);
+  border-radius: 8px; padding: 8px; }
+.is-take .img { position: relative; height: 72px; border-radius: 4px; background: #000 center/cover no-repeat; }
+.is-take input[type=range] { width: 100%; }
+.is-take .topo { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.is-trocar { margin-top: 12px; }
+.is-trocar .cand-lista { margin-top: 8px; }
+.is-trocar .tr-cena.usada { outline: 2px solid var(--verde); }
+.is-sugestoes { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 12px; }
+.is-sugestoes button { background: var(--painel2); border: 2px solid var(--borda); border-radius: 8px; padding: 0; overflow: hidden; cursor: pointer;
+  color: var(--texto); font: inherit; font-size: 12px; }
+.is-sugestoes button:hover { border-color: var(--pri); }
+.is-sugestoes button.ativo { border-color: var(--verde); }
+.is-sugestoes img { display: block; width: 100%; aspect-ratio: 9 / 16; object-fit: cover; background: #000; }
+.is-sugestoes span { display: block; padding: 5px 8px; }
+.is-topo { display: flex; align-items: center; gap: 12px; margin-top: 24px; }
+.is-topo[hidden] { display: none; }
+@media (max-width: 820px) { .is-editor { grid-template-columns: 1fr; } .is-ver { max-width: 280px; } }
 .sb-plano.alvo { border-color: var(--verde); }
 .sb-img { position: relative; background: #000 no-repeat; }
 .vert .sb-img { aspect-ratio: var(--asp, 9 / 16); }

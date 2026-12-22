@@ -21,7 +21,7 @@ const E = {
 };
 
 const NOMES = { triagem: "Triagem", cor: "Comparando cores", vertical: "Enquadramento 9:16",
-  reels: "Gerando Reels", youtube: "Gerando vídeo do YouTube", takes: "Exportando takes", tracado: "Filme do traçado" };
+  reels: "Gerando Reels", youtube: "Gerando vídeo do YouTube", takes: "Exportando takes", tracado: "Filme do traçado", ilusao: "Ilusão" };
 
 // ------------------------------------------------------------------ utilidades
 async function api(url, corpo) {
@@ -130,6 +130,7 @@ async function carregarVoo() {
   if ($("#aba-vertical").classList.contains("ativa")) carregarVertical();
   if ($("#aba-takes").classList.contains("ativa")) infoTakes();
   if ($("#aba-tracado").classList.contains("ativa")) pv("carregarTracado");
+  if ($("#aba-ilusoes").classList.contains("ativa")) pv("carregarIlusoes");
 }
 function infoVoo() {
   const t = E.voo?.triagem;
@@ -187,6 +188,7 @@ $$("#passos button").forEach(b => b.onclick = () => {
   if (b.dataset.aba === "cor") abrirCor();
   if (b.dataset.aba === "takes") infoTakes();
   if (b.dataset.aba === "tracado") pv("carregarTracado");
+  if (b.dataset.aba === "ilusoes") pv("carregarIlusoes");
   if (b.dataset.aba === "config") carregarConfig();
 });
 
@@ -1065,7 +1067,7 @@ async function editarPlano(corpo, msg, { sel = 0, url = "/api/plano/editar", cal
   if (corpo.acao !== "cor") await pv("ccGuardar");                        // …e a cor da cena
   if (corpo.acao !== "legenda") await pv("lgEsperar");                    // …e a legenda que está sendo gravada
   if (ocupado.v) return;
-  if (corpo.n && typeof PV !== "undefined" && !PV.alvo) PV.alvo = { n: corpo.para || corpo.n, nele: ["zoom", "nivelar", "cor", "legenda", "juntar", "separar", "faixas"].includes(corpo.acao), legenda: corpo.acao === "legenda" };
+  if (corpo.n && typeof PV !== "undefined" && !PV.alvo) PV.alvo = { n: corpo.para || corpo.n, nele: ["zoom", "nivelar", "cor", "legenda", "juntar", "separar", "faixas", "ilusao", "ilusao_ajuste"].includes(corpo.acao), legenda: corpo.acao === "legenda" };
   ocupado.v = true; if (!calmo) $("#storyboard").classList.add("ocupado");
   try {
     const r = await api(url, { pasta: E.pasta, formato: E.formato, recorte: E.recorte, ...corpo });
@@ -1149,7 +1151,7 @@ function renderStoryboard() {
   const proibidos = (E.sb.visual || []).filter(v => takesVistos(v).some(x => x.nunca)).length;
   const velho = desatualizado();
   const rampas = p.planos.filter(x => x.rampa > 1).length, zooms = p.planos.filter(x => x.zoom).length;
-  const cores = (E.sb.visual || []).filter(v => takesVistos(v).some(x => x.cor)).length, trios = p.planos.filter(x => x.faixas).length;
+  const cores = (E.sb.visual || []).filter(v => takesVistos(v).some(x => x.cor)).length, trios = p.planos.filter(x => x.faixas && !x.ilusao).length, ilusoes = p.planos.filter(x => x.ilusao).length;
   $("#sb-resumo").innerHTML = (p.recorte ? `<span class="rec">✂ ${esc(p.recorte_nome || p.recorte)}</span> · ` : "")
     + `${esc(p.musica.split("\\").pop())} · ${fmtS(p.duracao)} · ${p.planos.length} planos · versão ${p.versao_montagem}`
     + (p.trecho?.descricao ? ` · <span title="onde o trecho da música começa e termina">${esc(p.trecho.descricao)}</span>` : "")
@@ -1157,6 +1159,7 @@ function renderStoryboard() {
       : (p.opcoes?.rampa ?? 1) > 1 ? ` · <span title="a rampa só entra nas cenas mais calmas do voo, com material de sobra">speed ramp: nenhuma cena serviu</span>` : "")
     + (zooms ? ` · <span title="aproximação leve nos planos quase parados; mude no painel de cada plano">zoom lento em ${zooms}</span>` : "")
     + (trios ? ` · <span title="a tela dividida em três, cada faixa com um take">3 takes juntos em ${trios}</span>` : "")
+    + (ilusoes ? ` · ilusão em ${ilusoes}` : "")
     + (cores ? ` · <span title="cenas com ajuste de cor, look ou força próprios; mude no painel de cada plano">cor própria em ${cores}</span>` : "")
     + (trav ? ` · ${trav} travado${trav > 1 ? "s" : ""}` : "") + (p.editado ? " · editado à mão" : "")
     + (p.final ? ` · <span class="ok">gerado</span>` : "")
@@ -1169,16 +1172,18 @@ function renderStoryboard() {
   box.style.setProperty("--asp", vert ? `${fi.largura} / ${fi.altura}` : "16 / 9");
   box.innerHTML = "";
   p.planos.forEach((pl, k) => {
-    const v = E.sb.visual?.[k] || {}, vs = takesVistos(v), trio = !!v.faixas;
+    const v = E.sb.visual?.[k] || {}, vs = takesVistos(v), trio = !!v.faixas && !pl.ilusao;
     const sumiu = vs.some(x => x.sumiu), nunca = vs.some(x => x.nunca), cor = vs.find(x => x.cor)?.cor;
     const el = document.createElement("div");
     el.className = "sb-plano" + (pl.travado ? " travado" : "") + (sumiu ? " sumiu" : "") + (nunca ? " nunca" : "");
     el.dataset.n = pl.n;
     let pos = "50%", tam = "cover";
     if (vert && pl.orientacao === "horizontal" && !v.girar) { tam = "auto 100%"; pos = `${v.x == null ? 50 : Math.min(100, Math.max(0, (v.x - frac / 2) / (1 - frac) * 100))}% 50%`; }
+    const mini = v.img ? girada(arq(v.img), v.girar) : "";
+    if (pl.ilusao) { tam = "cover"; pos = "50%"; }
     el.innerHTML = `
       <div class="sb-img" ${trio ? `>${tresImagens(vs.map(x => x.img ? girada(arq(x.img), x.girar) : ""), vs.map(x => x.y))}`
-        : `style="background-image:url('${v.img ? girada(arq(v.img), v.girar) : ""}');background-size:${tam};background-position:${pos}">`}
+        : `style="background-image:${pl.ilusao ? pv("ilFundo", pl.n, mini) : `url('${mini}')`};background-size:${tam};background-position:${pos}">`}
         <span class="tag">${String(pl.n).padStart(2, "0")}</span>
         ${(pl.papel || (k === 0 ? "gancho" : "")) ? `<span class="papel ${pl.papel || "gancho"}" title="${PAPEIS[pl.papel || "gancho"] || ""}">${pl.papel || "gancho"}</span>` : ""}
         ${(pl.fator ?? 1) < 0.999 ? `<span class="lenta" title="câmera lenta">${(+pl.fator).toFixed(2).replace(".", ",")}x</span>` : ""}
@@ -1187,8 +1192,9 @@ function renderStoryboard() {
         ${nunca ? '<span class="sb-nunca" title="cena marcada ⛔ nunca usar: troque este plano">⛔</span>' : ""}
       </div>
       <div class="sb-info">${trio ? `<b>3 takes</b> <span class="mudo">${nomesTrio(pl)}</span>`
+        : pl.ilusao ? `<b>${ilNome(pl.ilusao)}</b> <span class="mudo">${ilCenas(pl)}</span>`
         : `<b>${pl.cena}</b> <span class="mudo">${esc(v.curto || curto(pl.arquivo))}${v.manobra ? " · " + esc(v.manobra) : ""}</span>`}
-        <div class="mudo">${fmtS(pl.dur_saida)}${trio ? "" : ` · nota ${(+pl.nota).toFixed(1)}`}${pl.rampa > 1 ? " · rampa" : ""}${pl.zoom ? " · zoom" : ""}${pl.giro || pl.faixas?.some(q => q.giro) ? " · nivelado" : ""}${vs.some(x => x.girar) ? ` · <span title="a câmera olhou reto para baixo: entra girado 90°, inteiro${vert ? ", em vez de recortado" : ""} (Enquadrar… muda)">girado</span>` : ""}${cor ? ` · <span title="${esc(pv("ccResumo", cor) || "")}">cor própria</span>` : ""}${sumiu ? " · cena saiu da triagem" : ""}${nunca ? " · marcada ⛔" : ""}${vs.some(x => x.fora) ? ` · <span class="alerta" title="cena vertical que você mandou não girar (Enquadrar…): no 16:9 ela sairia recortada">não entra no 16:9: troque</span>` : ""}</div>${linhaLegenda(pl, v)}</div>`;
+        <div class="mudo">${fmtS(pl.dur_saida)}${trio || pl.ilusao ? "" : ` · nota ${(+pl.nota).toFixed(1)}`}${pl.rampa > 1 ? " · rampa" : ""}${pl.zoom ? " · zoom" : ""}${pl.giro || pl.faixas?.some(q => q.giro) ? " · nivelado" : ""}${vs.some(x => x.girar) ? ` · <span title="a câmera olhou reto para baixo: entra girado 90°, inteiro${vert ? ", em vez de recortado" : ""} (Enquadrar… muda)">girado</span>` : ""}${cor ? ` · <span title="${esc(pv("ccResumo", cor) || "")}">cor própria</span>` : ""}${sumiu ? " · cena saiu da triagem" : ""}${nunca ? " · marcada ⛔" : ""}${vs.some(x => x.fora) ? ` · <span class="alerta" title="cena vertical que você mandou não girar (Enquadrar…): no 16:9 ela sairia recortada">não entra no 16:9: troque</span>` : ""}</div>${linhaLegenda(pl, v)}</div>`;
     arrastavel(el, $(".sb-img", el), pl.n, () => { pv("pvSelecionar", pl.n); pv("pvIrPlano", pl.n); });
     if (typeof PV !== "undefined") el.classList.toggle("sel", PV.sel === pl.n);
     box.appendChild(el);
@@ -1626,8 +1632,8 @@ async function rodar(comando, opcoes, depois) {
 }
 let poll;
 // travados durante uma tarefa: o que dispara outra tarefa. Salvar trecho e Liberar espaço têm as regras deles
-const DURANTE_TAREFA = "button.pri:not(#ed-salvar):not(#esp-apagar), #bt-previa, #bt-montar, #bt-regerar";
-const DEPOIS_TAREFA = "button.pri:not(#ed-salvar):not(#esp-apagar), #bt-montar";
+const DURANTE_TAREFA = "button.pri:not(#ed-salvar):not(#esp-apagar), #bt-previa, #bt-montar, #bt-regerar, #bt-is-previa";
+const DEPOIS_TAREFA = "button.pri:not(#ed-salvar):not(#esp-apagar), #bt-montar, #bt-is-previa";
 const ETAPAS = { hiperlapse: "hiperlapse", analise: "analisando", planos: "planos", audio: "áudio", juntar: "juntando", conferir: "conferindo", takes: "takes" };
 function acompanhar(j) {
   const t = $("#tarefa");

@@ -1,8 +1,9 @@
 // Edito Drone — editar o storyboard (Etapa 4): o painel do plano selecionado (trecho, batidas, dividir, inserir,
 // tirar, legenda), desfazer e refazer, e os atalhos do teclado. Numa cena com 3 takes juntos, o painel mexe num take de
-// cada vez: PV.faixa (0 em cima, 1 no meio, 2 embaixo).
+// cada vez: PV.faixa (0 em cima, 1 no meio, 2 embaixo). Numa ilusão com dois takes também: 0 é o do plano e 1, o outro.
 // Usa de app.js: $, $$, E, aviso, fmtS, pv, editarPlano, proibirDoPlano, sincronizarCena, miniatura, girada, recortado, aceitaTrios, nomesTrio; de
-// previa.js: PV, pvIr, pvIrPlano, pvSelecionar, pvTocar, pvTempo; de enquadrar.js: eqAbrir; de corcena.js: ccPainel, ccGuardar.
+// previa.js: PV, pvIr, pvIrPlano, pvSelecionar, pvTocar, pvTempo; de enquadrar.js: eqAbrir; de corcena.js: ccPainel, ccGuardar;
+// de ilusoes.js: ilPainel, ilNome.
 
 const PASSO_TRECHO = 0.5;
 const EP = { pend: null, t: 0, raf: 0, mostrar: null, fila: Promise.resolve() };
@@ -13,31 +14,36 @@ const planoAlvo = () => planoN(PV.sel) || planoN(PV.d?.pecas[Math.max(0, PV.k)]?
 
 const FAIXAS = ["de cima", "do meio", "de baixo"];
 // o take em que o painel mexe: o plano ou, com 3 takes juntos, o da faixa escolhida (com `faixa` para mandar ao servidor)
-const takeDe = (pl, k = PV.faixa) => !pl?.faixas ? pl : k === 1 ? { ...pl, faixa: 1 }
+const takeDe = (pl, k = PV.faixa) => !pl?.faixas ? pl
+  : pl.ilusao ? (k ? { ...pl, giro: 0, trecho_manual: false, ...pl.faixas[0], faixa: 1 } : { ...pl, faixa: 0 })
+  : k === 1 ? { ...pl, faixa: 1 }
   : { ...pl, giro: 0, trecho_manual: false, ...pl.faixas[k ? 1 : 0], faixa: k };
 const vistoDe = q => { const v = E.sb?.visual?.[q.n - 1] || {}; return v.faixas?.[q.faixa] || v; };
+
+const ilCenas = pl => [pl.cena, ...(pl.faixas || []).map(f => f.cena)].join(" + ");
 
 // ------------------------------------------------------------------ painel do plano
 function edPainel(pl) {
   const box = $("#sb-painel");
   box.hidden = !pl;
   if (!pl) return;
-  const q = takeDe(pl), v = vistoDe(q), trio = !!pl.faixas, bt = acao => $(`[data-acao="${acao}"]`, box);
+  const q = takeDe(pl), v = vistoDe(q), il = pl.ilusao, trio = !!pl.faixas && !il, bt = acao => $(`[data-acao="${acao}"]`, box);
   $("#pn-titulo").textContent = `Plano ${nn(pl.n)}`;
-  $("#pn-info").textContent = `${trio ? nomesTrio(pl) : pl.cena} · ${fmtS(pl.dur_saida)} · ${pl.batidas} batida${pl.batidas > 1 ? "s" : ""}`
-    + (v.manobra && !trio ? ` · ${v.manobra}` : "") + (pl.travado ? " · travado" : "");
+  $("#pn-info").textContent = `${trio ? nomesTrio(pl) : il ? `${ilNome(il).toLowerCase()}: ${ilCenas(pl)}` : pl.cena} · ${fmtS(pl.dur_saida)} · ${pl.batidas} batida${pl.batidas > 1 ? "s" : ""}`
+    + (v.manobra && !trio && !il ? ` · ${v.manobra}` : "") + (pl.travado ? " · travado" : "");
   bt("travar").textContent = pl.travado ? "Destravar" : "Travar";
   bt("menos").disabled = bt("dividir").disabled = bt("inserir").disabled = pl.batidas < 2;
+  if (il?.tipo === "virada") bt("dividir").disabled = true;     // quem separa os dois é o "Desfazer" dela
   bt("tirar").disabled = E.sb.plano.planos.length < 2;
-  bt("juntar").hidden = trio || !aceitaTrios(E.formato);
+  bt("juntar").hidden = trio || !!il || !aceitaTrios(E.formato);
   // num vertical de uma faixa, o Enquadrar escolhe a tira da altura que aparece; no 16:9, para que lado o vertical gira
-  bt("enquadrar").hidden = v.sumiu || (!recortado(E.formato) ? pl.orientacao !== "vertical"
-    : trio ? q.orientacao !== "vertical" : pl.orientacao !== "horizontal");
+  bt("enquadrar").hidden = v.sumiu || (il && il.tipo !== "virada") || (!recortado(E.formato) ? q.orientacao !== "vertical"
+    : trio ? q.orientacao !== "vertical" : q.orientacao !== "horizontal");
   bt("enquadrar").title = trio ? "que parte da altura deste take vertical aparece na faixa, ou girá-lo 90° para entrar inteiro (vale para a cena, em todos os vídeos)"
     : !recortado(E.formato) ? "para que lado este take vertical gira para entrar inteiro no 16:9 (vale para a cena, em todos os vídeos)"
     : "escolher à mão a parte da imagem que aparece no vídeo em pé, ou girar o take 90° para entrar inteiro (vale para a cena, em todos os vídeos)";
-  $("#l-pn-zoom").hidden = trio;
-  edFaixas(pl);
+  $("#l-pn-zoom").hidden = trio || !!il;
+  edFaixas(pl); ilPainel(pl);
   edZoom(pl); edNivel(q);
   edTrecho(q, v);
   lgPainel(pl, E.sb.visual?.[pl.n - 1] || {});
@@ -46,8 +52,8 @@ function edPainel(pl) {
 // 3 takes juntos: qual deles o painel mostra, a ordem e a volta a um plano comum
 function edFaixas(pl) {
   const box = $("#pn-faixas"), k = PV.faixa;
-  box.hidden = !pl.faixas;
-  if (!pl.faixas) return;
+  box.hidden = !pl.faixas || !!pl.ilusao;
+  if (box.hidden) return;
   const tres = $("#pn-tres"), q = takeDe(pl), v = vistoDe(q);
   tres.innerHTML = [0, 1, 2].map(i => {
     const x = takeDe(pl, i), vx = vistoDe(x);
