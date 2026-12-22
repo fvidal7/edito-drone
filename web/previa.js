@@ -7,7 +7,7 @@
 // batida. A cor é aplicada por WebGL com a tabela 3D, e o escurecimento das bordas do look, à parte. Uma cena com 3 takes
 // juntos tem um <video> por faixa: cada "vez" (PV.vids) guarda três, e nos planos comuns só o primeiro trabalha.
 // Usa de app.js: $, $$, E, api, arq, enc, esc, fmtS, fmtT, curto, guardado, guardar, opcoesCor, recortado,
-// infoFmt, miniatura, aviso, editarPlano, tresImagens; de editar.js: takeDe; de corcena.js: ccLooks.
+// infoFmt, miniatura, girada, aviso, editarPlano, tresImagens; de editar.js: takeDe; de corcena.js: ccLooks.
 
 const PV = {
   d: null, vids: [], ativo: 0, k: -1, tocando: false, t: 0, raf: 0, pedido: 0, tAtualizar: 0,
@@ -40,13 +40,17 @@ in vec2 uv; out vec4 cor;
 uniform sampler2D video; uniform sampler3D tabela;
 uniform sampler2D ajuste; // desfaz a conversão de cor do navegador (calibração), por canal
 uniform vec4 fonte;      // x, y, largura, altura do pedaço do take (0-1)
-uniform vec4 giro;       // cosseno e seno do horizonte torto; largura e altura do take (px)
+uniform vec4 giro;       // cosseno e seno do horizonte torto; largura e altura do take (px), já girado
 uniform vec2 tela;       // largura e altura da saída (px), para a vinheta
 uniform float n, vinheta, fade;
+uniform float quarto;    // take que entra girado 90° (girar.py): 1 = horário, -1 = anti-horário, 0 = não
 void main() {
   vec2 d0 = (uv - 0.5) * fonte.zw * giro.zw;
   d0 = vec2(d0.x * giro.x - d0.y * giro.y, d0.x * giro.y + d0.y * giro.x);
-  vec3 c = texture(video, fonte.xy + fonte.zw * 0.5 + d0 / giro.zw).rgb;
+  vec2 q = fonte.xy + fonte.zw * 0.5 + d0 / giro.zw;      // no take girado; de volta ao quadro da versão leve:
+  if (quarto > 0.5) q = vec2(q.y, 1.0 - q.x);
+  else if (quarto < -0.5) q = vec2(1.0 - q.y, q.x);
+  vec3 c = texture(video, q).rgb;
   vec3 a = c * (255.0 / 256.0) + 0.5 / 256.0;
   c = vec3(texture(ajuste, vec2(a.r, 0.5)).r, texture(ajuste, vec2(a.g, 0.5)).g, texture(ajuste, vec2(a.b, 0.5)).b);
   c = texture(tabela, c * ((n - 1.0) / n) + 0.5 / n).rgb;
@@ -80,7 +84,7 @@ function pvGl() {
     const loc = gl.getAttribLocation(pr, "p");
     gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
     const u = {};
-    for (const k of ["video", "tabela", "ajuste", "fonte", "giro", "tela", "n", "vinheta", "fade"]) u[k] = gl.getUniformLocation(pr, k);
+    for (const k of ["video", "tabela", "ajuste", "fonte", "giro", "tela", "n", "vinheta", "fade", "quarto"]) u[k] = gl.getUniformLocation(pr, k);
     gl.uniform1i(u.video, 0); gl.uniform1i(u.tabela, 1); gl.uniform1i(u.ajuste, 2);
     const tex = gl.createTexture();
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -402,7 +406,7 @@ function pvEm(pts, s) {
 }
 // num take vertical de uma faixa, onde fica a tira que aparece (% da altura, 0 = em cima), para a miniatura
 function pvAltura(q) {
-  if (!q.recorte?.pontos || !PV.d) return null;
+  if (!q.recorte?.pontos || q.recorte.girar || !PV.d) return null;
   const k = Math.min(1, q.largura / q.altura * (q.h || PV.d.saida[1]) / PV.d.saida[0]);
   if (k >= 1) return null;
   const c = Math.max(k / 2, Math.min(1 - k / 2, pvEm(q.recorte.pontos, q.inicio + q.dur_fonte / 2)));
@@ -457,14 +461,19 @@ function pvDesenhar(t = PV.t) {
 function pvPintar(p, v, tau, fade, G, ctx) {
   const d = PV.d, cv = $("#pv-canvas"), H = d.saida[1], hf = p.h || H;
   const y0 = Math.round((p.y || 0) / H * cv.height), alt = Math.round(((p.y || 0) + hf) / H * cv.height) - y0;
-  const fonte = pvFonte(p, pvSrc(p, tau), v.videoWidth, v.videoHeight, tau), giro = (p.giro || 0) * Math.PI / 180;
+  // o take que entra girado: as contas no quadro já girado (largura e altura trocadas), e quem lê a versão leve gira de volta
+  const quarto = Math.sign(p.recorte.girar || 0), [vw, vh] = quarto ? [v.videoHeight, v.videoWidth] : [v.videoWidth, v.videoHeight];
+  const fonte = pvFonte(p, pvSrc(p, tau), vw, vh, tau), giro = (p.giro || 0) * Math.PI / 180;
   if (!G) {   // sem WebGL: sem a cor (o aviso aparece em pv-info)
     ctx.globalAlpha = 1;
-    const k = cv.width / (fonte[2] * v.videoWidth);
+    const k = cv.width / (fonte[2] * vw);
     ctx.save();
     ctx.beginPath(); ctx.rect(0, y0, cv.width, alt); ctx.clip();
     ctx.translate(cv.width / 2, y0 + alt / 2); ctx.rotate(-giro); ctx.scale(k, k);
-    ctx.drawImage(v, -(fonte[0] + fonte[2] / 2) * v.videoWidth, -(fonte[1] + fonte[3] / 2) * v.videoHeight);
+    ctx.translate(-(fonte[0] + fonte[2] / 2) * vw, -(fonte[1] + fonte[3] / 2) * vh);
+    if (quarto > 0) { ctx.translate(vw, 0); ctx.rotate(Math.PI / 2); }
+    else if (quarto < 0) { ctx.translate(0, vh); ctx.rotate(-Math.PI / 2); }
+    ctx.drawImage(v, 0, 0);
     ctx.restore();
     if (fade < 1) { ctx.fillStyle = `rgba(0,0,0,${1 - fade})`; ctx.fillRect(0, y0, cv.width, alt); }
     return;
@@ -480,7 +489,8 @@ function pvPintar(p, v, tau, fade, G, ctx) {
   if (!lut) { pvTabela(p.cor); lut = PV.luts.get(p.corAntes) || pvIdentidade(n); }
   gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_3D, lut);
   gl.uniform4f(u.fonte, ...fonte);
-  gl.uniform4f(u.giro, Math.cos(giro), Math.sin(giro), v.videoWidth, v.videoHeight);
+  gl.uniform4f(u.giro, Math.cos(giro), Math.sin(giro), vw, vh);
+  gl.uniform1f(u.quarto, quarto);
   gl.uniform2f(u.tela, d.saida[0], hf);
   gl.uniform1f(u.n, n); gl.uniform1f(u.vinheta, solta ? solta.vinheta : p.vinheta); gl.uniform1f(u.fade, fade);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -695,7 +705,7 @@ function renderFita() {
   const ruins = new Set((d.conferencia || []).filter(c => c.ok === false && c.n != null).map(c => c.n));
   f.hidden = false;
   f.innerHTML = d.pecas.map(p => {
-    const imgs = pvPartes(p).map(q => miniatura(q.arquivo, q.inicio + q.dur_fonte / 2)), img = p.faixas ? null : imgs[0];
+    const imgs = pvPartes(p).map(q => girada(miniatura(q.arquivo, q.inicio + q.dur_fonte / 2), q.recorte.girar)), img = p.faixas ? null : imgs[0];
     return `<div class="ft${p.travado ? " travado" : ""}${ruins.has(p.n) ? " ruim" : ""}${p.papel ? " " + p.papel : ""}" data-n="${p.n}"
       style="flex-grow:${p.duracao.toFixed(3)};${img ? `background-image:url('${img}')` : ""}"
       title="plano ${String(p.n).padStart(2, "0")} · ${pvPartes(p).map(q => q.cena).join(" + ")} · ${fmtS(p.duracao)}${p.travado ? " · travado" : ""}${ruins.has(p.n) ? " · tem aviso" : ""}">${p.faixas ? tresImagens(imgs, p.faixas.map(pvAltura)) : ""}<span>${p.n}</span></div>`;
@@ -749,13 +759,13 @@ async function pvSelecionar(n) {
   for (const c of r.cenas) {
     const b = document.createElement("button");
     b.className = "tr-cena" + (c.selecionada ? "" : " fora") + (c.usada ? " usada" : "") + (c.sugerida ? " sugerida" : "");
-    const img = c.miniatura ? arq("_saida/triagem/" + c.miniatura) : "";
+    const img = c.miniatura ? girada(arq("_saida/triagem/" + c.miniatura), c.girar) : "";
     b.innerHTML = `<div class="img" style="background-image:url('${img}')">
         <span class="nota">${c.nota.toFixed(1)}</span>${c.estrela ? '<span class="tag">★</span>' : ""}
         ${c.sugerida ? '<span class="sug">sugerida</span>' : ""}
         <span class="ic proibe" role="button" title="não usar esta cena: marca ⛔ na triagem (fica fora de todas as gerações)">⛔</span></div>
       <div><b>${c.id}</b> <span class="mudo">${curto(c.arquivo)} · ${c.duracao.toFixed(1)}s</span></div>
-      <div class="mudo">${esc(c.manobra || "")}${c.corre ? ` · <span class="alerta" title="só uma tira da altura dele aparece na faixa, e a imagem sobe ou desce depressa">corre na faixa</span>` : ""}${c.usada ? " · já no vídeo" : ""}${c.selecionada ? "" : (E.sb?.plano?.recorte ? " · fora do recorte" : " · fora da seleção")}${c.saiu ? " · já passou por este plano" : ""}${c.vista ? ` · <span class="alerta" title="mostra quase o mesmo que o plano ${String(c.vista).padStart(2, "0")}">vista do plano ${String(c.vista).padStart(2, "0")}</span>` : ""}</div>
+      <div class="mudo">${esc(c.manobra || "")}${c.girar ? ` · <span title="a câmera olhou reto para baixo: entra girada 90°, inteira">entra girada</span>` : ""}${c.corre ? ` · <span class="alerta" title="só uma tira da altura dele aparece na faixa, e a imagem sobe ou desce depressa">corre na faixa</span>` : ""}${c.usada ? " · já no vídeo" : ""}${c.selecionada ? "" : (E.sb?.plano?.recorte ? " · fora do recorte" : " · fora da seleção")}${c.saiu ? " · já passou por este plano" : ""}${c.vista ? ` · <span class="alerta" title="mostra quase o mesmo que o plano ${String(c.vista).padStart(2, "0")}">vista do plano ${String(c.vista).padStart(2, "0")}</span>` : ""}</div>
       ${c.sugerida ? `<div class="motivo">${esc(c.motivo)}</div>` : ""}`;
     b.onclick = async () => {
       if (PV.tocando) pvTocar(false);

@@ -521,6 +521,15 @@ kbd { background: var(--painel2); border: 1px solid var(--borda); border-radius:
 .eixo-y .eq-palco:not(.mira) { cursor: ns-resize; }
 .eq-palco.mira { cursor: crosshair; }
 .eq-palco video { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+/* o take que entra girado 90° (câmera para baixo): o vídeo gira dentro do palco, que já tem a proporção girada */
+.eq-palco.girado { cursor: default; }
+.eq-palco.girado video { inset: auto; left: 50%; top: 50%; width: var(--eq-h, 100%); height: var(--eq-w, 100%);
+  transform: translate(-50%, -50%) rotate(var(--eq-giro, 0deg)); }
+.eq-palco.girado .eq-fora, .eq-palco.girado #eq-janela, .eq-palco.sem-recorte .eq-fora,
+.eq-palco.sem-recorte #eq-janela { display: none; }
+.eq-palco.sem-recorte { cursor: default; }
+#eq-girar-linha { margin-top: -4px; }
+.cena.vert.girada .quadro { background-size: contain; }
 /* posição e tamanho vêm do enquadrar.js: lado a lado (cena horizontal) ou um embaixo do outro (tira de um vertical) */
 .eq-fora { position: absolute; background: rgba(0,0,0,.6); pointer-events: none; }
 #eq-janela { position: absolute; border: 2px solid var(--pri); pointer-events: none; }

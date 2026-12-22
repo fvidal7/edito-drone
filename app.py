@@ -355,6 +355,16 @@ def arquivo():
     alvo = (pasta / request.args.get("rel", "")).resolve()
     if not (_dentro(pasta / midia.PASTA_SAIDA, alvo) or _dentro(midia.PASTA_FINAIS, alvo)) or not alvo.is_file():
         abort(404)
+    g = request.args.get("girar", "")
+    if g in ("90", "-90") and alvo.suffix.lower() in (".jpg", ".jpeg", ".png"):   # a miniatura do take que entra girado
+        from PIL import Image
+
+        with Image.open(alvo) as im:
+            im = im.convert("RGB").transpose(Image.Transpose.ROTATE_270 if g == "90" else Image.Transpose.ROTATE_90)
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=88)
+        buf.seek(0)
+        return send_file(buf, mimetype="image/jpeg", max_age=0)
     return send_file(alvo, conditional=True, max_age=0)
 
 
@@ -696,9 +706,11 @@ def _recorte(valor: str | None) -> str | None:
 
 
 def _recortes(pasta: Path, tri: dict | None) -> list[dict]:
-    from dronetools import recortes
+    from dronetools import montagem, recortes
 
-    cenas = (tri or {}).get("cenas", [])
+    cenas = [dict(c) for c in (tri or {}).get("cenas", [])]    # cópias: a marca do giro não vai parar na triagem
+    if cenas:
+        montagem.marcar_giros(pasta, cenas)     # no 16:9 a vertical que gira também conta
     return [recortes.resumo(r, cenas) for r in recortes.listar(pasta)]
 
 
@@ -768,7 +780,7 @@ def _formato(valor: str | None) -> str:
 def _plano_para_tela(pasta: Path, doc: dict | None) -> dict:
     """Rascunho + o que a tela precisa para desenhar cada plano (miniatura, recorte 9:16, manobra, até onde a cena
     vai) e o que dá para desfazer."""
-    from dronetools import cor_cena, historico, legenda, montagem, vertical, vista
+    from dronetools import cor_cena, girar, historico, legenda, montagem, vertical, vista
 
     if not doc:
         return {"plano": None}
@@ -779,11 +791,17 @@ def _plano_para_tela(pasta: Path, doc: dict | None) -> dict:
     por_id = {c["id"]: c for c in tri["cenas"]}
     cache = pasta / midia.PASTA_SAIDA / "triagem" / "cache"
     vert = montagem.FORMATOS[doc["formato"]].recortado
-    enq = vertical.carregar_planos(projeto.arq_enquadramento(pasta)) if vert else {}
+    onde = girar.destino(montagem.FORMATOS[doc["formato"]])     # para onde o take gira (no 16:9, o vertical deita)
+    try:
+        enq = vertical.carregar_planos(projeto.arq_enquadramento(pasta)) if onde or vert else {}
+    except midia.ErroMidia:
+        if vert:
+            raise
+        enq = {}       # no 16:9 ele só diz se a vertical gira; o render avisa do JSON quebrado
     cores = cor_cena.ler(pasta)
     vista.marcar_lugares(tri["cenas"], vista.Vistas(pasta / midia.PASTA_SAIDA / "triagem"))
 
-    def ver(p: dict, enquadra: bool = True) -> tuple[dict, dict | None]:
+    def ver(p: dict, enquadra: bool = True, tela: str | None = onde) -> tuple[dict, dict | None]:
         c = por_id.get(p["cena"])
         if c is None or c["arquivo"] != p["arquivo"]:
             c = montagem.cena_do_plano(tri["cenas"], p)
@@ -791,14 +809,18 @@ def _plano_para_tela(pasta: Path, doc: dict | None) -> dict:
         pasta_th = cache / Path(p["arquivo"]).stem
         thumbs = [f for f in pasta_th.glob("*.jpg") if f.stem.isdigit()] if pasta_th.is_dir() else []
         img = min(thumbs, key=lambda f: abs(int(f.stem) - meio)) if thumbs else None
-        x = None
-        if enquadra and vert and p["orientacao"] == "horizontal" and c is not None:
+        x, g = None, 0
+        if c is not None:
             pv = vertical.plano_da_cena(enq, c)
-            x = round(vertical.posicao(pv, meio), 3) if pv else None
-        return {"img": _rel(pasta, img) if img else None, "x": x,
+            g = girar.para(c, pv, tela)           # entra girado e inteiro: a miniatura vem girada, sem recorte
+            if vert and not g and enquadra and p["orientacao"] == "horizontal":
+                x = round(vertical.posicao(pv, meio), 3) if pv and "modo" in pv else None
+        return {"img": _rel(pasta, img) if img else None, "x": x, "girar": g,
                 "manobra": (c or {}).get("manobra", ""), "cena": c["id"] if c else None, "estrela": bool((c or {}).get("estrela")),
                 "cena_ini": c["inicio"] if c else None, "cena_fim": c["fim"] if c else None,
                 "nunca": bool((c or {}).get("nunca")), "sumiu": c is None, "curto": midia.nome_curto(p["arquivo"]),
+                # no 16:9, uma vertical que você mandou não girar sairia recortada: o card pede para trocar
+                "fora": not vert and tela == "horizontal" and p["orientacao"] == "vertical" and not g,
                 "cor": cor_cena.da_cena(cores, c) or None}, c
     def tira(q: dict, c: dict | None, h: int) -> float | None:
         """Num take vertical de uma faixa: onde fica a tira que aparece, em % (0 = em cima), para a miniatura."""
@@ -811,7 +833,7 @@ def _plano_para_tela(pasta: Path, doc: dict | None) -> dict:
         if k >= 1:
             return None
         pv = vertical.plano_da_cena(enq, c) if c is not None else None
-        centro = vertical.posicao(pv, q["inicio_fonte"] + q["dur_fonte"] / 2) if pv and pv.get("modo") != "nativo" else 0.5
+        centro = vertical.posicao(pv, q["inicio_fonte"] + q["dur_fonte"] / 2) if pv and pv.get("modo") not in (None, "nativo") else 0.5
         return round(faixas.deslocamento(centro, k) * 100, 1)
 
     visual, onde = [], None
@@ -823,8 +845,8 @@ def _plano_para_tela(pasta: Path, doc: dict | None) -> dict:
         if p.get("faixas"):   # 3 takes juntos: o de cada faixa, de cima para baixo
             v["faixas"] = []
             for q, h in zip(faixas.partes(p), faixas.alturas(montagem.FORMATOS[doc["formato"]].altura)):
-                vq, cq = ver(q, False)
-                if q.get("orientacao") == "vertical":
+                vq, cq = ver(q, False, "horizontal")
+                if q.get("orientacao") == "vertical" and not vq["girar"]:
                     vq["y"] = tira(q, cq, h)
                 v["faixas"].append(vq)
         visual.append(v)
@@ -1504,7 +1526,7 @@ def api_ab():
 
 @app.get("/api/enquadramento")
 def api_enquadramento():
-    from dronetools import vertical
+    from dronetools import girar, vertical
 
     pasta = _pasta(request.args.get("pasta"))
     saida = pasta / midia.PASTA_SAIDA
@@ -1519,17 +1541,19 @@ def api_enquadramento():
         meio = (c["inicio"] + c["fim"]) / 2
         thumbs = sorted((cache / Path(c["arquivo"]).stem).glob("*.jpg"))
         img = min(thumbs, key=lambda f: abs(float(f.stem) - meio)) if thumbs else None
+        tem = p is not None and "modo" in p      # só a escolha de girar ainda não é um recorte calculado
         itens.append({
             "id": c["id"], "arquivo": c["arquivo"], "inicio": c["inicio"], "fim": c["fim"], "nota": c["nota"],
             "img": _rel(pasta, img) if img else None,
-            "modo": p["modo"] if p else None, "manual": bool(p and p.get("manual")),
-            "x": round(vertical.posicao(p, meio), 3) if p else None,
-            "pontos": p.get("pontos") if p else None,
+            "modo": p["modo"] if tem else None, "manual": bool(tem and p.get("manual")),
+            "x": round(vertical.posicao(p, meio), 3) if tem else None,
+            "pontos": p.get("pontos") if tem else None,
+            "girar": girar.quanto(c, p),        # entra girada inteira (câmera para baixo ou escolha sua)
         })
     n_vert = sum(1 for c in tri["cenas"] if c["selecionada"] and c["orientacao"] == "vertical")
     # a tira de uma cena vertical numa faixa de 3 takes também fica lá, mas não é o cálculo desta aba
     return jsonify({"cenas": itens, "verticais": n_vert,
-                    "tem_plano": any(p.get("orientacao") != "vertical" for p in planos.values())})
+                    "tem_plano": any(p.get("orientacao") != "vertical" and "modo" in p for p in planos.values())})
 
 
 _trava_enq = threading.Lock()
@@ -1554,7 +1578,7 @@ def _tamanho_do_recorte(info: midia.InfoVideo) -> float:
 
 
 def _gravar_recorte(pasta: Path, cena: dict, cenas: list[dict], plano: dict | None) -> None:
-    """Guarda o recorte escolhido à mão de uma cena (None = volta ao automático)."""
+    """Guarda o recorte escolhido à mão de uma cena (None = volta ao automático). A escolha de girar fica."""
     from dronetools import vertical
 
     if JOB.rodando and JOB.comando == "vertical":
@@ -1563,25 +1587,52 @@ def _gravar_recorte(pasta: Path, cena: dict, cenas: list[dict], plano: dict | No
     arq.parent.mkdir(parents=True, exist_ok=True)
     with _trava_enq:
         planos = vertical.migrar_planos(vertical.carregar_planos(arq), cenas)
-        planos.pop(cena["id"], None)
+        velho = planos.pop(cena["id"], None)
+        base = {k: cena[k] for k in ("arquivo", "inicio", "fim", "orientacao")}
         if plano:
-            planos[cena["id"]] = {**{k: cena[k] for k in ("arquivo", "inicio", "fim", "orientacao")}, **plano, "manual": True}
+            planos[cena["id"]] = vertical.com_escolhas({**base, **plano, "manual": True}, velho)
+        elif velho and velho.get("girar") is not None:
+            planos[cena["id"]] = vertical.com_escolhas(base, velho)
+        vertical.salvar_planos(arq, dict(sorted(planos.items())))
+
+
+def _gravar_giro(pasta: Path, cena: dict, cenas: list[dict], g: int | None) -> None:
+    """Guarda se a cena gira quando vai para a outra orientação: 90, -90, 0 (não gira) ou None (automático)."""
+    from dronetools import vertical
+
+    if JOB.rodando and JOB.comando == "vertical":
+        abort(409, "aguarde o cálculo do enquadramento terminar")
+    arq = projeto.arq_enquadramento(pasta)
+    arq.parent.mkdir(parents=True, exist_ok=True)
+    with _trava_enq:
+        planos = vertical.migrar_planos(vertical.carregar_planos(arq), cenas)
+        pv = dict(planos.get(cena["id"]) or {k: cena[k] for k in ("arquivo", "inicio", "fim", "orientacao")})
+        pv.pop("girar", None)
+        if g is not None:
+            pv["girar"] = g
+        if "modo" in pv or "girar" in pv:
+            planos[cena["id"]] = pv
+        else:
+            planos.pop(cena["id"], None)
         vertical.salvar_planos(arq, dict(sorted(planos.items())))
 
 
 def _recorte_da_cena(pasta: Path, cena: dict) -> dict:
-    """O recorte que a cena usa hoje (o guardado ou o que o automático daria), para a tela de ajuste."""
-    from dronetools import proxy, vertical
+    """O recorte que a cena usa hoje (o guardado ou o que o automático daria), para a tela de ajuste, e se ela entra
+    girada inteira quando vai para a outra orientação (girar.py)."""
+    from dronetools import girar, proxy, vertical
 
     info = midia.probe(midia.caminho_take(pasta, cena["arquivo"]))
-    p = vertical.plano_da_cena(vertical.carregar_planos(projeto.arq_enquadramento(pasta)), cena) or vertical.planejar(
-        cena, info, pasta / midia.PASTA_SAIDA / "triagem" / "cache", "fixo")
+    planos = vertical.carregar_planos(projeto.arq_enquadramento(pasta))
+    p = vertical.plano_completo(planos, cena, info, pasta / midia.PASTA_SAIDA / "triagem" / "cache")
     px = proxy.pronto(pasta, cena["arquivo"])
     pts = p.get("pontos") or [[cena["inicio"], round(vertical.posicao(p, cena["inicio"]), 4)]]
     return {"id": cena["id"], "arquivo": cena["arquivo"], "inicio": cena["inicio"], "fim": cena["fim"],
             "eixo": "y" if info.vertical else "x",
             "largura": info.largura_exib, "altura": info.altura_exib, "modo": p["modo"], "manual": bool(p.get("manual")),
             "pontos": pts, "marcas": p.get("marcas"), "assunto": p.get("assunto"),
+            "girar": {"agora": girar.quanto(cena, p), "escolha": girar.escolha(cena, p),
+                      "auto": girar.sentido(cena) if girar.para_baixo(cena) else 0},
             "proxy": {"rel": _rel(pasta, px), "v": int(px.stat().st_mtime)} if px else None}
 
 
@@ -1623,6 +1674,26 @@ def api_enquadramento_cena():
         return jsonify(_recorte_da_cena(pasta, cena) | {"ok": True})
     except (KeyError, TypeError, ValueError):
         abort(400, "pedido incompleto")
+    except midia.ErroMidia as e:
+        abort(422, str(e))
+
+
+@app.post("/api/enquadramento/girar")
+def api_enquadramento_girar():
+    """Gira a cena 90° quando ela vai para a outra orientação (`girar`: 90 horário, -90 anti-horário, 0 não gira) ou
+    volta ao automático (`girar`: null, gira só com a câmera reta para baixo)."""
+    d = request.get_json()
+    pasta = _pasta(d.get("pasta"))
+    cena, cenas = _cena_de_recorte(pasta, d.get("id"))
+    v = d.get("girar")
+    try:
+        g = None if v is None else {90: 90, -90: -90, 0: 0}[int(v)]
+    except (KeyError, TypeError, ValueError):
+        abort(400, "girar: 90, -90, 0 ou null")
+    try:
+        _gravar_giro(pasta, cena, cenas, g)
+        gabarito.registrar(pasta, "girar" if g is not None else "girar_automatico", cena, **({"girar": g} if g is not None else {}))
+        return jsonify(_recorte_da_cena(pasta, cena) | {"ok": True})
     except midia.ErroMidia as e:
         abort(422, str(e))
 

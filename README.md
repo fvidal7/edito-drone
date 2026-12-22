@@ -59,6 +59,9 @@ der e o número da cena: `Saquarema 047.mp4`. Três qualidades:
   nunca maior que o original. Leva uns 15 s ou mais por take e usa mais de 1 GB de memória.
 - **1080p com a cor** (H.264): o mais leve.
 
+Formato **tudo 16:9**: as horizontais e as verticais com a câmera reta para baixo, giradas inteiras (só em 4K ou
+1080p: a qualidade original não recodifica).
+
 Sem "Salvar em", os arquivos caem em `_saida\takes\`; com uma pasta escolhida, vão para uma subpasta com o nome e a
 qualidade (`Saquarema - qualidade original`), que apagar a `_saida` não atinge. Exportar de novo só refaz o que mudou, e
 arquivo que já estava ali e não saiu do programa nunca é trocado.
@@ -94,6 +97,11 @@ plano abre o painel dele, com:
   assunto**: pare onde ele aparece bem e clique nele; o recorte anda junto na cena inteira. **Marcar à mão**: arraste o
   recorte em vários momentos e ele vai de um ponto ao outro. Vale para a cena em todos os formatos e fica fora do Ctrl+Z:
   para desfazer, **Voltar ao automático**.
+- **Take para baixo entra girado**: o take gravado com a câmera reta para baixo (sem horizonte) entra girado 90° e
+  inteiro, em vez de recortado: o horizontal no vídeo 9:16 ou 4:5, o vertical numa faixa de **3 takes juntos** e no vídeo
+  do YouTube (16:9), onde nenhum outro vertical entra. O lado é o que faz a imagem andar para a direita ou para cima. Em
+  **Enquadrar…**, **Girar 90°** troca o lado, gira qualquer outra cena ou desliga (**não girar**; um vertical assim fica
+  fora do 16:9), e **Automático** volta à escolha do programa. Vale para a cena em todos os vídeos.
 - **Juntar 3 takes** (vídeo 9:16 ou 4:5): a tela se divide em três faixas, uma em cima da outra, cada uma com um take,
   tocando ao mesmo tempo. A cena do plano fica no meio, com o mesmo trecho, e o programa escolhe as outras duas entre as
   que ainda não estão no vídeo, os takes gravados na horizontal antes. Clique numa das três imagens para escolher em qual
@@ -104,7 +112,7 @@ plano abre o painel dele, com:
   ou seguindo um assunto, como nas cenas horizontais; vale para a cena em todos os vídeos). Um vertical em que a imagem sobe
   ou desce depressa só entra se não houver outro: na faixa ela passaria voando, e a lista de troca avisa "corre na faixa".
   Sem speed ramp nem zoom lento. Para o programa já montar assim, escolha quantas em **Cenas com 3 takes juntos** (Mais
-  opções).
+  opções): elas vão para os planos mais longos do vídeo, que dão tempo de olhar os três.
 - **Legenda**: um texto que se desenha na tela enquanto o plano passa. **Lugar** marca o ponto com a lente da marca e
   sublinha o nome; embaixo cabe uma linha sua. A **hora** da gravação e a **altura** do drone, que muda com o voo, só
   aparecem se você marcar.
@@ -346,7 +354,7 @@ O que só você pode refazer. Se mover ou copiar o voo, leve esta pasta junto.
 | `planos\` | storyboard de cada formato (`reels.json`…) e, em `historico\`, as últimas 50 edições de cada um |
 | `reels\<musica>\`, `youtube\<musica>\` | `montagem.json`: o plano que gerou cada vídeo e se ele está ★ postado |
 | `recortes\<recorte>\` | `recorte.json` (as cenas do recorte) e os storyboards e montagens dele |
-| `vertical\enquadramento.json` | recorte 9:16 de cada cena, com o assunto seguido e os pontos marcados (ou edite `x` e ponha `"manual": true`) |
+| `vertical\enquadramento.json` | recorte 9:16 de cada cena, com o assunto seguido e os pontos marcados (ou edite `x` e ponha `"manual": true`), e o giro escolhido (`"girar"`: 90, -90 ou 0) |
 | `projeto.json` | título, música, cor, modelo do título e perfil de cor (se forçado) deste voo (a interface preenche sozinha) |
 | `cor_cenas.json` | a cor própria de cada cena: ajustes, look e força (só as que você mudou) |
 | `takes.json` | os takes soltos já exportados e para onde foram (para só refazer o que mudou) |
@@ -461,7 +469,8 @@ triados (leva segundos, pelo cache, e mantém as suas escolhas) para ativá-la.
   A música começa antes da abertura (os cortes continuam na batida) e continua com fade por baixo do encerramento.
   O traçado do voo pode entrar no lugar do encerramento, vídeo por vídeo.
 - **Presets de destino:** Reels/Shorts/TikTok 9:16 (até 3 min), Feed 4:5 (1080x1350) e 1:1 — o recorte de cada
-  cena horizontal usa a mesma posição da etapa 3 —, YouTube 4K e 1080p.
+  cena horizontal usa a mesma posição da etapa 3 —, YouTube 4K e 1080p (só horizontais, e as verticais com a câmera
+  reta para baixo, giradas).
 - **Zonas seguras:** no 9:16 a interface do Reels cobre ~14% em cima, ~35% embaixo e a coluna de botões à
   direita. Título e marca ficam fora dela, e a prévia e os vídeos prontos mostram as zonas (dá para esconder).
 - **Modelos de título:** avião (o padrão: o avião de papel da marca atravessa a tela e traz o título), mínimo, cinematográfico (maiúsculas espaçadas, fonte fina, no meio) e

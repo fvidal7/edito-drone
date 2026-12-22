@@ -4,7 +4,8 @@ Takes horizontais: recorte 9:16 da altura total do 4K (1216x2160 -> 1080x1920), 
   - centro:   meio do quadro
   - fixo:     posição constante escolhida por saliência (padrão)
   - seguir:   acompanha a região de interesse com movimento suave e velocidade limitada
-Takes já verticais passam direto (só redimensionados).
+Takes já verticais passam direto (só redimensionados). Um horizontal com a câmera reta para baixo entra girado 90°,
+inteiro, em vez de recortado (girar.py; o campo "girar" da cena guarda a sua escolha: 90, -90 ou 0).
 
 O plano de cada cena fica em _edicao/vertical/enquadramento.json, editável: 'x' (0 = esquerda,
 1 = direita) ou 'pontos' [[t, x], ...] com 'manual': true para não ser recalculado. Na tela, você também escolhe
@@ -19,7 +20,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from . import cor, midia, perfil_cor, progresso, projeto
+from . import cor, girar, midia, perfil_cor, progresso, projeto
 
 SAIDA_W, SAIDA_H = 1080, 1920
 ASPECTO = 9 / 16
@@ -186,7 +187,9 @@ def salvar_planos(arq: Path, planos: dict) -> None:
         "instrucoes": ("x = centro do recorte 9:16 (0 = borda esquerda, 1 = direita). Para mudar à mão: "
                        "edite 'x' (ou 'pontos': [[t, x], ...] com t em segundos do arquivo original) e "
                        "ponha 'manual': true para não ser recalculado. Numa cena vertical (só recortada numa "
-                       "faixa de 3 takes juntos), x é o centro da tira na altura: 0 = em cima, 1 = embaixo."),
+                       "faixa de 3 takes juntos), x é o centro da tira na altura: 0 = em cima, 1 = embaixo. "
+                       "girar = 90 (horário), -90 (anti-horário) ou 0: a cena entra girada inteira quando vai para a "
+                       "outra orientação (sem o campo: só as com a câmera reta para baixo)."),
         "cenas": planos,
     }
     projeto.gravar_json(arq, doc)  # num temporário e troca: uma queda no meio não estraga os planos manuais
@@ -252,8 +255,9 @@ def filtro_vertical(info: midia.InfoVideo, plano: dict, t0: float, metodo: str,
 
 
 def renderizar(pasta: Path, plano: dict, destino: Path, trat: cor.Tratamento | None = None,
-               inicio: float | None = None, fim: float | None = None, qualidade: int = 18) -> None:
-    info = midia.probe(midia.caminho_take(pasta, plano["arquivo"]))
+               inicio: float | None = None, fim: float | None = None, qualidade: int = 18, girado: int = 0) -> None:
+    """Um take em 9:16. `girado`: 90 ou -90 para entrar girado inteiro, em vez do recorte (girar.py)."""
+    info = girar.info_girada(midia.probe(midia.caminho_take(pasta, plano["arquivo"])), girado)
     metodo = midia.escolher_decodificador(info.caminho)
     enc = midia.escolher_encoder("h264")
     pix = midia.pix_fmt_encoder(enc)
@@ -292,6 +296,19 @@ def plano_da_cena(planos: dict, cena: dict) -> dict | None:
     return melhor if melhor is not None and casa(melhor) >= 0.5 else None
 
 
+def com_escolhas(novo: dict, velho: dict | None) -> dict:
+    """O plano `novo` de uma cena com o que você escolheu no `velho` e não é o recorte (girar ou não)."""
+    return {**novo, "girar": velho["girar"]} if velho and velho.get("girar") is not None else novo
+
+
+def plano_completo(planos: dict, cena: dict, info: midia.InfoVideo, dir_cache: Path, modo: str = "fixo") -> dict:
+    """O plano guardado da cena ou, se ela não tem um com recorte (só a escolha de girar, ou nada), o automático."""
+    pv = plano_da_cena(planos, cena)
+    if pv is not None and "modo" in pv:
+        return pv
+    return com_escolhas(planejar(cena, info, dir_cache, modo), pv)
+
+
 def migrar_planos(planos: dict, cenas: list[dict]) -> dict:
     """Planos re-chaveados pelos IDs atuais da triagem (trecho atualizado; x/pontos/manual mantidos)."""
     novos = {}
@@ -302,14 +319,17 @@ def migrar_planos(planos: dict, cenas: list[dict]) -> dict:
     return dict(sorted(novos.items()))
 
 
-def folha_enquadramento(planos: dict, cenas: list[dict], dir_cache: Path, destino: Path, titulo: str) -> None:
+def folha_enquadramento(planos: dict, cenas: list[dict], dir_cache: Path, destino: Path, titulo: str,
+                        girados: set[str] | frozenset = frozenset()) -> None:
     from PIL import Image, ImageDraw
 
     from .contato import BRANCO, CINZA, FUNDO, _fonte, _nome_curto
 
     # a cena vertical com a tira da faixa escolhida (3 takes juntos) também tem plano, mas não é recortada aqui
-    horiz = [c for c in cenas if planos[c["id"]]["modo"] != "nativo" and c["orientacao"] != "vertical"]
-    n_vert = len(cenas) - len(horiz)
+    # e a horizontal com a câmera para baixo entra girada, inteira: não tem recorte para mostrar
+    horiz = [c for c in cenas if planos[c["id"]].get("modo") != "nativo" and c["orientacao"] != "vertical"
+             and c["id"] not in girados]
+    n_vert = len(cenas) - len(horiz) - len(girados)
     FW, FH, RW = 240, 135, 76            # quadro 16:9, resultado 9:16
     TW = 3 * FW + RW + 4 * 6             # largura de um bloco
     COLS, M, TXT = 2, 16, 24
@@ -321,7 +341,8 @@ def folha_enquadramento(planos: dict, cenas: list[dict], dir_cache: Path, destin
     f_tit, f_txt, f_id = _fonte(26, True), _fonte(14), _fonte(15, True)
     d.text((M, 12), titulo, font=f_tit, fill=BRANCO)
     d.text((M, 50), f"{len(horiz)} cenas horizontais recortadas em 9:16 (início · meio · fim → resultado)   |   "
-                    f"{n_vert} cenas já verticais passam direto", font=f_txt, fill=CINZA)
+                    f"{n_vert} cenas já verticais passam direto"
+                    + (f"   |   {len(girados)} com a câmera para baixo entram giradas" if girados else ""), font=f_txt, fill=CINZA)
     d.text((M, 70), "área clara = recorte 9:16; edite _edicao/vertical/enquadramento.json para ajustar",
            font=f_txt, fill=CINZA)
 
@@ -391,12 +412,14 @@ def executar(pasta: Path, modo: str, ids: list[str] | None, render: bool, trat: 
         if velho and velho.get("manual"):
             manuais += 1
         else:
-            planos[c["id"]] = planejar(c, infos[c["arquivo"]], dir_cache, modo)
+            planos[c["id"]] = com_escolhas(planejar(c, infos[c["arquivo"]], dir_cache, modo), velho)
     salvar_planos(arq_planos, dict(sorted(planos.items())))
+    girados = {c["id"]: g for c in cenas if (g := girar.para(c, planos[c["id"]], "vertical"))}
 
     destino = saida / "enquadramento.jpg"
-    folha_enquadramento(planos, cenas, dir_cache, destino, f"Vertical 9:16 — {pasta.name} (modo {modo})")
-    print(f"{len(cenas)} cenas planejadas (modo {modo}; {manuais} manuais mantidas)")
+    folha_enquadramento(planos, cenas, dir_cache, destino, f"Vertical 9:16 — {pasta.name} (modo {modo})", set(girados))
+    print(f"{len(cenas)} cenas planejadas (modo {modo}; {manuais} manuais mantidas"
+          + (f"; {len(girados)} com a câmera para baixo entram giradas" if girados else "") + ")")
     print(f"plano:  {arq_planos}")
     print(f"folha:  {destino}")
 
@@ -418,7 +441,8 @@ def executar(pasta: Path, modo: str, ids: list[str] | None, render: bool, trat: 
     for k, c in enumerate(cenas, 1):
         nome = f"{c['id']}_{Path(c['arquivo']).stem}.mp4"
         t = time.time()
-        renderizar(pasta, planos[c["id"]], dir_takes / nome, cor_cena.tratamento(trat, cor_cena.da_cena(cores, c)))
+        renderizar(pasta, planos[c["id"]], dir_takes / nome, cor_cena.tratamento(trat, cor_cena.da_cena(cores, c)),
+                   girado=girados.get(c["id"], 0))
         print(f"  [{k:>2}/{len(cenas)}] {nome}  {c['fim'] - c['inicio']:5.1f}s  ({time.time() - t:.0f}s)", flush=True)
         progresso.evento(k / len(cenas), "takes", feitos=k, total=len(cenas))
     print(f"takes em {dir_takes}  ({time.time() - t0:.0f}s)")

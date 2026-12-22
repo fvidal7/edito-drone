@@ -2,6 +2,9 @@
 // "Seguir um assunto": clique nele e o recorte acompanha (dronetools/assunto.py). "Marcar à mão": arraste o recorte
 // onde quiser; um ponto = parado, dois ou mais = vai de um ao outro. Vale para a cena, em todos os vídeos 9:16, 4:5 e 1:1.
 // Numa cena vertical (eixo "y"), o mesmo escolhe a tira da altura que aparece numa faixa de 3 takes juntos.
+// "Girar 90°": a cena entra inteira, girada, quando vai para a outra orientação (o horizontal no vídeo em pé, o vertical
+// na faixa ou no 16:9). Sozinho, gira só o take com a câmera reta para baixo (dronetools/girar.py); aqui dá para escolher.
+// No 16:9 uma cena vertical só entra girada: lá a tela mostra só o giro, sem recorte.
 // Usa de app.js: $, $$, E, api, arq, enc, esc, aviso, fmtS, curto, guardado, guardar, infoFmt, recortado, aceitaTrios,
 // carregarStoryboard, carregarVertical; de previa.js: PV, pvTocar.
 
@@ -12,6 +15,13 @@ const eqVideo = $("#eq-video");
 // o recorte anda na largura (cena horizontal) ou na altura (cena vertical numa faixa de 3 takes)
 const eqY = () => EQ.d?.eixo === "y";
 const eqI = () => eqY() ? 1 : 0;
+// no quadrado girar não ganha nada: lá vale sempre o recorte
+const eqQuadrado = () => { const f = infoFmt(E.formato); return f.largura === f.altura; };
+// 90 ou -90 se a cena entra girada inteira, 0 se recortada
+const eqGiro = () => eqQuadrado() ? 0 : (EQ.d?.girar?.agora || 0);
+// 16:9 aberto: a cena vertical entra girada ou fica de fora, e não há recorte para escolher
+const eq169 = () => !recortado(E.formato);
+const eqSemRecorte = () => !!eqGiro() || eq169();
 // tamanho do recorte em fração do quadro, no eixo em que ele anda, no formato aberto (YouTube não recorta: mostra o
 // 9:16); a faixa é um terço da altura do vídeo, na largura toda
 function eqLargura() {
@@ -36,7 +46,7 @@ async function eqAbrir(id, t = null) {
   EQ.d = null; EQ.trilha = null; EQ.mudou = false; EQ.t0 = t;
   eqVideo.removeAttribute("src"); eqVideo.load();
   $("#eq-titulo").textContent = `Enquadramento · ${id}`; $("#eq-cena").textContent = "";
-  $("#enquadrar").classList.remove("eixo-y");
+  $("#enquadrar").classList.toggle("eixo-y", false); $("#eq-palco").classList.toggle("girado", false);
   eqEstado("abrindo…");
   $("#enquadrar").showModal();
   try {
@@ -48,10 +58,8 @@ async function eqAbrir(id, t = null) {
     }
     if (pedido !== EQ.pedido) return;
     EQ.d = d;
-    if (eqY()) $("#eq-titulo").textContent = `Tira da faixa · ${id}`;
-    $("#eq-cena").textContent = `${curto(d.arquivo)} · ${fmtS(d.fim - d.inicio)}${eqY() ? " · a parte do take vertical que aparece na faixa" : ""}`;
-    $("#enquadrar").classList.toggle("eixo-y", eqY());
-    $("#eq-palco").style.aspectRatio = `${d.largura} / ${d.altura}`;
+    if (eqY() && !eq169()) $("#eq-titulo").textContent = `Tira da faixa · ${id}`;
+    $("#eq-cena").textContent = `${curto(d.arquivo)} · ${fmtS(d.fim - d.inicio)}${!eqY() ? "" : eq169() ? " · take vertical: no 16:9 só entra girado" : " · a parte do take vertical que aparece na faixa"}`;
     eqVideo.src = arq(d.proxy.rel, d.proxy.v);
     eqEstado(); eqTela();
   } catch (e) { if (pedido === EQ.pedido) eqEstado(e.message, true); }
@@ -66,9 +74,43 @@ function eqEstado(txt = "", ruim = false) {
   const el = $("#eq-msg");
   el.hidden = !txt; el.textContent = txt; el.classList.toggle("alerta", ruim);
 }
+// a forma do palco: o take como entra (girado ou não), em pé ou deitado
+function eqForma() {
+  const d = EQ.d, g = eqGiro(), palco = $("#eq-palco");
+  $("#enquadrar").classList.toggle("eixo-y", eqY() !== !!g);       // em pé: a tela fica mais estreita
+  palco.classList.toggle("girado", !!g);
+  palco.classList.toggle("sem-recorte", eqSemRecorte());
+  palco.style.aspectRatio = g ? `${d.altura} / ${d.largura}` : `${d.largura} / ${d.altura}`;
+  palco.style.setProperty("--eq-giro", `${g}deg`);
+  eqTamanho();
+}
+function eqTamanho() {     // o <video> girado ocupa o palco: a largura dele é a altura do palco, e vice-versa
+  const palco = $("#eq-palco"), r = palco.getBoundingClientRect();
+  palco.style.setProperty("--eq-w", `${r.width}px`); palco.style.setProperty("--eq-h", `${r.height}px`);
+}
+new ResizeObserver(eqTamanho).observe($("#eq-palco"));
 // o que muda com o recorte, não com o tempo: botões, pontos na linha e o resumo
 function eqTela() {
   const d = EQ.d; if (!d) return;
+  const g = eqGiro(), gd = d.girar || {};
+  eqForma();
+  $("#eq-girar-linha").hidden = eqQuadrado();
+  $$("#eq-girar button").forEach(b => {
+    b.classList.toggle("ativo", +b.dataset.g === (gd.agora || 0));
+    b.hidden = +b.dataset.g === 0 && eq169();       // no 16:9, não girar = ficar de fora: só pelos vídeos em pé
+  });
+  $("#eq-girar-info").textContent = gd.escolha != null ? (gd.escolha === 0 && eq169() ? "(escolha sua: não girar, e assim ela fica fora dos vídeos 16:9)" : "(escolha sua)")
+    : gd.auto ? "(automático: a câmera olhou reto para baixo)" : "(automático: só gira com a câmera reta para baixo)";
+  $("#eq-girar-auto").hidden = gd.escolha == null;
+  // girado, a imagem entra inteira: não há recorte para mexer (no 16:9, nem sem girar)
+  for (const s of ["#eq-modos", "#eq-ajuda", "#eq-marcas", "#eq-auto"]) $(s).hidden = eqSemRecorte();
+  if (eqSemRecorte()) {
+    $("#eq-resumo").textContent = !g ? "agora: não gira, e fica fora dos vídeos 16:9"
+      : `agora: girado ${g > 0 ? "↻" : "↺"} 90°, ${!eqY() ? "a imagem inteira no vídeo em pé" : eq169() ? "a imagem inteira no vídeo 16:9" : "inteiro na faixa"}`;
+    $("#eq-palco").classList.toggle("mira", false);
+    eqQuadro();
+    return;
+  }
   $$("#eq-modos button").forEach(b => b.classList.toggle("ativo", b.dataset.modo === EQ.modo));
   $("#eq-palco").classList.toggle("mira", EQ.modo === "assunto");
   $("#eq-ajuda").textContent = EQ.modo === "assunto"
@@ -102,7 +144,7 @@ function eqQuadro() {
   $("#eq-cursor").style.left = `${Math.max(0, Math.min(1, (t - d.inicio) / (d.fim - d.inicio))) * 100}%`;
   $("#eq-tempo").textContent = `${fmtS(Math.max(0, t - d.inicio))} de ${fmtS(d.fim - d.inicio)}`;
   $("#eq-play").textContent = eqVideo.paused ? "▶ tocar" : "❚❚ pausar";
-  $("#eq-tirar").hidden = eqMarcaAqui() < 0;
+  $("#eq-tirar").hidden = eqSemRecorte() || eqMarcaAqui() < 0;
   if (!eqVideo.paused) EQ.raf = requestAnimationFrame(eqQuadro);
 }
 function eqMarcaAqui() {
@@ -134,7 +176,7 @@ const eqMarcar = marcas => eqGuardar("/api/enquadramento/cena", marcas.length ? 
   const em = ev => { const r = palco.getBoundingClientRect(); return [(ev.clientX - r.left) / r.width, (ev.clientY - r.top) / r.height].map(v => Math.max(0, Math.min(1, v))); };
   let pega = 0;     // distância entre o mouse e o centro do recorte, para ele não pular ao ser pego
   palco.onpointerdown = async ev => {
-    if (!EQ.d || EQ.ocupado || ev.button !== 0) return;
+    if (!EQ.d || EQ.ocupado || ev.button !== 0 || eqSemRecorte()) return;
     ev.preventDefault();
     eqVideo.pause();
     const [x, y] = em(ev);
@@ -180,6 +222,8 @@ function eqTocar() {
 $("#eq-play").onclick = ev => { ev.currentTarget.blur(); eqTocar(); };
 $("#eq-tirar").onclick = () => { const i = eqMarcaAqui(); if (i >= 0) eqMarcar(EQ.d.marcas.filter((_, k) => k !== i)); };
 $("#eq-auto").onclick = () => eqGuardar("/api/enquadramento/cena", { automatico: true }, "");
+$$("#eq-girar button").forEach(b => b.onclick = () => { b.blur(); eqGuardar("/api/enquadramento/girar", { girar: +b.dataset.g }, ""); });
+$("#eq-girar-auto").onclick = () => eqGuardar("/api/enquadramento/girar", { girar: null }, "");
 $$("#eq-modos button").forEach(b => b.onclick = () => { EQ.modo = b.dataset.modo; guardar("enq-modo", EQ.modo); b.blur(); eqTela(); });
 $("#eq-fechar").onclick = () => $("#enquadrar").close();
 $("#enquadrar").addEventListener("keydown", ev => {

@@ -35,6 +35,8 @@ async function api(url, corpo) {
   return j;
 }
 const arq = (rel, v = "") => `/arquivo?pasta=${enc(E.pasta)}&rel=${enc(rel)}&v=${v}`;
+// a miniatura de um take que entra girado 90° (câmera para baixo: dronetools/girar.py), girada pelo servidor
+const girada = (url, g) => url && g ? `${url}&girar=${g}` : url;
 function aviso(msg, tipo = "erro", ms = 6000) {
   const a = $("#aviso"); a.textContent = msg; a.className = tipo === "info" ? "info" : "";
   clearTimeout(aviso.t); aviso.t = setTimeout(() => a.classList.add("oculto"), ms);
@@ -414,7 +416,7 @@ function infoRecorte() {
   const horiz = !recortado(E.formato);
   const n = horiz ? r.horizontais : r.cenas, mat = horiz ? r.duracao_horizontais_s : r.duracao_s;
   const dur = +$("#m-duracao").value;
-  el.innerHTML = `<b>✂ ${esc(r.nome)}</b>: ${n} cena${n === 1 ? "" : "s"}${horiz ? " horizontais" : ""} · ${fmtS(mat)} de material`
+  el.innerHTML = `<b>✂ ${esc(r.nome)}</b>: ${n} cena${n === 1 ? "" : "s"}${horiz ? " que entram no 16:9" : ""} · ${fmtS(mat)} de material`
     + (!n ? ` · <span class="alerta">nenhuma cena pode entrar neste formato</span>`
       : mat < dur ? ` · <span class="alerta">pouco para ${dur} s: ${$("#m-repetir").checked ? "as cenas vão se repetir em outros trechos" : "o vídeo vai sair mais curto, para não repetir cena"}</span>` : "");
 }
@@ -680,13 +682,29 @@ async function carregarVertical() {
   if (!E.voo?.triagem) { vazio(g, "Rode a triagem primeiro."); return; }
   let d;
   try { d = await api(`/api/enquadramento?pasta=${enc(E.pasta)}`); } catch (e) { vazio(g, e.message); return; }
+  const giradas = d.cenas.filter(c => c.girar).length;
   $("#resumo-vertical").textContent = `${d.cenas.length} cenas horizontais · ${d.verticais} já verticais passam direto`
+    + (giradas ? ` · ${giradas} com a câmera para baixo entram giradas, inteiras` : "")
     + (d.tem_plano ? "" : " · ainda não calculado");
   g.innerHTML = "";
   if (!d.cenas.length) { vazio(g, "Nenhuma cena horizontal selecionada."); return; }
   for (const c of d.cenas) {
     const el = document.createElement("div");
     el.className = "cena vert sel";
+    if (c.girar) {   // câmera reta para baixo (ou escolha sua): entra girada e inteira, sem recorte para mover
+      el.classList.add("girada");
+      el.innerHTML = `
+        <div class="quadro" style="background-image:url('${c.img ? girada(arq(c.img), c.girar) : ""}')">
+          <span class="tag">${c.id}</span><span class="nota">${c.nota.toFixed(1)}</span></div>
+        <div class="controles">
+          <div class="linha"><span class="mudo">${curto(c.arquivo)} · ${c.inicio.toFixed(1)}–${c.fim.toFixed(1)}s</span>
+            <span class="manual" title="a câmera olhou reto para baixo: girada 90°, a imagem entra inteira no vídeo em pé">girada ${c.girar > 0 ? "↻" : "↺"} 90°</span></div>
+          <button class="sec mini ajustar">Girar para o outro lado ou recortar…</button>
+        </div>`;
+      $(".ajustar", el).onclick = () => eqAbrir(c.id);
+      g.appendChild(el);
+      continue;
+    }
     let x = c.x ?? 0.5;
     el.innerHTML = `
       <div class="quadro" style="background-image:url('${c.img ? arq(c.img) : ""}')"><div class="janela"></div>
@@ -1157,10 +1175,10 @@ function renderStoryboard() {
     el.className = "sb-plano" + (pl.travado ? " travado" : "") + (sumiu ? " sumiu" : "") + (nunca ? " nunca" : "");
     el.dataset.n = pl.n;
     let pos = "50%", tam = "cover";
-    if (vert && pl.orientacao === "horizontal") { tam = "auto 100%"; pos = `${v.x == null ? 50 : Math.min(100, Math.max(0, (v.x - frac / 2) / (1 - frac) * 100))}% 50%`; }
+    if (vert && pl.orientacao === "horizontal" && !v.girar) { tam = "auto 100%"; pos = `${v.x == null ? 50 : Math.min(100, Math.max(0, (v.x - frac / 2) / (1 - frac) * 100))}% 50%`; }
     el.innerHTML = `
-      <div class="sb-img" ${trio ? `>${tresImagens(vs.map(x => x.img ? arq(x.img) : ""), vs.map(x => x.y))}`
-        : `style="background-image:url('${v.img ? arq(v.img) : ""}');background-size:${tam};background-position:${pos}">`}
+      <div class="sb-img" ${trio ? `>${tresImagens(vs.map(x => x.img ? girada(arq(x.img), x.girar) : ""), vs.map(x => x.y))}`
+        : `style="background-image:url('${v.img ? girada(arq(v.img), v.girar) : ""}');background-size:${tam};background-position:${pos}">`}
         <span class="tag">${String(pl.n).padStart(2, "0")}</span>
         ${(pl.papel || (k === 0 ? "gancho" : "")) ? `<span class="papel ${pl.papel || "gancho"}" title="${PAPEIS[pl.papel || "gancho"] || ""}">${pl.papel || "gancho"}</span>` : ""}
         ${(pl.fator ?? 1) < 0.999 ? `<span class="lenta" title="câmera lenta">${(+pl.fator).toFixed(2).replace(".", ",")}x</span>` : ""}
@@ -1170,7 +1188,7 @@ function renderStoryboard() {
       </div>
       <div class="sb-info">${trio ? `<b>3 takes</b> <span class="mudo">${nomesTrio(pl)}</span>`
         : `<b>${pl.cena}</b> <span class="mudo">${esc(v.curto || curto(pl.arquivo))}${v.manobra ? " · " + esc(v.manobra) : ""}</span>`}
-        <div class="mudo">${fmtS(pl.dur_saida)}${trio ? "" : ` · nota ${(+pl.nota).toFixed(1)}`}${pl.rampa > 1 ? " · rampa" : ""}${pl.zoom ? " · zoom" : ""}${pl.giro || pl.faixas?.some(q => q.giro) ? " · nivelado" : ""}${cor ? ` · <span title="${esc(pv("ccResumo", cor) || "")}">cor própria</span>` : ""}${sumiu ? " · cena saiu da triagem" : ""}${nunca ? " · marcada ⛔" : ""}</div>${linhaLegenda(pl, v)}</div>`;
+        <div class="mudo">${fmtS(pl.dur_saida)}${trio ? "" : ` · nota ${(+pl.nota).toFixed(1)}`}${pl.rampa > 1 ? " · rampa" : ""}${pl.zoom ? " · zoom" : ""}${pl.giro || pl.faixas?.some(q => q.giro) ? " · nivelado" : ""}${vs.some(x => x.girar) ? ` · <span title="a câmera olhou reto para baixo: entra girado 90°, inteiro${vert ? ", em vez de recortado" : ""} (Enquadrar… muda)">girado</span>` : ""}${cor ? ` · <span title="${esc(pv("ccResumo", cor) || "")}">cor própria</span>` : ""}${sumiu ? " · cena saiu da triagem" : ""}${nunca ? " · marcada ⛔" : ""}${vs.some(x => x.fora) ? ` · <span class="alerta" title="cena vertical que você mandou não girar (Enquadrar…): no 16:9 ela sairia recortada">não entra no 16:9: troque</span>` : ""}</div>${linhaLegenda(pl, v)}</div>`;
     arrastavel(el, $(".sb-img", el), pl.n, () => { pv("pvSelecionar", pl.n); pv("pvIrPlano", pl.n); });
     if (typeof PV !== "undefined") el.classList.toggle("sel", PV.sel === pl.n);
     box.appendChild(el);
@@ -1306,7 +1324,8 @@ async function infoTakes() {
     el.innerHTML = `${r.takes} take${r.takes > 1 ? "s" : ""} · ${fmtMin(r.duracao_s)} · ~${gb(r.gb)} GB · ${gb(r.livre_gb)} GB livres no disco de destino`
       + (r.gb > r.livre_gb - r.reserva_gb ? ` · <span class="alerta">não cabe: escolha outra pasta em "Salvar em", outra qualidade, ou um recorte com menos cenas</span>` : "")
       + (r.sem_video ? ` · <span class="alerta">${r.sem_video} vídeo${r.sem_video > 1 ? "s não estão" : " não está"} mais na pasta do voo: as cenas ficam de fora</span>` : "")
-      + `<br>${original ? "Look, LUT, ajustes de cor e recorte 9:16 não entram." : `Cor: ${esc($("#cor-nome").textContent)}.`}`;
+      + `<br>${original ? "Look, LUT, ajustes de cor e recorte 9:16 não entram." : `Cor: ${esc($("#cor-nome").textContent)}.`}`
+      + (original && $("#k-formato").value === "horizontal" ? " Os verticais com a câmera para baixo só entram girados em 4K ou 1080p." : "");
   } catch (e) { if (pedido === infoTakes.n) el.textContent = e.message; }
 }
 $("#bt-takes").onclick = async () => {

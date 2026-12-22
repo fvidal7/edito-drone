@@ -18,7 +18,7 @@ import shutil
 from datetime import datetime
 from pathlib import Path
 
-from . import cor, melhores, midia, projeto, vista
+from . import cor, girar, melhores, midia, projeto, vista
 
 ARQ = "recorte.json"
 
@@ -149,15 +149,16 @@ def alterar(doc: dict, cenas: list[dict], ids: list[str], incluir: bool) -> dict
 
 
 def resumo(doc: dict, cenas: list[dict]) -> dict:
-    """O que a interface mostra de um recorte: nome, cenas atuais e quanto material bom elas somam."""
+    """O que a interface mostra de um recorte: nome, cenas atuais e quanto material bom elas somam ("horizontais": as
+    que entram no 16:9, contando as verticais que giram; ver montagem.marcar_giros)."""
     cs = cenas_do_recorte(doc, cenas)
     validas = [c for c in cs if not c.get("nunca")]
     return {"recorte": doc["recorte"], "nome": doc.get("nome") or doc["recorte"], "ids": [c["id"] for c in cs],
             "cenas": len(validas), "nunca": len(cs) - len(validas),
-            "horizontais": sum(1 for c in validas if c["orientacao"] == "horizontal"),
+            "horizontais": sum(1 for c in validas if c["orientacao"] == "horizontal" or girar.vira(c)),
             "duracao_s": round(sum(float(c["duracao"]) for c in validas), 1),
             "duracao_horizontais_s": round(sum(float(c["duracao"]) for c in validas
-                                               if c["orientacao"] == "horizontal"), 1)}
+                                               if c["orientacao"] == "horizontal" or girar.vira(c)), 1)}
 
 
 def sugestoes(pasta: Path, cenas: list[dict]) -> list[dict]:

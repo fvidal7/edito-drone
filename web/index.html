@@ -399,7 +399,7 @@
         <select id="k-formato">
           <option value="original">cada um na sua orientação</option>
           <option value="vertical">tudo 9:16 (Reels)</option>
-          <option value="horizontal">só horizontais 16:9</option>
+          <option value="horizontal">tudo 16:9 (verticais para baixo, girados)</option>
         </select></label>
       <label>Cenas<select id="k-recorte" class="sel-recorte"></select></label>
       <label>Nome dos arquivos<input id="k-nome" maxlength="60"></label>
@@ -563,6 +563,12 @@
   <div class="ed-ctl">
     <span class="segmentos" id="eq-modos"><button data-modo="assunto">Seguir um assunto</button><button data-modo="mao">Marcar à mão</button></span>
     <span id="eq-ajuda" class="mudo"></span>
+  </div>
+  <div class="ed-ctl" id="eq-girar-linha">
+    <span class="mudo">Girar 90°:</span>
+    <span class="segmentos" id="eq-girar"><button data-g="-90" title="girar para a esquerda">↺ anti-horário</button><button data-g="90" title="girar para a direita">↻ horário</button><button data-g="0">não girar</button></span>
+    <span id="eq-girar-info" class="mudo"></span>
+    <button id="eq-girar-auto" class="sec mini" title="gira só se a câmera olhou reto para baixo (pela telemetria)">Automático</button>
   </div>
   <div id="eq-palco" class="eq-palco">
     <video id="eq-video" muted playsinline preload="auto"></video>

@@ -7,13 +7,16 @@ uma com a sua cena, trecho, nível e cor. Aqui ficam as contas simples; escolher
 Um take 16:9 entra quase inteiro num terço de 9:16 (1080x640): perde só uns 5% da largura. De um take vertical aparece
 uma tira da altura, na largura toda: um terço do quadro, sem perder nitidez no 4K. A tira é a do meio, até alguém escolher
 outra no "Enquadrar…" da faixa; isso vale para a cena, em todos os vídeos, e fica em _edicao/vertical/enquadramento.json,
-com o mesmo formato do recorte das cenas horizontais ("x" ou "pontos" ali é o centro da tira na altura). Os horizontais
+com o mesmo formato do recorte das cenas horizontais ("x" ou "pontos" ali é o centro da tira na altura). Um vertical
+com a câmera reta para baixo não perde nada: entra girado 90°, inteiro, como um horizontal (girar.py). Os horizontais
 entram antes, e um vertical em que a imagem sobe ou desce depressa só se não houver outro jeito: ela atravessaria a
 faixa num instante.
 """
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
+
+from . import girar
 
 QUANTAS = 3
 MEIO = 1                                   # a posição da cena do próprio plano
@@ -42,9 +45,9 @@ def corre_na_altura(c: dict) -> bool:
 
 
 def cabe(c: dict) -> bool:
-    """A cena fica bem numa faixa: a horizontal entra quase inteira; da vertical, que aparece só numa tira da altura, a
-    imagem não pode correr para cima ou para baixo."""
-    return c.get("orientacao") != "vertical" or not corre_na_altura(c)
+    """A cena fica bem numa faixa: a horizontal entra quase inteira, e a vertical com a câmera para baixo também, girada
+    (girar.py); da outra vertical, que aparece só numa tira da altura, a imagem não pode correr para cima ou para baixo."""
+    return c.get("orientacao") != "vertical" or girar.vira(c) or not corre_na_altura(c)
 
 
 def janela(w: int, h: int, W: int, H: int) -> float:

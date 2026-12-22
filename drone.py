@@ -495,7 +495,8 @@ def main(argv: list[str] | None = None) -> int:
     k = sub.add_parser("takes", help="takes soltos tratados (cor + enquadramento), um arquivo por cena")
     k.add_argument("pasta", help="pasta do voo (já triada)")
     k.add_argument("--formato", choices=("original", "vertical", "horizontal"), default="original",
-                   help="original: cada take na sua orientação; vertical: tudo 9:16; horizontal: só 16:9")
+                   help="original: cada take na sua orientação; vertical: tudo 9:16; horizontal: tudo 16:9 (os verticais "
+                        "com a câmera reta para baixo entram girados, exceto na qualidade original)")
     k.add_argument("--cenas", help="ids separados por vírgula (padrão: todas as selecionadas)")
     k.add_argument("--qualidade", choices=("original", "4k", "1080"), default="1080",
                    help="original: copia o trecho do arquivo do drone, sem recodificar e sem look; 4k: com cor, em H.265 "

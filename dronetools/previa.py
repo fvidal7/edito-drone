@@ -2,7 +2,7 @@
 ordem, com a música por cima, sem renderizar nada (web/previa.js).
 
 Tudo sai das mesmas funções e números do render (montagem.renderizar_montagem): o trecho de cada take, a
-velocidade (câmera lenta, conform, speed ramp), o recorte 9:16 que anda com a cena, o título, as legendas, a marca
+velocidade (câmera lenta, conform, speed ramp), o recorte 9:16 que anda com a cena (ou o take girado), o título, as legendas, a marca
 d'água e o escurecimento do fim. A cor vai como uma tabela 3D por plano, feita passando uma imagem com todas as cores pela
 própria `cor.cadeia_cor` (brilho e balanço de branco do plano, ajuste da cena, LUT e look); o escurecimento das bordas do look
 dramático depende da posição no quadro e é aplicado à parte pela página. As vinhetas de abertura e encerramento
@@ -20,7 +20,8 @@ from pathlib import Path
 
 import numpy as np
 
-from . import config, cor, faixas, hiperlapse, legenda, marca, midia, montagem, proxy, revisao, ritmo, titulo, tracado, vertical
+from . import (config, cor, faixas, girar, hiperlapse, legenda, marca, midia, montagem, proxy, revisao, ritmo, titulo, tracado,
+               vertical)
 
 TAM_TABELA = 25           # pontos por canal da tabela de cor (25³ ≈ 15 mil cores: 0,1 s para gerar)
 
@@ -261,7 +262,9 @@ def montar(pasta: Path, doc: dict, trat: cor.Tratamento | None, titulo_txt: str 
     pecas, arquivos = [], []
 
     def peca(p: montagem.Plano, trat_p: cor.Tratamento | None, pv: dict | None, junto: bool = False) -> dict:
-        info = midia.probe(midia.caminho_take(pasta, p.arquivo))
+        # o take que entra girado (girar.py): largura e altura já giradas; quem desenha gira o quadro da versão leve
+        g = (pv or {}).get("girado") or 0
+        info = girar.info_girada(midia.probe(midia.caminho_take(pasta, p.arquivo)), g)
         arquivos.append(p.arquivo)
         px = proxy.pronto(pasta, p.arquivo)
         if px:
@@ -273,7 +276,7 @@ def montar(pasta: Path, doc: dict, trat: cor.Tratamento | None, titulo_txt: str 
             "fator": p.fator, "rampa": p.rampa, "zoom": p.zoom, "giro": p.giro, "papel": p.papel, "travado": p.travado,
             "orientacao": p.orientacao, "largura": info.largura_exib, "altura": info.altura_exib,
             "dur_arquivo": round(info.duracao, 3),
-            "recorte": _recorte_junto(info, pv, p) if junto else _recorte(fmt, info, pv, p),
+            "recorte": {**(_recorte_junto(info, pv, p) if junto else _recorte(fmt, info, pv, p)), **({"girar": g} if g else {})},
             "cor": TABELAS.chave(trat_p, p.gama, p.wb), "vinheta": round(cor.vinheta_de(trat_p), 4),
             "proxy": {"rel": _rel(pasta, px), "v": int(px.stat().st_mtime)} if px else None,
         }

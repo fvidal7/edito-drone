@@ -670,6 +670,7 @@ def _componentes(dados: dict, s: dict, a: int, b: int, pesos: dict) -> tuple[dic
             "giro_graus_s": round(float(np.mean(np.abs(tl["giro"][sl]))), 1),
             "angular_graus_s": round(float(np.mean(tl["angular"][sl])), 1),
             "gimbal_graus": round(float(np.mean(tl["gimbal"][sl])), 0),
+            "gimbal_max": round(float(np.max(tl["gimbal"][sl])), 0),   # o mais levantado: reto para baixo? (girar.py)
             "kelvin": round(float(np.median(tl["kelvin"][sl])), 0),
             "iso": round(float(np.max(tl["iso"][sl])), 0),
         })

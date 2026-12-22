@@ -23,7 +23,7 @@ cenas, a edição à mão e, por último, o movimento e o enquadramento.
 | 6. Hiperlapse (pedida depois) | As pastas de fotos do hiperlapse viram takes estáveis, prontos para a montagem | 1–2 |
 | 7. Looks (pedida depois) | Galeria com quadros do seu voo, looks suaves e exagerados, e um criador para fazer os seus | 1–2 |
 | 8. Cor por cena (pedida depois) | Acertar luz, cor e look de uma cena só, vendo o resultado ao lado | 1 |
-| 10. Três takes na mesma cena (pedida depois) | No vídeo vertical, três takes tocando juntos, um em cada terço da tela; os horizontais antes, e de um vertical aparece uma tira da altura | 1 + 1 |
+| 10. Três takes na mesma cena (pedida depois) | No vídeo vertical, três takes tocando juntos, um em cada terço da tela, nos planos mais longos; os horizontais antes, e de um vertical aparece uma tira da altura. Take com a câmera para baixo entra girado, inteiro | 1 + 1 + 1 |
 
 São 8 a 12 sessões no total. Uma sessão é uma conversa de trabalho como as que fizeram as Fases A a E, mais o seu
 teste num vídeo de verdade. É estimativa: as Etapas 2 e 4 têm mais tela do que qualquer fase anterior.
@@ -569,6 +569,45 @@ altura, ela passaria voando. A lista de troca o marca como "corre na faixa".
 | 5 storyboards com 2 a 4 cenas triplas | 8 de 54 takes verticais, só onde faltou horizontal livre; nenhuma cena repetida |
 | Plano de 3,1 s com dois verticais (um com a tira escolhida à mão), em 1080x1920 | 9 s para gerar; o ffmpeg usou no máximo 0,72 GB |
 | Prévia ao vivo contra o vídeo gerado, por faixa | nenhum deslocamento da tira; 3 níveis de diferença com os dois desfocados |
+
+**10.5 Take para baixo entra girado; 3 takes nos planos longos** (pedida em 21/12/2026). Um take com a câmera reta
+para baixo não tem horizonte: girado 90°, fica tão certo quanto gravado. Num vídeo 9:16 ou 4:5, o horizontal assim entra
+girado e inteiro, em vez do recorte de um terço da largura; numa faixa de 3 takes juntos, o vertical entra deitado e
+inteiro, em vez da tira de um terço da altura. Quem diz que estava para baixo é o gimbal: o mais levantado da cena
+(`gimbal_max`, novo na triagem) até -80°, ou a média até -87° nas triagens de antes. Nos voos medidos, os top-down ficam em
+-90° do começo ao fim, e os oblíquos, entre -54° e -76°. O lado é o que faz a imagem andar para a direita ou para cima;
+parado, anti-horário. Em **Enquadrar…** dá para trocar o lado, girar outra cena ou não girar; a escolha fica em
+`enquadramento.json` (campo `girar`) e vale para a cena em todos os vídeos. Na lista de troca, "entra girada".
+
+A cena com 3 takes, montada pelo programa, vai para os planos mais longos: só concorrem os que têm pelo menos 85% da
+duração do maior plano livre, e entre eles valem o drop, a distância das outras e o take horizontal (ou que entra
+girado). Antes, nos storyboards dele, ela caía no 2º a 4º plano mais longo (4,4 s com um de 7,9 s livre).
+
+**Feito (21/12/2026), conferido numa cópia de `melhores takes`.**
+
+| Medida | Resultado |
+|---|---|
+| Take horizontal para baixo (`saquarema 009`) em 1080x1920, contra o original girado e reduzido | 1,6 a 2 níveis de diferença (girado para o outro lado: 40); 3 s para gerar; o ffmpeg usou no máximo 0,73 GB |
+| Plano com dois verticais para baixo deitados nas faixas (`Paraty 035` e `056`) | 4 a 9,6 níveis por faixa (para o outro lado: 41 a 46); 10 s; no máximo 0,97 GB |
+| Prévia ao vivo contra o vídeo gerado | correlação de 0,98 a 0,998 por faixa e na tela inteira girada com zoom lento, sem deslocamento |
+| 5 versões com as opções do storyboard dele (45 s, Bitter Sweet Symphony) | cena tripla no plano mais longo em 4, no 3º na outra (antes: sempre o 4º) |
+| Sem pedir cenas triplas: planejamento, 16 casos (4 formatos, 2 durações, 2 versões) | idêntico ao de antes |
+
+- Testes em `tests/test_girar.py`.
+
+**No 16:9 também** (pedido em 21/12/2026, depois de ver o resultado). O vídeo do YouTube só aceitava cenas horizontais;
+agora a vertical com a câmera para baixo entra deitada e inteira, no storyboard, na lista de troca, na prévia e nos takes
+soltos em "tudo 16:9" (em 4K ou 1080p; a qualidade original só copia, e copiar não gira). Em **Enquadrar…**, no 16:9, só
+os dois lados: "não girar" ali tiraria a cena do vídeo. Se você escolher não girar num vídeo em pé e a cena já estiver
+num storyboard 16:9, o card avisa "não entra no 16:9: troque".
+
+| Medida (cópia de `melhores takes`) | Resultado |
+|---|---|
+| Storyboard 16:9 de 45 s | 6 cenas em vez de 4: as duas verticais para baixo de Paraty entram giradas |
+| `Paraty 035` girada em 1920x1080, contra o original girado | 9 níveis (para o outro lado: 43); alinhando 3 quadros, 0,7 a 0,9. O mesmo deslocamento aparece sem girar (no 9:16, onde a vertical passa direto): vem da leitura do arquivo, não do giro |
+| A mesma em 3840x2160 | 11 s para gerar; o ffmpeg chegou a 1,77 GB com o libx264 da conferência (o app usa o encoder da placa, que gasta menos) |
+| Prévia ao vivo contra o vídeo gerado | correlação de 0,995 com 5 px de diferença no sentido do voo (2 quadros); girada para o outro lado, -0,26 |
+| Takes soltos "tudo 16:9" | 6 takes em 1080p; 4 na qualidade original |
 
 ## Depois: Fases G e H
 

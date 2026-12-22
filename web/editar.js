@@ -1,7 +1,7 @@
 // Edito Drone — editar o storyboard (Etapa 4): o painel do plano selecionado (trecho, batidas, dividir, inserir,
 // tirar, legenda), desfazer e refazer, e os atalhos do teclado. Numa cena com 3 takes juntos, o painel mexe num take de
 // cada vez: PV.faixa (0 em cima, 1 no meio, 2 embaixo).
-// Usa de app.js: $, $$, E, aviso, fmtS, pv, editarPlano, proibirDoPlano, sincronizarCena, miniatura, recortado, aceitaTrios, nomesTrio; de
+// Usa de app.js: $, $$, E, aviso, fmtS, pv, editarPlano, proibirDoPlano, sincronizarCena, miniatura, girada, recortado, aceitaTrios, nomesTrio; de
 // previa.js: PV, pvIr, pvIrPlano, pvSelecionar, pvTocar, pvTempo; de enquadrar.js: eqAbrir; de corcena.js: ccPainel, ccGuardar.
 
 const PASSO_TRECHO = 0.5;
@@ -30,10 +30,12 @@ function edPainel(pl) {
   bt("menos").disabled = bt("dividir").disabled = bt("inserir").disabled = pl.batidas < 2;
   bt("tirar").disabled = E.sb.plano.planos.length < 2;
   bt("juntar").hidden = trio || !aceitaTrios(E.formato);
-  // num vertical de uma faixa, o Enquadrar escolhe a tira da altura que aparece
-  bt("enquadrar").hidden = v.sumiu || !recortado(E.formato) || (trio ? q.orientacao !== "vertical" : pl.orientacao !== "horizontal");
-  bt("enquadrar").title = trio ? "que parte da altura deste take vertical aparece na faixa (vale para a cena, em todos os vídeos)"
-    : "escolher à mão a parte da imagem que aparece no vídeo em pé (vale para a cena, em todos os vídeos)";
+  // num vertical de uma faixa, o Enquadrar escolhe a tira da altura que aparece; no 16:9, para que lado o vertical gira
+  bt("enquadrar").hidden = v.sumiu || (!recortado(E.formato) ? pl.orientacao !== "vertical"
+    : trio ? q.orientacao !== "vertical" : pl.orientacao !== "horizontal");
+  bt("enquadrar").title = trio ? "que parte da altura deste take vertical aparece na faixa, ou girá-lo 90° para entrar inteiro (vale para a cena, em todos os vídeos)"
+    : !recortado(E.formato) ? "para que lado este take vertical gira para entrar inteiro no 16:9 (vale para a cena, em todos os vídeos)"
+    : "escolher à mão a parte da imagem que aparece no vídeo em pé, ou girar o take 90° para entrar inteiro (vale para a cena, em todos os vídeos)";
   $("#l-pn-zoom").hidden = trio;
   edFaixas(pl);
   edZoom(pl); edNivel(q);
@@ -49,7 +51,7 @@ function edFaixas(pl) {
   const tres = $("#pn-tres"), q = takeDe(pl), v = vistoDe(q);
   tres.innerHTML = [0, 1, 2].map(i => {
     const x = takeDe(pl, i), vx = vistoDe(x);
-    return `<button data-k="${i}" class="${i === k ? "ativo" : ""}" title="o take ${FAIXAS[i]}" style="${vx.img ? `background-image:url('${arq(vx.img)}')` : ""}${vx.y != null ? `;background-position:50% ${vx.y}%` : ""}"><span>${x.cena}</span>${vx.nunca ? "<em>⛔</em>" : ""}</button>`;
+    return `<button data-k="${i}" class="${i === k ? "ativo" : ""}" title="o take ${FAIXAS[i]}${vx.girar ? " (girado 90°)" : ""}" style="${vx.img ? `background-image:url('${girada(arq(vx.img), vx.girar)}')` : ""}${vx.y != null ? `;background-position:50% ${vx.y}%` : ""}"><span>${x.cena}</span>${vx.nunca ? "<em>⛔</em>" : ""}</button>`;
   }).join("");
   $$("button", tres).forEach(b => b.onclick = () => edFaixa(+b.dataset.k));
   $("#pn-faixa-nome").textContent = `o ${FAIXAS[k]}, ${q.cena}${v.manobra ? ` · ${v.manobra}` : ""}${v.sumiu ? " · cena saiu da triagem" : ""}${v.nunca ? " · marcada ⛔" : ""}`;
