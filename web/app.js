@@ -21,7 +21,7 @@ const E = {
 };
 
 const NOMES = { triagem: "Triagem", cor: "Comparando cores", vertical: "Enquadramento 9:16",
-  reels: "Gerando Reels", youtube: "Gerando vídeo do YouTube", takes: "Exportando takes", tracado: "Filme do traçado", ilusao: "Ilusão" };
+  reels: "Gerando Reels", youtube: "Gerando vídeo do YouTube", takes: "Exportando takes", tracado: "Filme do traçado", ilusao: "Ilusão", pixel: "Pixel art" };
 
 // ------------------------------------------------------------------ utilidades
 async function api(url, corpo) {
@@ -131,6 +131,7 @@ async function carregarVoo() {
   if ($("#aba-takes").classList.contains("ativa")) infoTakes();
   if ($("#aba-tracado").classList.contains("ativa")) pv("carregarTracado");
   if ($("#aba-ilusoes").classList.contains("ativa")) pv("carregarIlusoes");
+  if ($("#aba-pixel").classList.contains("ativa")) pv("carregarPixel");
 }
 function infoVoo() {
   const t = E.voo?.triagem;
@@ -189,6 +190,7 @@ $$("#passos button").forEach(b => b.onclick = () => {
   if (b.dataset.aba === "takes") infoTakes();
   if (b.dataset.aba === "tracado") pv("carregarTracado");
   if (b.dataset.aba === "ilusoes") pv("carregarIlusoes");
+  if (b.dataset.aba === "pixel") pv("carregarPixel");
   if (b.dataset.aba === "config") carregarConfig();
 });
 

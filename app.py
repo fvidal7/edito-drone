@@ -217,7 +217,7 @@ def _proxies_depois_da_triagem(pasta: Path) -> None:
     except Exception:  # noqa: BLE001 — a fila é um extra: nunca derruba a tarefa
         traceback.print_exc()
 
-COMANDOS = {"triagem", "cor", "vertical", "reels", "youtube", "takes", "tracado", "ilusao"}
+COMANDOS = {"triagem", "cor", "vertical", "reels", "youtube", "takes", "tracado", "ilusao", "pixel"}
 
 
 def _montar_args(comando: str, o: dict) -> list[str]:
@@ -339,6 +339,12 @@ def _montar_args(comando: str, o: dict) -> list[str]:
             a.append("--sem-marca")
         if o.get("normalizar") is False:
             a.append("--sem-normalizar")
+    if comando == "pixel":
+        a.extend(["--cena", str(o.get("cena") or abort(400, "cena não informada"))])
+        if o.get("marca") is False:
+            a.append("--sem-marca")
+        if o.get("gif") is False:
+            a.append("--sem-gif")
     if comando in ("vertical", "takes") and o.get("cenas"):
         a.extend(["--cenas", ",".join(o["cenas"])])
     return a
@@ -1606,6 +1612,111 @@ def api_ilusoes_amostra():
     return Response(dados, mimetype=tipo, headers={"Cache-Control": "no-store"})
 
 
+# --------------------------------------------------------------------------- pixel art animada
+
+def _obra(pasta: Path, d: dict) -> dict:
+    """O que a tela precisa saber de uma cena em pixel art."""
+    from dronetools.pixel import obras
+
+    mini = obras.arq_mini(pasta, d["id"])
+    prontas = []
+    for f in obras.feitas(d):
+        arq = Path(f["arquivo"])
+        prontas.append({"nome": arq.name, "rel": _rel(pasta, arq), "mtime": arq.stat().st_mtime,
+                        "gif": _rel(pasta, Path(f["gif"])) if f["gif"] else None, "quando": f["quando"]})
+    return {**{k: d[k] for k in ("id", "nome", "arquivo", "t", "marcas", "ajustes", "mexido")}, "prontas": prontas,
+            "mini": {"rel": _rel(pasta, mini), "mtime": mini.stat().st_mtime} if mini.is_file() else None}
+
+
+def _pixel(acao):
+    """Roda `acao` com os erros do módulo virando mensagem na tela."""
+    try:
+        return acao()
+    except midia.ErroMidia as e:
+        abort(422, str(e))
+    except (TypeError, ValueError) as e:
+        abort(400, f"pedido inválido: {e}")
+    except PermissionError:
+        abort(409, "o arquivo está aberto em outro programa: feche e tente de novo")
+
+
+@app.get("/api/pixel")
+def api_pixel():
+    """As cenas em pixel art do voo, os takes que podem virar uma (os vistos de cima primeiro) e o que dá para marcar."""
+    from dronetools import girar
+    from dronetools.pixel import base, marcas, obras
+
+    pasta = _pasta(request.args.get("pasta"))
+    cenas: dict[str, list[dict]] = {}
+    for c in (projeto.ler_triagem(pasta) or {}).get("cenas", []):
+        cenas.setdefault(c["arquivo"], []).append(c)
+    takes = []
+    for v in midia.listar_videos(pasta):
+        cs = [c for c in cenas.get(v.name, []) if girar.para_baixo(c)]
+        c = max(cs or cenas.get(v.name, []), key=lambda c: float(c.get("nota") or 0), default=None)
+        takes.append({"arquivo": v.name, "de_cima": bool(cs) if cenas.get(v.name) else None, "t": round((c["inicio"] + c["fim"]) / 2, 2) if c else None})
+    takes.sort(key=lambda k: not k["de_cima"])
+    return jsonify({"cenas": [_obra(pasta, d) for d in obras.listar(pasta)], "takes": takes, "tipos": marcas.TIPOS, "ajustes": marcas.AJUSTES,
+                    "grade": [base.W, base.H], "quadros": marcas.QUADROS, "fps": base.FPS})
+
+
+@app.get("/api/pixel/take")
+def api_pixel_take():
+    """Duração e formato de um take, para escolher o instante."""
+    pasta = _pasta(request.args.get("pasta"))
+    i = _pixel(lambda: midia.probe(midia.caminho_take(pasta, Path(request.args.get("arquivo", "")).name)))
+    return jsonify({"duracao": round(i.duracao, 2), "largura": i.largura_exib, "altura": i.altura_exib})
+
+
+@app.post("/api/pixel/criar")
+def api_pixel_criar():
+    from dronetools.pixel import obras
+
+    d = request.get_json() or {}
+    pasta = _pasta(d.get("pasta"))
+    doc = _pixel(lambda: obras.criar(pasta, Path(str(d.get("arquivo") or "")).name, float(d.get("t") or 0), int(d.get("girar") or 0),
+                                     float(0.5 if d.get("x") is None else d["x"]), str(d.get("nome") or "")))
+    return jsonify(_obra(pasta, doc))
+
+
+@app.post("/api/pixel/salvar")
+def api_pixel_salvar():
+    from dronetools.pixel import obras
+
+    d = request.get_json() or {}
+    pasta = _pasta(d.get("pasta"))
+    return jsonify(_obra(pasta, _pixel(lambda: obras.salvar(pasta, str(d.get("id")), {k: d[k] for k in ("marcas", "ajustes", "nome") if k in d}))))
+
+
+@app.post("/api/pixel/apagar")
+def api_pixel_apagar():
+    from dronetools.pixel import obras
+
+    d = request.get_json() or {}
+    pasta = _pasta(d.get("pasta"))
+    _pixel(lambda: obras.apagar(pasta, str(d.get("id"))))
+    return jsonify({"ok": True})
+
+
+@app.get("/api/pixel/foto")
+def api_pixel_foto():
+    from dronetools.pixel import obras
+
+    pasta = _pasta(request.args.get("pasta"))
+    return send_file(_pixel(lambda: obras.foto(pasta, obras.ler(pasta, request.args.get("id", "")))), mimetype="image/jpeg", max_age=0)
+
+
+@app.post("/api/pixel/amostra")
+def api_pixel_amostra():
+    """Quadros do loop com as marcas da tela (ainda não guardadas), no tamanho da grade: PNG, um embaixo do outro."""
+    from dronetools.pixel import obras
+
+    d = request.get_json() or {}
+    pasta = _pasta(d.get("pasta"))
+    dados = _pixel(lambda: obras.amostra(pasta, str(d.get("id")), d.get("marcas"), d.get("ajustes"), int(d.get("n") or 0), int(d.get("quantos") or 1)))
+    return Response(dados, mimetype="image/png", headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/espaco")
 def api_espaco():
     """O que a _saida do voo ocupa, por tipo, e quanto os itens escolhidos liberam."""
@@ -1930,6 +2041,13 @@ def api_abrir():
         from dronetools import soltas
 
         alvo = midia.PASTA_FINAIS / soltas.PASTA
+        alvo.mkdir(parents=True, exist_ok=True)
+        os.startfile(alvo)
+        return jsonify({"ok": True})
+    if d.get("rel") == "pixel":
+        from dronetools.pixel import obras
+
+        alvo = midia.PASTA_FINAIS / obras.PASTA
         alvo.mkdir(parents=True, exist_ok=True)
         os.startfile(alvo)
         return jsonify({"ok": True})

@@ -151,6 +151,19 @@ movimento** faz uma versão rápida; **Exportar vídeo** faz a final, na pasta `
 
 As duas primeiras precisam de cenas em que o céu apareça; onde ele é pouco, a conferência avisa.
 
+**Pixel art.** Um quadro do voo vira uma cena de videogame em movimento: 12 s em pé (9:16), em loop perfeito e sem som.
+Funciona com a câmera olhando reto para baixo; esses takes aparecem primeiro na lista quando o voo já foi triado.
+1. Escolha o take, o momento e o enquadre (recortado em pé ou girado inteiro) e clique em **Usar este quadro**.
+2. Marque o que há na foto. Comece pela **água** e depois a **areia**, passando um pouco por cima dela: o que é marcado depois
+   cobre o que veio antes. **Áreas** (areia, mata, grama, rua, telhado…) são contornadas com cliques ou desenhando sem
+   soltar; **linhas** (píer, trilha) vão ponto a ponto; **objetos** (barcos, caiaques, carros, pessoas, árvores,
+   guarda-sóis, garças) entram com um clique ou arrastando. O que ficar sem marca vira a própria foto em poucas cores.
+3. A cena aparece ao lado a cada marca. As cores e a direção das ondas saem da foto; dá para trocar a cor de cada coisa e
+   deixar a água mais viva ou mais clara. Se uma espuma ou sombra estragar a cor da água, use **Ignorar na água**.
+4. **Ver em movimento** toca o loop, e **Exportar** grava o MP4 (1080x1920) e o GIF na pasta `pixel art` dos vídeos prontos.
+
+As cenas ficam guardadas no voo, e a Ctrl+Z desfaz. Roda do mouse aproxima a foto; arrastar o fundo anda nela.
+
 **Desfazer e atalhos.** **Ctrl+Z** e **Ctrl+Y** (ou os botões) voltam e refazem as últimas 50 edições do storyboard,
 inclusive montar de novo e a marca ⛔ posta por ali, mesmo depois de fechar o programa. Cada formato e cada recorte tem o
 seu histórico. **Espaço** toca, **← →** mudam de plano, **+ −** mudam as batidas, **T** trava, **Del** tira e **?**
@@ -257,6 +270,8 @@ $mus = "C:\...\musica.mp3"
 # ilusões para posts soltos: sem --cenas, lista as combinações sugeridas (tipos: ceu, virada, espelho, planeta)
 .venv\Scripts\python drone.py ilusao  $voo
 .venv\Scripts\python drone.py ilusao  $voo --tipo virada --cenas c012,c047 --duracao 6 --look natural
+# pixel art: exporta uma cena marcada na aba (sem --cena, lista as do voo); --sem-gif, --sem-marca
+.venv\Scripts\python drone.py pixel   $voo --cena 14431c1e177d
 # biblioteca Melhores takes: guardar cenas do voo; sem nada, lista o que há nela
 .venv\Scripts\python drone.py melhores $voo --cenas c012,c047
 .venv\Scripts\python drone.py melhores
@@ -380,6 +395,7 @@ O que só você pode refazer. Se mover ou copiar o voo, leve esta pasta junto.
 | `cor_cenas.json` | a cor própria de cada cena: ajustes, look e força (só as que você mudou) |
 | `takes.json` | os takes soltos já exportados e para onde foram (para só refazer o que mudou) |
 | `ilusoes.json` | as ilusões já exportadas: cenas, trechos e ajustes de cada uma |
+| `pixel\` | cada cena em pixel art: o quadro de onde veio, o que você marcou e o que já foi exportado |
 | `melhores.json`, `telemetria\` | só na biblioteca Melhores takes: de que voo e cena veio cada take, e os dados de voo dele |
 | `hiperlapse.json` | duração, estabilizar e tirar a cintilação de cada hiperlapse do voo |
 
@@ -396,6 +412,7 @@ antigas do programa.
 | `cache_planos\` | planos já renderizados, reaproveitados quando nada mudou (até ~3 GB; os mais antigos saem primeiro) |
 | `reels\<musica>\`, `youtube\<musica>\` | folha do storyboard de cada versão e o quadro da capa (`capa_base.jpg` e `capa_normal.jpg`, para ligar e desligar a linha azul); `clipes\` com os planos soltos para o CapCut, só se ligados nas Configurações |
 | `planos\` | prévia rápida de cada formato (`reels_previa.mp4`) e da aba Ilusões (`ilusao_previa.mp4`) |
+| `pixel\` | o quadro e a miniatura de cada cena em pixel art, refeitos do take |
 | `recortes\<recorte>\` | o mesmo, para cada recorte |
 | `cor\`, `vertical\` | quadros da galeria de looks (`cor\quadros\`), clipe antes/depois e folha do recorte 9:16 |
 | `takes\` | takes soltos exportados sem escolher outra pasta: `qualidade-original\` ou `<formato>_[4k_]<cor>\` (os de um recorte começam com o nome dele); exportar de novo só refaz os que mudaram |

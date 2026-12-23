@@ -26,6 +26,7 @@
     <button data-aba="takes"><b>5</b> Takes soltos</button>
     <button data-aba="ilusoes"><b>◐</b> Ilusões</button>
     <button data-aba="tracado"><b>✈</b> Traçado do voo</button>
+    <button data-aba="pixel"><b>▦</b> Pixel art</button>
     <button data-aba="finais"><b>★</b> Vídeos prontos</button>
     <button data-aba="config"><b>⚙</b> Configurações</button>
   </nav>
@@ -475,6 +476,83 @@
     <div id="is-prontas" class="finais"></div>
   </section>
 
+  <!-- PIXEL ART -->
+  <section class="aba" id="aba-pixel">
+    <header>
+      <h1>Pixel art</h1>
+      <p id="px-sobre">Um quadro do voo vira uma cena de videogame em movimento: 12 segundos em pé (9:16), em loop e sem som. Você marca na foto
+         o que é água, areia, mata, barco e gente, e o programa redesenha tudo com as cores do lugar. Funciona com a câmera
+         olhando reto para baixo.</p>
+    </header>
+
+    <div id="px-inicio">
+      <h2>Cenas deste voo</h2>
+      <div id="px-cenas" class="px-cenas"></div>
+      <h2>Nova cena</h2>
+      <label class="inline">Take <select id="px-take"></select></label>
+      <div id="px-novo" class="px-novo" hidden>
+        <div class="px-quadro"><img id="px-quadro" alt="o quadro escolhido"><div id="px-recorte" class="px-recorte" hidden></div></div>
+        <p id="px-aviso-cima" class="alertas" hidden>Este take não parece visto reto de cima: os barcos, árvores e pessoas são desenhados de cima e podem ficar estranhos.</p>
+        <div class="linha px-ctl">
+          <label class="inline">Momento <input type="range" id="px-t" min="0" max="10" step="0.05"> <output id="px-t-v"></output></label>
+          <label class="inline" id="l-px-modo">Enquadre <select id="px-modo">
+            <option value="0">recortar em pé</option>
+            <option value="90">girar para a direita</option>
+            <option value="-90">girar para a esquerda</option>
+          </select></label>
+          <label class="inline" id="l-px-x">Posição do recorte <input type="range" id="px-x" min="0" max="1" step="0.005" value="0.5"></label>
+        </div>
+        <div class="barra"><button id="bt-px-criar" class="pri">Usar este quadro</button></div>
+      </div>
+    </div>
+
+    <div id="px-editor" hidden>
+      <div class="barra px-topo">
+        <button id="bt-px-voltar" class="sec">← Cenas</button>
+        <input id="px-nome" maxlength="60" aria-label="nome da cena" title="o nome vai no arquivo do vídeo">
+        <button id="bt-px-desfazer" class="sec mini" title="Ctrl+Z">↶ Desfazer</button>
+        <button id="bt-px-refazer" class="sec mini" title="Ctrl+Y">↷ Refazer</button>
+        <span class="espaco"></span>
+        <label class="check"><input type="checkbox" id="px-gif"> GIF também</label>
+        <label class="check" title="a das Configurações"><input type="checkbox" id="px-marca"> Marca d'água</label>
+        <button id="bt-px-exportar" class="pri">Exportar</button>
+      </div>
+      <p id="px-dica" class="mudo px-dica"></p>
+      <div class="px-mesa">
+        <div id="px-tools" class="px-tools" role="group" aria-label="o que marcar"></div>
+        <div class="px-lado">
+          <svg id="px-svg" viewBox="0 0 216 384" preserveAspectRatio="none" aria-label="a foto, para marcar">
+            <image id="px-foto" x="0" y="0" width="216" height="384" preserveAspectRatio="none"/>
+            <g id="px-marcas"></g>
+            <g id="px-pontas"></g>
+          </svg>
+          <div class="px-pe"><small class="mudo">Roda do mouse aproxima</small><button id="bt-px-zoom" class="sec mini" hidden>Ver inteira</button></div>
+        </div>
+        <div class="px-lado">
+          <canvas id="px-tela" width="216" height="384" aria-label="a cena em pixel art"></canvas>
+          <div class="px-pe"><button id="bt-px-tocar" class="sec mini" title="barra de espaço">▶ Ver em movimento</button>
+            <input type="range" id="px-n" min="0" max="143" value="60" aria-label="momento do loop"><output id="px-n-v" class="mudo"></output></div>
+          <small id="px-estado" class="mudo" aria-live="polite"></small>
+        </div>
+        <div class="px-painel">
+          <div id="px-props" hidden>
+            <h2 id="px-props-nome"></h2>
+            <div id="px-campos" class="px-campos"></div>
+            <div class="linha px-acoes">
+              <button id="bt-px-cima" class="sec mini" title="cobre as outras marcas">trazer para cima</button>
+              <button id="bt-px-baixo" class="sec mini" title="as outras cobrem esta">levar para baixo</button>
+              <button id="bt-px-apagar" class="perigo mini" title="Del">apagar</button>
+            </div>
+          </div>
+          <div id="px-agua" hidden><h2>Água da cena</h2><div id="px-ajustes" class="px-campos"></div></div>
+          <details open><summary>Marcas (<span id="px-lista-n">0</span>)</summary><div id="px-lista" class="px-lista"></div></details>
+        </div>
+      </div>
+      <div id="px-prontas-topo" class="is-topo" hidden><h2>Já exportados</h2><button id="bt-px-pasta" class="sec mini">Abrir pasta</button></div>
+      <div id="px-prontas" class="finais"></div>
+    </div>
+  </section>
+
   <!-- TRAÇADO DO VOO -->
   <section class="aba" id="aba-tracado">
     <header>
@@ -681,5 +759,6 @@
 <script src="/web/ilusoes.js"></script>
 <script src="/web/tracado.js"></script>
 <script src="/web/soltas.js"></script>
+<script src="/web/pixel.js"></script>
 </body>
 </html>

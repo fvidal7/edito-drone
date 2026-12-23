@@ -250,6 +250,18 @@ def cmd_ilusao(args) -> int:
     return 0
 
 
+def cmd_pixel(args) -> int:
+    from dronetools.pixel import obras
+
+    pasta = Path(args.pasta).resolve()
+    if not args.cena:
+        for d in obras.listar(pasta):
+            print(f"  {d['id']}  {d['nome']}  ({d['arquivo']} aos {d['t']} s, {len(d['marcas'])} marcas)")
+        return 0
+    obras.exportar(pasta, args.cena, not args.sem_marca, not args.sem_gif)
+    return 0
+
+
 def cmd_melhores(args) -> int:
     from dronetools import config, melhores, projeto
 
@@ -551,6 +563,13 @@ def main(argv: list[str] | None = None) -> int:
     _args_cor(il)
     _arg_normalizar(il)
     il.set_defaults(func=cmd_ilusao)
+
+    px = sub.add_parser("pixel", help="pixel art animada: exporta uma cena marcada na aba Pixel art (MP4 e GIF em loop)")
+    px.add_argument("pasta", help="pasta do voo")
+    px.add_argument("--cena", help="id da cena (sem ele, lista as do voo)")
+    px.add_argument("--sem-marca", action="store_true", help="sem a marca d'água das Configurações")
+    px.add_argument("--sem-gif", action="store_true", help="só o MP4")
+    px.set_defaults(func=cmd_pixel)
 
     mt = sub.add_parser("melhores", help="biblioteca dos melhores takes de todos os voos (guardar e listar)")
     mt.add_argument("pasta", nargs="?", help="pasta do voo (já triada)")
